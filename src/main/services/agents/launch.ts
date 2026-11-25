@@ -1,12 +1,13 @@
 import { delimiter as PATH_DELIM } from 'node:path'
-import { ENV, SUPPORTED_AGENTS, resolveAgentRef, type Repo, type Worktree, type Tab } from '@shared/types'
+import { ENV, SUPPORTED_AGENTS, ownsPty, resolveAgentRef, type AgentConfig, type Repo, type Worktree, type Tab } from '@shared/types'
+import type { AgentView } from '@shared/chat'
 import { runtime, tables } from '../../runtime'
 import { launchFailed } from '../../status'
 import { cliDir } from './paths'
 import { getProvider, type AgentProvider, type AgentSession, type SessionLookup } from './provider'
 import { agentProfileDir, defaultProfileDir } from './profiles'
 import { expandUserPath } from './user-path'
-import { writeBriefing, deleteBriefing } from './briefing'
+import { writeBriefing, deleteBriefing, briefingText } from './briefing'
 import * as claudeHooks from './claude-hooks'
 import { logger } from '../logger'
 import { activeControlPipePath } from '../workspaces'
@@ -180,9 +181,13 @@ function sessionRepo(worktree: Worktree): Repo | undefined {
   }
 }
 
-async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
+/** The profile an agent tab launches and the directory its CLI reads (where its transcripts live). */
+export function agentProfileFor(
+  worktree: Worktree,
+  tab: Pick<Tab, 'config'>
+): { repo: Repo; agentConfig: AgentConfig | undefined; provider: AgentProvider; envVar: string | undefined; profileDir: string } | null {
   const repo = sessionRepo(worktree)
-  if (!repo) return
+  if (!repo) return null
   // The configured profile this tab launches (profile dir, exec path, args, env).
   // Each reference is tried in turn, so a tab whose profile was deleted falls
   // back to the repo's default rather than to a bare provider. `agentProvider`
@@ -196,50 +201,137 @@ async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
   const provider = getProvider(agentConfig?.provider)
   const envVar = SUPPORTED_AGENTS.find((a) => a.id === provider.id)?.configDirEnvVar
   // The directory the CLI will actually read — the same precedence as the env
-  // exported below: the profile's own dir, else a hand-typed env override,
+  // exported at launch: the profile's own dir, else a hand-typed env override,
   // else the machine default. Session transcripts live under it.
   const profileDir = agentConfig?.configDir
     ? agentProfileDir(agentConfig)
     : expandUserPath((envVar && agentConfig?.env?.[envVar]) ?? '') || defaultProfileDir(provider.id)
-  try {
-    // Where this session sits in its project: the directories it may reach
-    // (other member repos, or the home) and, for the briefing, the live map.
-    const role = roleOf(worktree)
-    const addDirs = agentAddDirs(role, worktree)
-    let map: ProjectMap | null = null
-    if (role && provider.acceptsBriefingFile) {
-      map = await loadProjectMap(role.project.id, worktree.repoId).catch((err: unknown) => {
-        logger.warn('could not map project for briefing', { tab: tab.id, error: String(err) })
-        return null
-      })
+  return { repo, agentConfig, provider, envVar, profileDir }
+}
+
+/**
+ * Everything an agent launch needs that does not depend on HOW the session is
+ * shown: the profile, provider, profile dir, executable, the directories it may
+ * reach, the briefing, the session it resumes or mints, the starting prompt and
+ * Orbital's terminal-control env. The PTY path (spawnAgent) and the chat path
+ * (ChatSessionService) both start from this, so the two views of one tab run
+ * the same session the same way.
+ */
+export interface AgentSessionSpec {
+  repo: Repo
+  worktree: Worktree
+  agentConfig: AgentConfig | undefined
+  provider: AgentProvider
+  /** The provider's config-dir env var (CLAUDE_CONFIG_DIR, CODEX_HOME, …). */
+  envVar: string | undefined
+  /** The directory the CLI actually reads; session transcripts live under it. */
+  profileDir: string
+  execPath: string | undefined
+  addDirs: string[]
+  /** The briefing: written to a file for a PTY launch, handed over as text for chat. */
+  briefing: { path: string | null; text: string } | null
+  session: AgentSession | undefined
+  /** A starting prompt for a fresh session, when the tab carries one. */
+  prompt: string | undefined
+  lookup: SessionLookup
+  /** ORBITAL_* ids, the control socket and the CLI shim on PATH, for this tab. */
+  terminalEnv: Record<string, string>
+  /** The profile's own env, then its expanded config dir. */
+  profileEnv: Record<string, string>
+}
+
+/**
+ * Resolve an agent tab's session. Null when the worktree has no repo to launch
+ * as. Throws with actionable text on failures the caller should show.
+ */
+export async function resolveAgentSession(
+  worktree: Worktree,
+  tab: Tab,
+  view: AgentView = 'terminal'
+): Promise<AgentSessionSpec | null> {
+  const profile = agentProfileFor(worktree, tab)
+  if (!profile) return null
+  const { repo, agentConfig, provider, envVar, profileDir } = profile
+  // Where this session sits in its project: the directories it may reach
+  // (other member repos, or the home) and, for the briefing, the live map.
+  const role = roleOf(worktree)
+  const addDirs = agentAddDirs(role, worktree)
+  let map: ProjectMap | null = null
+  if (role && provider.acceptsBriefingFile) {
+    map = await loadProjectMap(role.project.id, worktree.repoId).catch((err: unknown) => {
+      logger.warn('could not map project for briefing', { tab: tab.id, error: String(err) })
+      return null
+    })
+  }
+  // Only providers that can be handed a briefing get one — for the rest it
+  // would be an unread file left behind on every launch.
+  let briefing: AgentSessionSpec['briefing'] = null
+  if (provider.acceptsBriefingFile) {
+    const input = {
+      repo,
+      worktree,
+      tabId: tab.id,
+      providerName: provider.id === 'claude' ? 'Claude Code' : provider.displayName,
+      // The status hooks are CLAUDE's: another provider's session reports
+      // nothing on its own, so it always needs the self-report instructions.
+      // Read the settings.json of THIS profile (the source of truth) — a
+      // sibling Claude profile's install says nothing about this one. In the
+      // chat view the driver's own events carry the status, so no self-report.
+      hooksInstalled:
+        view === 'chat' || (provider.id === 'claude' && !!agentConfig && claudeHooks.status(agentConfig).installed),
+      project: role ? { role, map, addDirs } : undefined
     }
-    // Only providers that can be handed a briefing get one written — the rest
-    // would leave an unread file behind on every launch.
-    const briefingPath = provider.acceptsBriefingFile
-      ? writeBriefing({
-          repo,
-          worktree,
-          tabId: tab.id,
-          providerName: provider.id === 'claude' ? 'Claude Code' : provider.displayName,
-          // The status hooks are CLAUDE's: another provider's session reports
-          // nothing on its own, so it always needs the self-report instructions.
-          // Read the settings.json of THIS profile (the source of truth) — a
-          // sibling Claude profile's install says nothing about this one.
-          hooksInstalled:
-            provider.id === 'claude' && !!agentConfig && claudeHooks.status(agentConfig).installed,
-          project: role ? { role, map, addDirs } : undefined
-        })
-      : null
-    // A repo-level path is the more specific override; the workspace
-    // agent's path fills in when the repo doesn't set one.
-    const execPath = repo.agentExecPath || agentConfig?.execPath
-    const lookup: SessionLookup = { profileDir, cwd: worktree.path, execPath }
-    const session = await agentSession(tab, provider, lookup)
-    // A starting prompt goes with the tab's first launch only: never into a
-    // resumed conversation, and it is cleared below once this launch is set up.
-    const prompt =
-      provider.acceptsPrompt && !session?.resume ? tab.config.agentPrompt?.trim() || undefined : undefined
-    const command = await provider.resolveCommand({ repo, worktree, briefingPath, execPath, session, addDirs, prompt })
+    briefing = view === 'chat' ? { path: null, text: briefingText(input) } : { path: writeBriefing(input), text: '' }
+  }
+  // A repo-level path is the more specific override; the workspace
+  // agent's path fills in when the repo doesn't set one.
+  const execPath = repo.agentExecPath || agentConfig?.execPath
+  const lookup: SessionLookup = { profileDir, cwd: worktree.path, execPath }
+  const session = await agentSession(tab, provider, lookup)
+  // A starting prompt goes with the tab's first launch only: never into a
+  // resumed conversation, and it is cleared once that launch is set up.
+  const prompt =
+    provider.acceptsPrompt && !session?.resume ? tab.config.agentPrompt?.trim() || undefined : undefined
+  return {
+    repo,
+    worktree,
+    agentConfig,
+    provider,
+    envVar,
+    profileDir,
+    execPath,
+    addDirs,
+    briefing,
+    session,
+    prompt,
+    lookup,
+    terminalEnv: terminalEnv(worktree, tab.id),
+    profileEnv: {
+      // Entry env first: the dedicated profile-dir field beats a hand-typed duplicate.
+      ...agentConfig?.env,
+      // The EXPANDED directory, which is also what the installers write into —
+      // exporting the raw `~/…` would point the CLI at the worktree instead.
+      ...(envVar && agentConfig?.configDir ? { [envVar]: agentProfileDir(agentConfig) } : {})
+    }
+  }
+}
+
+async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
+  let providerName = 'the agent'
+  try {
+    const spec = await resolveAgentSession(worktree, tab, 'terminal')
+    if (!spec) return
+    const { provider, agentConfig, session, addDirs, lookup } = spec
+    providerName = provider.displayName
+    const command = await provider.resolveCommand({
+      repo: spec.repo,
+      worktree,
+      briefingPath: spec.briefing?.path ?? null,
+      execPath: spec.execPath,
+      session,
+      addDirs,
+      prompt: spec.prompt
+    })
     if (agentConfig?.args?.length) command.args.push(...agentConfig.args)
     if (command.tail?.length) command.args.push(...command.tail)
     // The tab may have been closed during the async executable lookup; don't spawn
@@ -251,16 +343,8 @@ async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
     runtime.terminals.prepare({
       tabId: tab.id,
       cwd: worktree.path,
-      env: {
-        // Entry env first: the dedicated profile-dir field beats a hand-typed
-        // duplicate, and Orbital's control vars (ids, socket, PATH) stay authoritative.
-        ...agentConfig?.env,
-        // The EXPANDED directory, which is also what the installers write into —
-        // exporting the raw `~/…` would point the CLI at the worktree instead.
-        ...(envVar && agentConfig?.configDir ? { [envVar]: agentProfileDir(agentConfig) } : {}),
-        ...command.env,
-        ...terminalEnv(worktree, tab.id)
-      },
+      // Orbital's control vars (ids, socket, PATH) stay authoritative.
+      env: { ...spec.profileEnv, ...command.env, ...spec.terminalEnv },
       command: { file: command.file, args: command.args }
     })
     if (tab.config.agentPrompt !== undefined) clearAgentPrompt(tab.id)
@@ -273,14 +357,14 @@ async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err)
     runtime.terminals.notify(
       tab.id,
-      `\r\n\x1b[31mOrbital could not launch ${provider.displayName}:\x1b[0m\r\n  ${msg}\r\n`
+      `\r\n\x1b[31mOrbital could not launch ${providerName}:\x1b[0m\r\n  ${msg}\r\n`
     )
     launchFailed(tab.id)
   }
 }
 
 /** Drop a tab's starting prompt once its first launch has it, so no respawn sends it again. */
-function clearAgentPrompt(tabId: string): void {
+export function clearAgentPrompt(tabId: string): void {
   const current = tables.tabs.get(tabId)
   if (!current || current.config.agentPrompt === undefined) return
   const { agentPrompt: _sent, ...rest } = current.config
@@ -289,6 +373,8 @@ function clearAgentPrompt(tabId: string): void {
 
 /** Start the PTY for a freshly created PTY-backed tab (terminal or agent). */
 export function startPtyTab(worktree: Worktree, tab: Tab): void {
+  // An agent tab in the chat view has no PTY: its session runs in ChatSessionService.
+  if (!ownsPty(tab)) return
   if (tab.type === 'agent') void spawnAgent(worktree, tab)
   else if (tab.type === 'terminal') spawnTerminal(worktree, tab)
 }

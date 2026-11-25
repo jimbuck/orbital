@@ -1,0 +1,562 @@
+/**
+ * ChatSessionService: one per agent tab in the chat view. It owns what the
+ * renderer sees of the conversation, and nothing about any particular agent:
+ *
+ *  - the driver's lifecycle: started lazily (first send, or a snapshot of a tab
+ *    that already has a session), with a fresh env per start;
+ *  - the append-only, sequence-numbered event log, persisted per tab so a
+ *    restart shows the same conversation, and compacted when it grows;
+ *  - the folded snapshot (items upserted, deltas folded, open requests, turn)
+ *    that a renderer loads before applying envelopes with a greater seq;
+ *  - the tab's status, from the driver's events (hooks are ignored for chat tabs);
+ *  - artifact publishing (watching for the claude.ai link in the reply).
+ *
+ * The view toggle (chat ⇄ terminal on one session) lives here too, as
+ * switchAgentView: one owner per session at any time.
+ */
+import type {
+  AgentView,
+  ChatAnswer,
+  ChatEvent,
+  ChatEventEnvelope,
+  ChatInput,
+  ChatRequest,
+  ChatSessionInfo,
+  ChatSnapshot,
+  ChatViewSwitch,
+  PermissionMode,
+  TurnItem,
+  TurnState
+} from '@shared/chat'
+import type { TerminalStatus } from '@shared/types'
+import { logger } from '../../logger'
+import type { AgentDriver, ChatStartOptions } from './driver'
+import type { ChatEventStore, StoredChatEvent } from './event-log'
+
+type ArtifactItem = Extract<TurnItem, { kind: 'artifact' }>
+
+/* ---- folding -------------------------------------------------------------- */
+
+export interface FoldState {
+  session: ChatSessionInfo
+  turn: { turnId: string; state: TurnState } | null
+  items: TurnItem[]
+  /** item id → index in items */
+  index: Map<string, number>
+  requests: ChatRequest[]
+}
+
+export function emptyFold(session: ChatSessionInfo): FoldState {
+  return { session, turn: null, items: [], index: new Map(), requests: [] }
+}
+
+function upsert(state: FoldState, item: TurnItem): void {
+  const at = state.index.get(item.id)
+  if (at === undefined) {
+    state.index.set(item.id, state.items.length)
+    state.items.push(item)
+  } else {
+    // Keep the original position and creation time: an upsert is the same item, later.
+    const prev = state.items[at]
+    state.items[at] = prev.createdAt && !item.createdAt ? { ...item, createdAt: prev.createdAt } : item
+  }
+}
+
+/** Apply one event to the folded state (mutates it). */
+export function foldEvent(state: FoldState, event: ChatEvent): void {
+  switch (event.t) {
+    case 'session':
+      state.session = { ...state.session, ...event.info }
+      return
+    case 'turn':
+      state.turn = event.state === 'running' ? { turnId: event.turnId, state: 'running' } : null
+      if (event.usage) state.session = { ...state.session, lastTurnUsage: event.usage }
+      return
+    case 'item':
+      upsert(state, event.item)
+      return
+    case 'delta': {
+      const at = state.index.get(event.itemId)
+      const prev = at === undefined ? undefined : state.items[at]
+      if (event.kind === 'assistant') {
+        const markdown = (prev?.kind === 'assistant' ? prev.markdown : '') + event.text
+        upsert(state, {
+          ...(prev?.kind === 'assistant' ? prev : { id: event.itemId, ...(event.parentId ? { parentId: event.parentId } : {}) }),
+          kind: 'assistant',
+          markdown,
+          final: false
+        } as TurnItem)
+      } else {
+        const text = (prev?.kind === 'thinking' ? prev.text : '') + event.text
+        upsert(state, {
+          ...(prev?.kind === 'thinking' ? prev : { id: event.itemId, ...(event.parentId ? { parentId: event.parentId } : {}) }),
+          kind: 'thinking',
+          text,
+          final: false
+        } as TurnItem)
+      }
+      return
+    }
+    case 'request':
+      state.requests = [...state.requests.filter((r) => r.id !== event.req.id), event.req]
+      return
+    case 'request-done':
+      state.requests = state.requests.filter((r) => r.id !== event.id)
+      return
+    case 'reset':
+      state.items = []
+      state.index = new Map()
+      for (const item of event.items ?? []) upsert(state, item)
+      return
+  }
+}
+
+/** The status a chat tab shows for its folded state. */
+export function chatStatusOf(state: Pick<FoldState, 'turn' | 'requests'>, lastTurn?: TurnState): TerminalStatus {
+  if (state.requests.length) return 'needs_attention'
+  if (state.turn) return 'working'
+  return lastTurn === 'error' ? 'error' : 'idle'
+}
+
+const CLAUDE_AI_URL = /https:\/\/claude\.ai\/[^\s)>\]"'`]+/
+
+/** How many stored rows a tab's log may grow to before it is compacted to a snapshot. */
+export const COMPACT_AFTER = 2_000
+
+/* ---- the service ---------------------------------------------------------- */
+
+export interface PreparedStart {
+  opts: ChatStartOptions
+  /** Undo what preparing set up (the MCP attachment), when the driver stops. */
+  release?: () => void
+}
+
+export interface ChatServiceDeps {
+  store: ChatEventStore
+  broadcast(env: ChatEventEnvelope): void
+  createDriver(provider: string): AgentDriver | null
+  /** Resolve the tab's session and build a fresh start (env, session, MCP). Called on every start. */
+  prepareStart(tabId: string, service: ChatSessionService): Promise<PreparedStart>
+  reportStatus(tabId: string, status: TerminalStatus): void
+  /** The driver named (or minted) the session id: persist it on the tab. */
+  recordSession(tabId: string, sessionId: string): void
+  /**
+   * Whether this tab's session may run here now. False while the tab shows the
+   * terminal: the PTY owns the session then, and the two must never both hold it.
+   */
+  canRun?(tabId: string): boolean
+  /** The SDK version, to compare with the agent CLI's at session start. */
+  sdkVersion?: () => string | undefined
+}
+
+export interface ChatTabInfo {
+  tabId: string
+  agentId: string
+  provider: string
+  /** The tab already has a conversation (a stored session id). */
+  hasSession: boolean
+}
+
+/** Compare `0.3.332` with `2.1.332`: the SDK's patch tracks the CLI build it was made for. */
+export function versionGap(sdk: string | undefined, cli: string | undefined): number | null {
+  const patch = (v: string | undefined): number | null => {
+    const m = v?.match(/^(\d+)\.(\d+)\.(\d+)/)
+    return m ? Number(m[3]) : null
+  }
+  const a = patch(sdk)
+  const b = patch(cli)
+  return a === null || b === null ? null : b - a
+}
+
+/** The CLI being this many builds ahead of (or any behind) the SDK earns a notice. */
+const VERSION_GAP_WARN = 40
+
+export class ChatSessionService {
+  readonly tabId: string
+  private readonly deps: ChatServiceDeps
+  private readonly info: ChatTabInfo
+  private seq = 0
+  private state: FoldState
+  private storedRows = 0
+  private driver: AgentDriver | null = null
+  private unsubscribe: (() => void) | null = null
+  private release: (() => void) | undefined
+  private starting: Promise<void> | null = null
+  private lastTurn: TurnState | undefined
+  private lastStatus: TerminalStatus | null = null
+  private pendingPublish: string | null = null
+  private versionChecked = false
+  private disposed = false
+  /** A snapshot already tried starting the session (once per service, so a failure isn't retried on every render). */
+  private autoStarted = false
+
+  constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
+    this.tabId = info.tabId
+    this.info = info
+    this.deps = deps
+    const probe = deps.createDriver(info.provider)
+    this.state = emptyFold({
+      tabId: info.tabId,
+      agentId: info.agentId,
+      provider: info.provider,
+      driver: probe?.kind ?? 'claude-sdk',
+      capabilities: probe?.capabilities ?? {
+        streaming: false,
+        images: false,
+        permissions: false,
+        planMode: false,
+        interrupt: false,
+        resume: false,
+        setModel: false,
+        setPermissionMode: false,
+        slashCommands: false,
+        terminalView: true,
+        artifacts: false,
+        publish: false
+      },
+      state: 'idle'
+    })
+    this.load()
+  }
+
+  /** Rebuild the folded state from the stored log, and close what the last run left open. */
+  private load(): void {
+    const rows = this.deps.store.load(this.tabId)
+    this.storedRows = rows.length
+    for (const row of rows) {
+      foldEvent(this.state, row.event)
+      if (row.event.t === 'turn' && row.event.state !== 'running') this.lastTurn = row.event.state
+      this.seq = Math.max(this.seq, row.seq)
+    }
+    // Nothing is running after a restart: a turn left open was cut off, and
+    // its requests can no longer be answered.
+    if (this.state.turn) this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
+    for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
+    if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
+  }
+
+  snapshot(): ChatSnapshot {
+    // Showing a conversation that already exists starts its session, so the
+    // composer's commands and models are there before the first send.
+    if (this.info.hasSession && !this.driver && !this.starting && !this.autoStarted && this.mayRun()) {
+      this.autoStarted = true
+      void this.ensureStarted().catch(() => undefined)
+    }
+    return {
+      tabId: this.tabId,
+      seq: this.seq,
+      session: this.state.session,
+      turn: this.state.turn,
+      items: [...this.state.items],
+      requests: [...this.state.requests]
+    }
+  }
+
+  /** A turn is running or a request is waiting on the human. */
+  busy(): boolean {
+    return !!this.state.turn || this.state.requests.length > 0
+  }
+
+  get running(): boolean {
+    return !!this.driver
+  }
+
+  item(id: string): TurnItem | undefined {
+    const at = this.state.index.get(id)
+    return at === undefined ? undefined : this.state.items[at]
+  }
+
+  async send(input: ChatInput): Promise<void> {
+    const text = input.text?.trim() ?? ''
+    if (!text && !input.images?.length) return
+    // One turn at a time: not every agent can take a message mid-turn, and the
+    // turn model here pairs each send with exactly one turn.
+    if (this.state.turn) throw new Error('A turn is already running. Wait for it to finish, or stop it.')
+    await this.ensureStarted()
+    await this.driver?.send({ ...input, text })
+  }
+
+  async interrupt(): Promise<void> {
+    await this.driver?.interrupt()
+  }
+
+  async respond(requestId: string, answer: ChatAnswer): Promise<void> {
+    if (!this.driver) {
+      // No driver to answer it (the app restarted): just drop it.
+      if (this.state.requests.some((r) => r.id === requestId)) this.append({ t: 'request-done', id: requestId })
+      return
+    }
+    await this.driver.respond(requestId, answer)
+  }
+
+  async setModel(model: string): Promise<void> {
+    await this.ensureStarted()
+    if (!this.driver?.setModel) throw new Error('This agent cannot switch models.')
+    await this.driver.setModel(model)
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    await this.ensureStarted()
+    if (!this.driver?.setPermissionMode) throw new Error('This agent has no permission modes.')
+    await this.driver.setPermissionMode(mode)
+  }
+
+  /** Ask the session to publish an artifact through Claude Code's own tooling. */
+  async publishArtifact(artifactId: string, instruction: (item: ArtifactItem) => string): Promise<void> {
+    const item = this.item(artifactId)
+    if (!item || item.kind !== 'artifact') throw new Error('No such artifact in this conversation.')
+    if (!this.state.session.capabilities.publish) throw new Error('This session cannot publish artifacts.')
+    if (this.busy()) throw new Error('Wait for the current turn to finish.')
+    this.pendingPublish = artifactId
+    try {
+      await this.send({ text: instruction(item) })
+    } catch (err) {
+      this.pendingPublish = null
+      throw err
+    }
+  }
+
+  /** Replace the conversation shown (history rebuilt from the transcript). */
+  reset(items: TurnItem[]): void {
+    this.append({ t: 'reset', items })
+  }
+
+  /** Show something inline, outside any turn (a setup failure, a resumed session). */
+  notice(level: 'info' | 'warn' | 'error', text: string): void {
+    this.append({ t: 'item', item: { kind: 'notice', id: `notice:${Date.now()}:${this.seq}`, level, text, createdAt: Date.now() } })
+  }
+
+  /** Add an item that came from outside the driver (an artifact from the Orbital MCP server). */
+  addItem(item: TurnItem): void {
+    this.append({ t: 'item', item })
+  }
+
+  /** End the session and wait for its process to exit. The log stays. */
+  async stop(): Promise<void> {
+    const starting = this.starting
+    if (starting) await starting.catch(() => undefined)
+    const driver = this.driver
+    this.driver = null
+    if (driver) {
+      try {
+        await driver.stop()
+      } catch (err) {
+        logger.warn('chat: stopping the driver failed', { tab: this.tabId, error: String(err) })
+      }
+    }
+    this.unsubscribe?.()
+    this.unsubscribe = null
+    this.release?.()
+    this.release = undefined
+    this.versionChecked = false
+    if (this.state.turn) this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
+    for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
+    if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
+  }
+
+  /** Stop, and forget the log (the tab is closing). */
+  async dispose(): Promise<void> {
+    // First, so the stop's closing events aren't written for a tab that is gone.
+    this.disposed = true
+    await this.stop()
+    this.deps.store.clear(this.tabId)
+  }
+
+  private mayRun(): boolean {
+    return this.deps.canRun?.(this.tabId) ?? true
+  }
+
+  private ensureStarted(): Promise<void> {
+    if (this.driver) return Promise.resolve()
+    if (this.starting) return this.starting
+    if (this.disposed) return Promise.reject(new Error('This tab is closed.'))
+    if (!this.mayRun()) return Promise.reject(new Error('This tab is showing the terminal. Switch it to chat first.'))
+    this.starting = this.start().finally(() => {
+      this.starting = null
+    })
+    return this.starting
+  }
+
+  private async start(): Promise<void> {
+    const driver = this.deps.createDriver(this.info.provider)
+    if (!driver) {
+      const message = 'This agent has no chat support yet. Switch the tab to the terminal view.'
+      this.notice('error', message)
+      throw new Error(message)
+    }
+    this.unsubscribe = driver.on((e) => this.onDriverEvent(e))
+    try {
+      const prepared = await this.deps.prepareStart(this.tabId, this)
+      this.release = prepared.release
+      this.append({ t: 'session', info: { driver: driver.kind, capabilities: driver.capabilities } })
+      await driver.start(prepared.opts)
+      this.driver = driver
+      if (prepared.opts.session?.id) this.info.hasSession = true
+    } catch (err) {
+      this.unsubscribe?.()
+      this.unsubscribe = null
+      this.release?.()
+      this.release = undefined
+      void driver.stop().catch(() => undefined)
+      const message = err instanceof Error ? err.message : String(err)
+      logger.error('chat: could not start the session', { tab: this.tabId, error: message })
+      if (!this.state.items.some((i) => i.kind === 'notice' && i.text === message)) this.notice('error', message)
+      this.append({ t: 'session', info: { state: 'error' } })
+      throw err
+    }
+  }
+
+  private onDriverEvent(e: ChatEvent): void {
+    if (e.t === 'session') {
+      if (e.info.sessionId) {
+        this.info.hasSession = true
+        this.deps.recordSession(this.tabId, e.info.sessionId)
+      }
+      if (e.info.version && !this.versionChecked) this.checkVersion(e.info.version)
+    }
+    this.append(e)
+    if (this.pendingPublish) this.watchPublish(e)
+  }
+
+  private checkVersion(cliVersion: string): void {
+    this.versionChecked = true
+    const sdk = this.deps.sdkVersion?.()
+    logger.info('chat: session started', { tab: this.tabId, provider: this.info.provider, sdk, cli: cliVersion })
+    const gap = versionGap(sdk, cliVersion)
+    if (gap !== null && (gap > VERSION_GAP_WARN || gap < 0)) {
+      this.notice(
+        'warn',
+        `The installed agent CLI (${cliVersion}) is ${gap > 0 ? 'much newer' : 'older'} than the version Orbital's chat was built against (SDK ${sdk}). If the chat misbehaves, use the terminal view.`
+      )
+    }
+  }
+
+  /** Pick the claude.ai link out of the publish turn's tool result or reply. */
+  private watchPublish(e: ChatEvent): void {
+    const artifactId = this.pendingPublish
+    if (!artifactId) return
+    let text: string | undefined
+    if (e.t === 'item' && e.item.kind === 'tool' && e.item.output?.text) text = e.item.output.text
+    else if (e.t === 'item' && e.item.kind === 'assistant' && e.item.final) text = e.item.markdown
+    else if (e.t === 'turn' && e.state !== 'running') {
+      this.pendingPublish = null
+      return
+    }
+    const url = text?.match(CLAUDE_AI_URL)?.[0]
+    if (!url) return
+    this.pendingPublish = null
+    const item = this.item(artifactId)
+    if (item?.kind === 'artifact') this.append({ t: 'item', item: { ...item, publishedUrl: url } })
+  }
+
+  private append(event: ChatEvent): void {
+    this.seq += 1
+    const seq = this.seq
+    foldEvent(this.state, event)
+    if (event.t === 'turn' && event.state !== 'running') this.lastTurn = event.state
+    if (event.t !== 'delta' && !this.disposed) {
+      try {
+        this.deps.store.append(this.tabId, seq, event)
+        this.storedRows += 1
+        if (this.storedRows > COMPACT_AFTER) this.compact()
+      } catch (err) {
+        logger.error('chat: could not store an event', { tab: this.tabId, error: String(err) })
+      }
+    }
+    this.deps.broadcast({ tabId: this.tabId, seq, event })
+    this.updateStatus(event)
+  }
+
+  /** Collapse the stored log into the state it folds to, at the current seq. */
+  private compact(): void {
+    const { tabId: _tab, ...info } = this.state.session
+    const events: ChatEvent[] = [{ t: 'session', info }, { t: 'reset', items: this.state.items }]
+    if (this.state.turn) events.push({ t: 'turn', turnId: this.state.turn.turnId, state: 'running' })
+    // Distinct seqs ending at the current one, so a reload resumes numbering from here.
+    const rows: StoredChatEvent[] = events.map((event, i) => ({ seq: this.seq - (events.length - 1 - i), event }))
+    this.deps.store.replace(this.tabId, rows)
+    this.storedRows = rows.length
+  }
+
+  private updateStatus(event: ChatEvent): void {
+    if (event.t !== 'turn' && event.t !== 'request' && event.t !== 'request-done') return
+    const status = chatStatusOf(this.state, this.lastTurn)
+    if (status === this.lastStatus) return
+    this.lastStatus = status
+    this.deps.reportStatus(this.tabId, status)
+  }
+}
+
+/* ---- the view toggle ------------------------------------------------------ */
+
+export interface ViewSwitchDeps {
+  view(tabId: string): AgentView | undefined
+  setView(tabId: string, view: AgentView): void
+  /** The tab's chat session if one exists (never creates one). */
+  existingSession(tabId: string): ChatSessionService | undefined
+  session(tabId: string): ChatSessionService
+  /** Whether this tab can be shown as a chat at all. */
+  canChat(tabId: string): { ok: true } | { ok: false; message: string }
+  /** The PTY's agent is mid-turn or waiting on the human (from its hook status). */
+  ptyBusy(tabId: string): boolean
+  /** Kill the tab's PTY and resolve once the process has exited. */
+  killPty(tabId: string): Promise<void>
+  /** Start the tab's PTY (it resumes the tab's session). */
+  startPty(tabId: string): void
+  /** Best-effort history from the agent's transcript, or null when there is none. */
+  loadHistory(tabId: string): Promise<TurnItem[] | null>
+  reportStatus(tabId: string, status: TerminalStatus): void
+}
+
+const switching = new Map<string, Promise<unknown>>()
+
+/**
+ * Flip an agent tab between chat and terminal on the same session. The SDK
+ * process and the PTY never both hold the session: the current owner is
+ * stopped, and confirmed gone, before the other starts. Calls for one tab run
+ * one at a time.
+ */
+export function switchAgentView(
+  tabId: string,
+  view: AgentView,
+  force: boolean,
+  deps: ViewSwitchDeps
+): Promise<ChatViewSwitch> {
+  const prev = switching.get(tabId) ?? Promise.resolve()
+  const next = prev.catch(() => undefined).then(() => doSwitch(tabId, view, force, deps))
+  switching.set(tabId, next)
+  void next.finally(() => {
+    if (switching.get(tabId) === next) switching.delete(tabId)
+  })
+  return next
+}
+
+async function doSwitch(tabId: string, view: AgentView, force: boolean, deps: ViewSwitchDeps): Promise<ChatViewSwitch> {
+  const current = deps.view(tabId) ?? 'terminal'
+  if (current === view) return { ok: true }
+  if (view === 'terminal') {
+    const session = deps.existingSession(tabId)
+    if (session?.busy() && !force) return { ok: false, reason: 'busy' }
+    if (session) {
+      if (session.busy()) await session.interrupt()
+      await session.stop()
+    }
+    deps.setView(tabId, 'terminal')
+    deps.reportStatus(tabId, 'idle')
+    deps.startPty(tabId)
+    return { ok: true }
+  }
+  const can = deps.canChat(tabId)
+  if (!can.ok) return { ok: false, reason: 'unsupported', message: can.message }
+  if (deps.ptyBusy(tabId) && !force) return { ok: false, reason: 'busy' }
+  await deps.killPty(tabId)
+  deps.setView(tabId, 'chat')
+  deps.reportStatus(tabId, 'idle')
+  // Turns taken in the terminal show up in the chat: rebuild from the transcript.
+  const items = await deps.loadHistory(tabId).catch((err: unknown) => {
+    logger.warn('chat: could not rebuild history', { tab: tabId, error: String(err) })
+    return null
+  })
+  if (items) deps.session(tabId).reset(items)
+  return { ok: true }
+}

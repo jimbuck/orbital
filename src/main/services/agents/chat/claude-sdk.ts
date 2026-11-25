@@ -29,6 +29,26 @@ export function loadClaudeSdk(): Promise<ClaudeSdk> {
   return sdkPromise
 }
 
+let sdkVersionCache: string | null | undefined
+
+/**
+ * The installed SDK's version, read from its package.json (which the package's
+ * `exports` don't expose, so it is found beside the resolved entry point).
+ * Undefined when it can't be read; only used for a log line and a drift notice.
+ */
+export function claudeSdkVersion(): string | undefined {
+  if (sdkVersionCache === undefined) {
+    try {
+      const entry = require.resolve('@anthropic-ai/claude-agent-sdk')
+      const pkg = JSON.parse(readFileSync(join(dirname(entry), 'package.json'), 'utf8')) as { version?: unknown }
+      sdkVersionCache = typeof pkg.version === 'string' ? pkg.version : null
+    } catch {
+      sdkVersionCache = null
+    }
+  }
+  return sdkVersionCache ?? undefined
+}
+
 /** How the SDK should start Claude Code. */
 export type ClaudeLaunch =
   /** A native executable the SDK spawns directly (no shell). */
@@ -133,6 +153,8 @@ export interface ChatSessionSpec {
   model?: string
   permissionMode?: Options['permissionMode']
   canUseTool?: CanUseTool
+  /** Extra MCP servers for this session (Orbital's own), beside the profile's configured ones. */
+  mcpServers?: Options['mcpServers']
   abortController?: AbortController
   stderr?: (data: string) => void
 }
@@ -156,6 +178,7 @@ export function buildChatOptions(spec: ChatSessionSpec): Options {
     ...(spec.additionalDirectories?.length ? { additionalDirectories: spec.additionalDirectories } : {}),
     ...(spec.model ? { model: spec.model } : {}),
     ...(spec.canUseTool ? { canUseTool: spec.canUseTool } : {}),
+    ...(spec.mcpServers && Object.keys(spec.mcpServers).length ? { mcpServers: spec.mcpServers } : {}),
     ...(spec.abortController ? { abortController: spec.abortController } : {}),
     ...(spec.stderr ? { stderr: spec.stderr } : {})
   }

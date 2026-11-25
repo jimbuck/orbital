@@ -1,4 +1,4 @@
-import { isPtyTabType, type TerminalStatus } from '@shared/types'
+import { hasAgentStatus, ownsPty, type Tab, type TerminalStatus } from '@shared/types'
 import { runtime, tables } from './runtime'
 
 /**
@@ -67,6 +67,14 @@ const RESOLVED_NOTIFICATIONS = new Set(['elicitation_complete', 'elicitation_res
 // eslint-disable-next-line no-control-regex
 const TERMINAL_REPORTS = /\x1b\[(?:I|O|<\d+;\d+;\d+[Mm]|M[\s\S]{3})/g
 
+/**
+ * An agent tab in the chat view gets its status from its chat driver's events
+ * (chatStatus). Claude's hooks still fire inside that session, and the agent
+ * can still run `orbital status`, but those would race the driver's account of
+ * the same turn, so they are ignored for such a tab.
+ */
+const isChatView = (tab: Pick<Tab, 'type' | 'config'>): boolean => tab.type === 'agent' && tab.config?.view === 'chat'
+
 const fireTime = (firedAt: unknown): number =>
   typeof firedAt === 'number' && Number.isFinite(firedAt) ? firedAt : Date.now()
 
@@ -85,7 +93,7 @@ export function hookFired(
   firedAt: unknown
 ): TerminalStatus | null {
   const tab = tables.tabs.get(tabId)
-  if (!tab) return null
+  if (!tab || isChatView(tab)) return null
   const ts = fireTime(firedAt)
   // Session and prompt starts are tracked whether or not the event goes on to
   // change the status: the unprompted-idle check below reads them.
@@ -112,7 +120,7 @@ export function hookFired(
  */
 export function statusReported(tabId: string, status: TerminalStatus, firedAt: unknown): void {
   const tab = tables.tabs.get(tabId)
-  if (!tab) return
+  if (!tab || isChatView(tab)) return
   if (!accept(tabId, fireTime(firedAt))) return
   attentionKind.delete(tabId)
   apply(tabId, tab.worktreeId, status)
@@ -127,7 +135,7 @@ export function statusReported(tabId: string, status: TerminalStatus, firedAt: u
  */
 export function humanTyped(tabId: string, data: string): void {
   const tab = tables.tabs.get(tabId)
-  if (!tab || !isPtyTabType(tab.type) || tab.status !== 'needs_attention') return
+  if (!tab || !ownsPty(tab) || tab.status !== 'needs_attention') return
   if (data.replace(TERMINAL_REPORTS, '').length === 0) return
   // The human's response supersedes anything already in flight: hook events
   // fired before this moment must not overwrite the flip below.
@@ -149,7 +157,7 @@ export function resetWorktree(worktreeId: string): void {
   const now = Date.now()
   for (const pane of worktree.panes) {
     for (const tab of pane.tabs) {
-      if (!isPtyTabType(tab.type)) continue
+      if (!hasAgentStatus(tab)) continue
       statusAppliedAt.set(tab.id, now)
       attentionKind.delete(tab.id)
       tables.tabs.updateStatus(tab.id, 'idle')
@@ -165,9 +173,23 @@ export function resetWorktree(worktreeId: string): void {
  */
 export function ptyExited(tabId: string): void {
   const tab = tables.tabs.get(tabId)
-  if (!tab || !isPtyTabType(tab.type)) return
+  if (!tab || !hasAgentStatus(tab)) return
   attentionKind.delete(tabId)
   apply(tabId, tab.worktreeId, 'idle')
+}
+
+/**
+ * A chat-view tab's driver moved its session on: a turn started or ended, or a
+ * request is waiting on the human. The driver's events arrive in order, so this
+ * supersedes anything already in flight rather than racing it by fire time.
+ */
+export function chatStatus(tabId: string, status: TerminalStatus): void {
+  const tab = tables.tabs.get(tabId)
+  if (!tab || !hasAgentStatus(tab)) return
+  statusAppliedAt.set(tabId, Date.now())
+  attentionKind.delete(tabId)
+  if (tab.status === status) return
+  apply(tabId, tab.worktreeId, status)
 }
 
 /** The tab's agent could not be launched. */

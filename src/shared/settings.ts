@@ -135,6 +135,12 @@ export const SETTINGS = {
   worktreeBranchPrefix: spec<string>({
     default: DEFAULT_WORKTREE_BRANCH_PREFIX,
     parse: (v) => (typeof v === 'string' ? cleanBranchPrefix(v) : undefined)
+  }),
+  // Chat by default: a tab whose agent can't chat (no driver, setup failing)
+  // still opens in the terminal and says why.
+  agentDefaultView: spec<Settings['agentDefaultView']>({
+    default: 'chat',
+    parse: (v) => (v === 'chat' || v === 'terminal' ? v : undefined)
   })
   // `any` for the parsed type only: it differs per key (alerts parses to a
   // subset of its toggles), and each entry above states its own.

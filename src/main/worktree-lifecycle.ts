@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import {
-  isPtyTabType,
+  ownsPty,
   type Project,
   type Repo,
   type RemoveWorktreeOptions,
@@ -128,7 +128,7 @@ export async function removeWorktree(worktreeId: string, opts: RemoveWorktreeOpt
     } catch (err) {
       runtime.gitWatcher.watch(worktree.path)
       for (const pane of worktree.panes) {
-        for (const tab of pane.tabs) if (isPtyTabType(tab.type)) startPtyTab(worktree, tab)
+        for (const tab of pane.tabs) if (ownsPty(tab)) startPtyTab(worktree, tab)
       }
       announce()
       throw err

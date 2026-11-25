@@ -1,4 +1,4 @@
-import { isPtyTabType, type RailFolderSpot, type Worktree } from '@shared/types'
+import { hasAgentStatus, type RailFolderSpot, type Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { railRows, type RailAction, type RailRow } from './folders'
@@ -37,7 +37,7 @@ export function newRailFolder(spot?: RailFolderSpot): void {
 /** Open terminal and agent tabs in a worktree: what closes with it. */
 export function ptyCount(worktree: Worktree | null | undefined): number {
   if (!worktree) return 0
-  return worktree.panes.reduce((n, pane) => n + pane.tabs.filter((t) => isPtyTabType(t.type)).length, 0)
+  return worktree.panes.reduce((n, pane) => n + pane.tabs.filter((t) => hasAgentStatus(t)).length, 0)
 }
 
 /** A project's folder session, if it has one. */

@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Settings } from 'lucide-react'
-import { isPtyTabType } from '@shared/types'
+import { hasAgentStatus } from '@shared/types'
 import { useStore } from '@renderer/store'
 
 /**
@@ -14,7 +14,7 @@ export default function RailFooter(): JSX.Element {
   const terminalCount = worktrees.reduce(
     (total, worktree) =>
       total +
-      worktree.panes.reduce((sum, pane) => sum + pane.tabs.filter((tab) => isPtyTabType(tab.type)).length, 0),
+      worktree.panes.reduce((sum, pane) => sum + pane.tabs.filter((tab) => hasAgentStatus(tab)).length, 0),
     0
   )
 

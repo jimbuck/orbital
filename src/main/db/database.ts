@@ -247,6 +247,16 @@ function migrate(d: Database.Database): void {
       key   TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    -- A chat-view agent tab's event log (shared/chat.ts ChatEvent as JSON),
+    -- append-only and sequence-numbered per tab. Goes with its tab.
+    CREATE TABLE IF NOT EXISTS chat_events (
+      tab_id     TEXT NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
+      seq        INTEGER NOT NULL,
+      event      TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (tab_id, seq)
+    ) WITHOUT ROWID;
   `)
 
   // Migrations for databases created before a column existed.

@@ -574,6 +574,8 @@ export const contract = {
   onTerminalData: event<TerminalDataEvent>(),
   onTerminalExit: event<TerminalExitEvent>(),
   onChatEvent: event<ChatEventEnvelope>(),
+  /** A profile's chat setup check finished (or was invalidated and re-run). */
+  onAgentSetupStatus: event<AgentSetupStatus>(),
   onAlert: event<AlertEvent>(),
   onUpdateStatus: event<UpdateStatus>(),
   onGitChanged: event<GitChangedEvent>(),

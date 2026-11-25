@@ -2,6 +2,8 @@ import * as workspace from './workspace'
 import * as repos from './repos'
 import * as projects from './projects'
 import * as agentConfig from './agent-config'
+import * as agentChat from './agent-chat'
+import * as chat from './chat'
 import * as worktrees from './worktrees'
 import * as layout from './layout'
 import * as terminals from './terminals'
@@ -24,6 +26,8 @@ export function registerIpc(): void {
   repos.register()
   projects.register()
   agentConfig.register()
+  agentChat.register()
+  chat.register()
   worktrees.register()
   layout.register()
   terminals.register()

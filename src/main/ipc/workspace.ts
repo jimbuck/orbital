@@ -3,7 +3,8 @@ import { app, dialog } from 'electron'
 import { IPC } from '@shared/contract'
 import { runtime, tables } from '../runtime'
 import { logger } from '../services/logger'
-import { patchTouches, setSettings } from '../services/settings'
+import { getSettings, patchTouches, setSettings } from '../services/settings'
+import { invalidateAgentSetup } from '../services/agents/chat/setup'
 import { exportWorkspaceToFile, importWorkspaceFromFile } from '../services/workspaces'
 import { refreshJumpList } from '../services/jump-list'
 import { handle, broadcast } from './handle'
@@ -32,6 +33,7 @@ export function register(): void {
   h(IPC.setSettings, (_e, patch) => {
     // Merges the patch's keys into the workspace's settings behind the facade,
     // leaving every key the renderer did not send untouched.
+    const before = patchTouches(patch, 'agents') ? getSettings().agents : []
     const s = setSettings(patch)
     // Each side effect is gated on the key that actually drives it. Patches are
     // single-key and frequent — a theme click sends { theme }, an untouched Save
@@ -47,6 +49,16 @@ export function register(): void {
     // patch: a patch that leaves debugLogging out must not be read as "turn it
     // off", and the stored value is the one another instance may have just set.
     if (patchTouches(patch, 'debugLogging')) logger.setEnabled(s.debugLogging)
+    // A profile's exec path, config dir or env decides whether its chat setup
+    // check passes, so a saved change re-runs the check on next use.
+    if (patchTouches(patch, 'agents')) {
+      const changed = new Set(
+        [...before, ...s.agents]
+          .filter((a) => JSON.stringify(before.find((b) => b.id === a.id)) !== JSON.stringify(s.agents.find((b) => b.id === a.id)))
+          .map((a) => a.id)
+      )
+      for (const id of changed) invalidateAgentSetup(id)
+    }
     broadcast()
     return s
   })
