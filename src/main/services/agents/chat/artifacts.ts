@@ -30,7 +30,7 @@ export const MAX_TITLE_LENGTH = 200
 /** Appended to the session's system prompt, so it costs tokens every turn: keep it short. */
 export const ARTIFACT_GUIDANCE = [
   'Orbital tools (MCP server "orbital"):',
-  '- show_artifact: show the user something they would rather look at than read as text, such as a visual, diagram, chart, rich report or HTML page. Pass exactly one of html, file (a .html, .htm, .md or .svg path in the workspace), url or markdown. Write HTML as one self-contained document with inline CSS and JS. It renders locally in a sandboxed frame with no access to the app, so do not rely on remote assets. The user sees it, so do not repeat its content in your reply.',
+  '- show_artifact: show the user something they would rather look at than read as text, such as a visual, diagram, chart, rich report or HTML page. Pass exactly one of html, file (a .html, .htm, .md or .svg path in the workspace), url or markdown. Write HTML as one self-contained document with inline CSS and JS. It renders locally in a sandboxed frame with no access to the app, so do not rely on remote assets. The user sees it, so do not repeat its content in your reply. It is themed to match the app: color-scheme is set and CSS variables such as --color-pane, --color-text, --color-muted, --color-line, --color-accent, --font-sans and --font-mono are defined, so use them instead of hard-coded colors.',
   '- open_file: open a workspace file (optionally at a line) in front of the user.'
 ].join('\n')
 

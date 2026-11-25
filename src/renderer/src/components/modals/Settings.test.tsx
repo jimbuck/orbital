@@ -36,6 +36,7 @@ function makeSettings(theme: ThemeMode, pair?: SystemPair): SettingsModel {
     defaultOpenAction: 'right',
     externalEditor: '',
     worktreeBranchPrefix: 'feature/',
+    agentDefaultView: 'chat',
     accentColor: null
   } as unknown as SettingsModel
 }

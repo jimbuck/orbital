@@ -89,11 +89,12 @@ cached and you can re-run it from the message.
 | Message | What it means | What to do |
 |---|---|---|
 | Not installed | Orbital can't find the `claude` command. | Install Claude Code, then re-check. |
-| Logged out | Claude Code has no valid login for this profile, or the API key was rejected. | Run `claude auth login` in a terminal tab, or fix the key in Settings. |
+| Logged out | Claude Code has no valid login for this profile, or the API key was rejected. | Run `claude` and `/login` in a terminal tab, or fix the key in Settings. |
 | Rate limited | The account hit a usage limit. | Wait for the reset, or switch to an API key. |
 | Timed out | The check got no answer in time. | Check your network and re-check. |
 | Failed | Something else went wrong. | Read the message. It includes the underlying error. |
 | Not supported | This agent has no Chat driver. | Use the terminal view. |
 
-The tab stays in the terminal view until the check passes, so a problem here
-never blocks you from working.
+If the check has already failed, new tabs open in the terminal view. If it
+fails after a tab opened in Chat, the tab switches to the terminal and leaves
+the reason in the conversation, so a problem here never blocks you from working.
