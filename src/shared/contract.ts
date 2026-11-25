@@ -50,6 +50,17 @@ import type {
   GithubRepoNameCheck,
   GithubRepoSummary
 } from './github'
+import type {
+  AgentSetupStatus,
+  AgentView,
+  ApiKeyStatus,
+  ChatAnswer,
+  ChatEventEnvelope,
+  ChatInput,
+  ChatSnapshot,
+  ChatViewSwitch,
+  PermissionMode
+} from './chat'
 
 /**
  * The window contract: everything the renderer can ask of the main process,
@@ -321,6 +332,32 @@ export const contract = {
   /** Save the clipboard image (if any) to a scratch PNG and return its absolute path — used for terminal image paste. */
   pasteClipboardImage: invoke<() => Promise<string | null>>(),
 
+  // chat view (agent tabs shown as a conversation; see shared/chat.ts)
+  /** Current conversation state + sequence cut-point; apply onChatEvent envelopes with a greater seq. */
+  chatSnapshot: invoke<(tabId: string) => Promise<ChatSnapshot>>(),
+  /** Send a user message (starts or resumes the session if needed). */
+  chatSend: invoke<(tabId: string, input: ChatInput) => Promise<void>>(),
+  chatInterrupt: invoke<(tabId: string) => Promise<void>>(),
+  /** Answer a pending permission / question / plan request. */
+  chatRespond: invoke<(tabId: string, requestId: string, answer: ChatAnswer) => Promise<void>>(),
+  chatSetModel: invoke<(tabId: string, model: string) => Promise<void>>(),
+  chatSetPermissionMode: invoke<(tabId: string, mode: PermissionMode) => Promise<void>>(),
+  /**
+   * Flip an agent tab between chat and terminal on the same session. Without
+   * `force`, a running turn or pending request answers `busy`; with it, main
+   * interrupts first.
+   */
+  chatSetView: invoke<(tabId: string, view: AgentView, force?: boolean) => Promise<ChatViewSwitch>>(),
+  /** Which of these worktree-relative or absolute paths exist (file-reference linking). */
+  chatCheckPaths: invoke<(tabId: string, paths: string[]) => Promise<Record<string, boolean>>>(),
+  /** Ask the session to publish an artifact to claude.ai through Claude Code's own tooling. */
+  chatPublishArtifact: invoke<(tabId: string, artifactId: string) => Promise<void>>(),
+  /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */
+  agentSetupCheck: invoke<(agentId: string, refresh?: boolean) => Promise<AgentSetupStatus>>(),
+  agentApiKeyStatus: invoke<(agentId: string) => Promise<ApiKeyStatus>>(),
+  /** Store (encrypted) or clear (null) a profile's Console API key. Rejects subscription tokens. */
+  agentSetApiKey: invoke<(agentId: string, key: string | null) => Promise<ApiKeyStatus>>(),
+
   // git
   gitStatus: invoke<(worktreeId: string) => Promise<GitStatus>>(),
   gitStage: invoke<(worktreeId: string, path: string) => Promise<void>>(),
@@ -536,6 +573,7 @@ export const contract = {
   onStateChanged: event<AppState>(),
   onTerminalData: event<TerminalDataEvent>(),
   onTerminalExit: event<TerminalExitEvent>(),
+  onChatEvent: event<ChatEventEnvelope>(),
   onAlert: event<AlertEvent>(),
   onUpdateStatus: event<UpdateStatus>(),
   onGitChanged: event<GitChangedEvent>(),

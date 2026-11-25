@@ -1,0 +1,290 @@
+/**
+ * The chat view's shared model: what main streams to the renderer for an
+ * agent tab shown as a conversation instead of a terminal. Every driver
+ * (Claude Agent SDK, Codex app-server, ACP) normalizes into these types, and
+ * the UI reads only these, plus `capabilities` — never the agent's name.
+ *
+ * Design (docs/research/claude-ui/PROPOSAL.md):
+ *  - Items are UPSERTED whole by id (T3 Code's approach). `delta` events are
+ *    the only fine-grained ones, and only for streaming text/thinking; the
+ *    item they belong to always follows in full once the block completes.
+ *  - Main keeps an append-only, sequence-numbered event log per tab. The
+ *    renderer (and later a remote client) loads a `ChatSnapshot` and then
+ *    applies every `ChatEventEnvelope` with `seq > snapshot.seq`.
+ *
+ * Types only: imported by main, preload and renderer.
+ */
+
+/** Which view an agent tab shows. Persisted on TabConfig.view. */
+export type AgentView = 'chat' | 'terminal'
+
+/** Which driver runs a chat session. */
+export type ChatDriverKind = 'claude-sdk' | 'codex-app-server' | 'acp'
+
+/** What a driver can do. The UI shows or hides controls from this alone. */
+export interface ChatCapabilities {
+  streaming: boolean
+  /** Accepts images in user input. */
+  images: boolean
+  /** Asks the UI before running tools (PermissionRequest). */
+  permissions: boolean
+  planMode: boolean
+  interrupt: boolean
+  resume: boolean
+  setModel: boolean
+  setPermissionMode: boolean
+  slashCommands: boolean
+  /** The same session can be reopened in a terminal (the per-tab toggle). */
+  terminalView: boolean
+  /** The injected Orbital MCP server (show_artifact, open_file) is available. */
+  artifacts: boolean
+  /** "Publish to claude.ai" can be offered for artifacts. */
+  publish: boolean
+}
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+
+/** How the session's calls are billed, from `claude auth status` / the key setting. */
+export type ChatBilling = 'subscription' | 'api-key' | 'unknown'
+
+export interface ChatImage {
+  /** e.g. image/png */
+  mediaType: string
+  /** base64, no data: prefix */
+  data: string
+  name?: string
+}
+
+export interface SlashCommand {
+  name: string
+  description?: string
+  argumentHint?: string
+}
+
+export interface ChatModelOption {
+  id: string
+  label: string
+  description?: string
+}
+
+/** Subscription usage window, from Claude's rate_limit_event. */
+export interface RateLimitInfo {
+  /** e.g. 'allowed' | 'allowed_warning' | 'rejected' */
+  status: string
+  /** epoch seconds */
+  resetsAt?: number
+  /** e.g. 'five_hour' | 'seven_day' */
+  type?: string
+  /** 0..1 when the driver knows it */
+  utilization?: number
+}
+
+export interface TurnUsage {
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** At API prices. On a subscription this is an estimate only — label it so. */
+  costUsd?: number
+  durationMs?: number
+  /** Tokens in the context window after the turn, when known. */
+  contextTokens?: number
+  contextWindow?: number
+}
+
+/** The session-level facts the header, composer and pickers show. */
+export interface ChatSessionInfo {
+  tabId: string
+  agentId: string
+  /** Provider id (claude | codex | ...). */
+  provider: string
+  driver: ChatDriverKind
+  capabilities: ChatCapabilities
+  state: 'idle' | 'starting' | 'ready' | 'ended' | 'error'
+  /** The agent's conversation id (Claude: the session uuid). */
+  sessionId?: string
+  model?: string
+  models?: ChatModelOption[]
+  permissionMode?: PermissionMode
+  commands?: SlashCommand[]
+  billing?: ChatBilling
+  /** Last four chars of the API key in use, when billing is 'api-key'. */
+  apiKeyLast4?: string
+  /** Agent CLI version, e.g. "2.1.332". */
+  version?: string
+  cwd?: string
+  rateLimit?: RateLimitInfo
+  lastTurnUsage?: TurnUsage
+}
+
+export type ToolKind = 'read' | 'edit' | 'exec' | 'search' | 'fetch' | 'mcp' | 'task' | 'todo' | 'other'
+
+export interface ToolOutput {
+  text?: string
+  images?: ChatImage[]
+  isError?: boolean
+}
+
+/** A file change a tool made (Edit / MultiEdit / Write / apply_patch). The renderer builds a FileDiff from it. */
+export interface ToolEdit {
+  /** Absolute or cwd-relative path, as the agent gave it. */
+  path: string
+  /** Each replacement. For a Write/create, one entry with old '' and new = the whole file. */
+  edits: { old: string; new: string }[]
+  created?: boolean
+}
+
+export interface ArtifactSource {
+  /** The HTML to render in the sandboxed frame (always set for html artifacts). */
+  html?: string
+  /** The local file the artifact was read from, if any (worktree-relative or absolute). */
+  file?: string
+  /** A URL artifact (opened in a browser tab, never framed). */
+  url?: string
+  /** A markdown artifact, rendered like an assistant message. */
+  markdown?: string
+}
+
+interface ItemBase {
+  id: string
+  /** The tool_use id of the Task/subagent this item ran under, if any. The UI nests it there. */
+  parentId?: string
+  /** epoch ms */
+  createdAt?: number
+}
+
+export type TurnItem =
+  | (ItemBase & { kind: 'user'; text: string; images?: ChatImage[] })
+  | (ItemBase & { kind: 'assistant'; markdown: string; final: boolean })
+  | (ItemBase & { kind: 'thinking'; text: string; final: boolean })
+  | (ItemBase & {
+      kind: 'tool'
+      tool: string
+      toolKind: ToolKind
+      status: 'pending' | 'running' | 'ok' | 'error' | 'denied'
+      /** One-line summary for the collapsed card, e.g. "src/main/index.ts" or "npm test". */
+      title?: string
+      input: unknown
+      output?: ToolOutput
+      edit?: ToolEdit
+    })
+  | (ItemBase & { kind: 'plan'; entries: { text: string; status: 'pending' | 'active' | 'done' }[] })
+  | (ItemBase & {
+      kind: 'artifact'
+      title: string
+      source: ArtifactSource
+      /** claude.ai link once published. */
+      publishedUrl?: string
+    })
+  /** Something the user should see inline (a resumed session, an error, a hook block). */
+  | (ItemBase & { kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string })
+
+export type TurnItemKind = TurnItem['kind']
+
+export interface PermissionRequest {
+  kind: 'permission'
+  id: string
+  tool: string
+  toolUseId?: string
+  input: unknown
+  /** e.g. "Claude wants to run: npm test" */
+  title?: string
+  description?: string
+  /** Offer an "always allow" button (the driver knows a rule it can add). */
+  canAlwaysAllow?: boolean
+}
+
+export interface QuestionRequest {
+  kind: 'question'
+  id: string
+  questions: {
+    question: string
+    header?: string
+    multiSelect?: boolean
+    options: { label: string; description?: string }[]
+  }[]
+}
+
+export interface PlanApprovalRequest {
+  kind: 'plan'
+  id: string
+  /** The proposed plan, markdown. */
+  plan: string
+}
+
+export type ChatRequest = PermissionRequest | QuestionRequest | PlanApprovalRequest
+
+export type ChatAnswer =
+  | { kind: 'permission'; decision: 'allow' | 'allow_always' | 'deny'; message?: string }
+  /** question text → chosen label(s) (comma-joined for multiSelect) or free text */
+  | { kind: 'question'; answers: Record<string, string> }
+  | { kind: 'plan'; approve: boolean; mode?: PermissionMode; feedback?: string }
+
+export type TurnState = 'running' | 'done' | 'interrupted' | 'error'
+
+export type ChatEvent =
+  /** Session facts changed (merge into ChatSessionInfo). */
+  | { t: 'session'; info: Partial<Omit<ChatSessionInfo, 'tabId'>> }
+  | { t: 'turn'; turnId: string; state: TurnState; usage?: TurnUsage; error?: string }
+  /** Upsert by item.id. */
+  | { t: 'item'; item: TurnItem }
+  /** Append streaming text to an assistant/thinking item (create it empty if unseen). */
+  | { t: 'delta'; itemId: string; kind: 'assistant' | 'thinking'; text: string; parentId?: string }
+  | { t: 'request'; req: ChatRequest }
+  /** A request was answered or withdrawn. */
+  | { t: 'request-done'; id: string }
+  /** Drop every item (a /clear, or history rebuilt from the transcript). */
+  | { t: 'reset'; items?: TurnItem[] }
+
+export interface ChatEventEnvelope {
+  tabId: string
+  seq: number
+  event: ChatEvent
+}
+
+export interface ChatSnapshot {
+  tabId: string
+  /** Apply envelopes with seq greater than this. */
+  seq: number
+  session: ChatSessionInfo
+  turn: { turnId: string; state: TurnState } | null
+  items: TurnItem[]
+  requests: ChatRequest[]
+}
+
+export interface ChatInput {
+  text: string
+  images?: ChatImage[]
+}
+
+/** Result of asking to flip a tab between chat and terminal. */
+export type ChatViewSwitch =
+  | { ok: true }
+  /** A turn is running or a request is pending; call again with force to interrupt and switch. */
+  | { ok: false; reason: 'busy' }
+  /** This agent has no chat driver, or its setup check failed. */
+  | { ok: false; reason: 'unsupported'; message: string }
+
+/** Per-profile readiness for the chat view (claude --version, auth status, a tiny call). */
+export interface AgentSetupStatus {
+  agentId: string
+  ok: boolean
+  /** What the user must do: install / log in (or fix the key) / wait / look at the error. */
+  stage: 'ok' | 'missing' | 'logged_out' | 'rate_limited' | 'timeout' | 'failed' | 'unsupported'
+  message: string
+  version?: string
+  billing?: ChatBilling
+  /** e.g. 'max' | 'pro' — from auth status, when on a subscription. */
+  subscriptionType?: string
+  apiKeyLast4?: string
+  /** epoch ms */
+  checkedAt: number
+}
+
+/** What the renderer may know about a profile's stored API key. Never the key. */
+export interface ApiKeyStatus {
+  set: boolean
+  last4?: string
+  /** safeStorage is unavailable on this machine, so keys can't be stored. */
+  unavailable?: boolean
+}

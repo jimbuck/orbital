@@ -500,6 +500,12 @@ export interface TabConfig {
    */
   agentPrompt?: string
   /**
+   * agent: show the session as a chat (Agent SDK driver) or as the agent's own
+   * TUI in a terminal. Flipped in place on the same session (chatSetView).
+   * Unset on tabs made before the chat view existed, which read as 'terminal'.
+   */
+  view?: import('./chat').AgentView
+  /**
    * search: what this Search tab is searching for. Persisted so a tab restored
    * after a restart comes back on the query you left it on.
    */

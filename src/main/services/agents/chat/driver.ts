@@ -1,0 +1,77 @@
+/**
+ * The seam between ChatSessionService and the processes that run an agent
+ * conversation. One driver instance runs one tab's session. Drivers translate
+ * their agent's protocol (Agent SDK messages, Codex app-server JSON-RPC, ACP)
+ * into the normalized ChatEvent stream from @shared/chat; the service owns the
+ * event log, sequence numbers, status and IPC.
+ *
+ * Rules every driver follows:
+ *  - Emit items by stable id and re-emit the WHOLE item on change (upsert).
+ *  - Use `delta` only for streaming assistant/thinking text, and always follow
+ *    the deltas with the completed item (final: true).
+ *  - Emit `{ t: 'turn', state: 'running' }` when a turn starts and exactly one
+ *    terminal turn state ('done' | 'interrupted' | 'error') when it ends. A turn
+ *    that was interrupted reports 'interrupted' even if the agent says success.
+ *  - Emit a `request` for anything the user must answer, and `request-done`
+ *    once it is answered (by respond()) or withdrawn (interrupt, stop).
+ *  - Never throw from the event listener path; report failures as a turn
+ *    'error' plus a notice item.
+ *  - Never read, store or log credentials. Env comes in ready-made.
+ */
+import type {
+  ChatAnswer,
+  ChatCapabilities,
+  ChatDriverKind,
+  ChatEvent,
+  ChatInput,
+  PermissionMode,
+  SlashCommand
+} from '@shared/chat'
+
+/** An MCP server the session should have, beyond the agent's own config. */
+export type ChatMcpServer =
+  | { name: string; type: 'http'; url: string; headers?: Record<string, string> }
+  | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
+
+export interface ChatStartOptions {
+  tabId: string
+  agentId: string
+  cwd: string
+  /** Extra directories the agent may reach (project member repos). */
+  addDirs?: string[]
+  /** Fresh, fully built child env (see claude-sdk.ts buildChildEnv). The driver may mutate its own copy. */
+  env: Record<string, string>
+  /** The executable to run (resolved from the profile / repo / PATH). */
+  execPath?: string
+  /** Extra CLI args from the profile. Drivers pass only those they can validate. */
+  profileArgs?: string[]
+  /** Continue this conversation, or start a new one under this id. */
+  session?: { id: string; resume: boolean }
+  /** Text appended to the agent's system prompt (Orbital's briefing + artifact guidance). */
+  appendSystemPrompt?: string
+  model?: string
+  permissionMode?: PermissionMode
+  mcpServers?: ChatMcpServer[]
+}
+
+export interface AgentDriver {
+  readonly kind: ChatDriverKind
+  readonly capabilities: ChatCapabilities
+  /** Spawn/connect. Resolves once the agent accepts input (it may still be starting its session). */
+  start(opts: ChatStartOptions): Promise<void>
+  /** Queue a user message. Starts a turn. */
+  send(input: ChatInput): Promise<void>
+  /** Stop the running turn. Resolves when the turn has ended. Safe to call when idle. */
+  interrupt(): Promise<void>
+  respond(requestId: string, answer: ChatAnswer): Promise<void>
+  setModel?(model: string): Promise<void>
+  setPermissionMode?(mode: PermissionMode): Promise<void>
+  commands?(): Promise<SlashCommand[]>
+  /** End the session and wait for the child process to exit. Idempotent. */
+  stop(): Promise<void>
+  /** Subscribe to normalized events. Returns an unsubscribe. */
+  on(listener: (e: ChatEvent) => void): () => void
+}
+
+/** Makes a driver for a profile's provider, or null when that provider has no chat support. */
+export type DriverFactory = (provider: string) => AgentDriver | null
