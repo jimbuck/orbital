@@ -10,10 +10,12 @@ import {
   SplitSquareHorizontal,
   SplitSquareVertical,
   Columns2,
-  TextSearch
+  TextSearch,
+  MessagesSquare,
+  SquareTerminal
 } from 'lucide-react'
 import type { AgentConfig, Worktree, Pane, Tab, TabConfig, TabType } from '@shared/types'
-import { providerLabel, resolveAgentRef } from '@shared/types'
+import { ownsPty, providerLabel, resolveAgentRef } from '@shared/types'
 import { ClaudeIcon, CodexIcon, CursorIcon } from '../icons'
 import { useStore } from '@renderer/store'
 import { useSetting } from '@renderer/lib/settings'
@@ -21,6 +23,7 @@ import { StatusDot } from '@renderer/lib/status'
 import { ContextMenu, MenuItem, MenuConfirm, clampMenuPos, type MenuPos } from '../rail/menu'
 import { dropSlot, isNoopDrop } from '@shared/tabOrder'
 import { TAB_DND } from './PaneGroup'
+import { agentViewOf, switchAgentView } from './chat/viewSwitch'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -175,7 +178,9 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   const requestClose = async (pos: MenuPos, tabs: Tab[]): Promise<void> => {
     const alive = await Promise.all(
       tabs.map((t) =>
-        t.type === 'terminal' || t.type === 'agent' ? window.orbital.terminalAlive(t.id) : false
+        ownsPty(t)
+          ? window.orbital.terminalAlive(t.id)
+          : t.type === 'agent' && (t.status === 'working' || t.status === 'needs_attention')
       )
     )
     if (alive.some(Boolean)) setCloseConfirm({ pos, tabs })
@@ -313,6 +318,7 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                 {tabTitle(tab, tabAgent(tab, agents, defaultAgentId))}
               </span>
             )}
+            {tab.type === 'agent' && <ViewToggle tab={tab} />}
             <button
               onClick={(e) => {
                 e.stopPropagation()
@@ -455,6 +461,26 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             label="Rename tab"
             onClick={() => startRename(tabMenu.tab)}
           />
+          {tabMenu.tab.type === 'agent' &&
+            (agentViewOf(tabMenu.tab) === 'chat' ? (
+              <MenuItem
+                icon={<SquareTerminal size={13} strokeWidth={1.5} />}
+                label="Switch to terminal view"
+                onClick={() => {
+                  setTabMenu(null)
+                  void switchAgentView(tabMenu.tab.id, 'terminal')
+                }}
+              />
+            ) : (
+              <MenuItem
+                icon={<MessagesSquare size={13} strokeWidth={1.5} />}
+                label="Switch to chat view"
+                onClick={() => {
+                  setTabMenu(null)
+                  void switchAgentView(tabMenu.tab.id, 'chat')
+                }}
+              />
+            ))}
           <div className="my-1 h-px bg-soft" />
           <MenuItem
             icon={<SplitSquareHorizontal size={13} strokeWidth={1.5} />}
@@ -516,6 +542,29 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
         </ContextMenu>
       )}
     </div>
+  )
+}
+
+/**
+ * An agent tab's view, as a glyph on its chip: a conversation for the chat
+ * view, a prompt for the terminal. It is also the switch between them, on the
+ * same session (see chat/viewSwitch).
+ */
+function ViewToggle({ tab }: { tab: Tab }): JSX.Element {
+  const chat = agentViewOf(tab) === 'chat'
+  const label = chat ? 'Chat view. Switch to terminal view' : 'Terminal view. Switch to chat view'
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation()
+        void switchAgentView(tab.id, chat ? 'terminal' : 'chat')
+      }}
+      aria-label={label}
+      title={label}
+      className={`-mx-0.5 flex size-4 items-center justify-center rounded text-faint hover:text-text-2 ${FOCUS}`}
+    >
+      {chat ? <MessagesSquare size={12} strokeWidth={1.5} /> : <SquareTerminal size={12} strokeWidth={1.5} />}
+    </button>
   )
 }
 

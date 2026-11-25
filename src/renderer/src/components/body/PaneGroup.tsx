@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType, type JSX } from 'react'
 import { Orbit, Terminal, Globe, FileText, TextSearch } from 'lucide-react'
 import type { Worktree, Pane, LayoutNode, DropEdge, TabConfig, TabType } from '@shared/types'
+import { ownsPty } from '@shared/types'
 import { ClaudeIcon, CodexIcon, CursorIcon, type BrandIconProps } from '../icons'
 import { useStore, activeWorktree } from '@renderer/store'
 import { useSetting } from '@renderer/lib/settings'
@@ -10,6 +11,8 @@ import TerminalTab from './TerminalTab'
 import EditorTab from './EditorTab'
 import BrowserTab from './BrowserTab'
 import SearchTab from './SearchTab'
+import ChatView from './chat/ChatView'
+import { ViewSwitchPrompt } from './chat/viewSwitch'
 
 /** Custom drag MIME carrying a tab id, so only Orbital tab-drags trigger drop zones. */
 export const TAB_DND = 'application/x-orbital-tab'
@@ -167,9 +170,14 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
   const [dropEdge, setDropEdge] = useState<DropEdge | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0]
-  // Terminal AND agent tabs are PTY-backed and share the xterm view; keep both
-  // mounted (hidden when inactive) so their PTYs survive tab switches.
-  const ptyTabs = pane.tabs.filter((t) => t.type === 'terminal' || t.type === 'agent')
+  // Terminal tabs, and agent tabs in the terminal view, are PTY-backed and share
+  // the xterm view; keep them mounted (hidden when inactive) so their PTYs
+  // survive tab switches.
+  const ptyTabs = pane.tabs.filter(ownsPty)
+  // Agent tabs in the chat view run through a chat driver instead. They stay
+  // mounted for the same reason: a reply keeps streaming into a hidden tab, and
+  // its scroll position, draft and opened rows are there when you come back.
+  const chatTabs = pane.tabs.filter((t) => t.type === 'agent' && !ownsPty(t))
   // Editor tabs keep in-memory-only state (selected file, unsaved draft, tree
   // expansion, view mode, scroll); keep them mounted (hidden when inactive) so
   // that state survives switching away and back.
@@ -236,6 +244,17 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
             </div>
           )
         })}
+        {chatTabs.map((t) => {
+          const isActive = !!activeTab && t.id === activeTab.id
+          return (
+            <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
+              {/* `active` tells the chat to follow its tail again and take focus when shown. */}
+              <ChatView tab={t} active={isActive} />
+            </div>
+          )
+        })}
+        {/* "Interrupt and switch?" for a tab of this pane flipping between chat and terminal. */}
+        <ViewSwitchPrompt pane={pane} />
 
         {/* Editor tabs stay mounted so their in-memory state survives switches.
             Keyed by tab id: without it React reuses the instance across editor

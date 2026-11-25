@@ -1,0 +1,656 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { AgentSetupStatus, ChatAnswer, ChatEvent, ChatEventEnvelope, ChatInput, ChatSnapshot, ChatViewSwitch } from '@shared/chat'
+import type { Tab, Worktree } from '@shared/types'
+import { useStore } from '@renderer/store'
+import { __flushChat, __resetChatStore, chatState } from '@renderer/lib/chatStore'
+import ChatView from './ChatView'
+import { __resetDrafts } from './Composer'
+import { __resetFileRefs } from './fileRefs'
+import {
+  FIXTURE_TAB,
+  PIXEL_PNG,
+  envelopes,
+  fixtureItems,
+  fixtureSnapshot,
+  longHistory,
+  pendingToolItem,
+  permissionRequest,
+  planRequest,
+  questionRequest,
+  streamingEvents
+} from './fixtures'
+import { __resetMarkdownCache } from './markdown'
+import { ViewSwitchPrompt, useViewSwitch } from './viewSwitch'
+
+/**
+ * The chat view against a fixture conversation and a stubbed bridge: what a
+ * user would see, and what reaches main when they act on it.
+ */
+
+// The artifact card and pane are another module's; here they only need to be placed.
+vi.mock('./artifact/ArtifactCard', () => ({
+  ArtifactCard: ({ item, onOpenBeside }: { item: { id: string; title: string }; onOpenBeside: (id: string) => void }) => (
+    <div data-testid="artifact-card">
+      {item.title}
+      <button onClick={() => onOpenBeside(item.id)}>Open beside</button>
+    </div>
+  )
+}))
+vi.mock('./artifact/ArtifactPane', () => ({
+  ArtifactPane: ({ item, onClose }: { item: { title: string }; onClose: () => void }) => (
+    <div data-testid="artifact-pane">
+      {item.title}
+      <button onClick={onClose}>Close pane</button>
+    </div>
+  )
+}))
+
+const TAB = FIXTURE_TAB
+
+const tab: Tab = { id: TAB, worktreeId: 'w1', paneId: 'p1', type: 'agent', status: 'idle', position: 0, config: { agentId: 'claude', view: 'chat' } }
+
+const worktree = {
+  id: 'w1',
+  repoId: 'r1',
+  kind: 'root',
+  name: 'orbital',
+  path: 'C:/repo/orbital',
+  branch: 'main',
+  status: 'idle',
+  taskId: null,
+  layout: { type: 'pane', paneId: 'p1' },
+  createdAt: 0,
+  panes: [{ id: 'p1', worktreeId: 'w1', activeTabId: TAB, tabs: [tab] }]
+} as unknown as Worktree
+
+let bridge: ((env: ChatEventEnvelope) => void) | null
+let snapshot: ChatSnapshot
+let setup: AgentSetupStatus
+let seq: number
+let viewSwitch: ChatViewSwitch
+
+const chatSend = vi.fn(async (_tab: string, _input: ChatInput) => undefined)
+const chatRespond = vi.fn(async (_tab: string, _id: string, _answer: ChatAnswer) => undefined)
+const chatInterrupt = vi.fn(async () => undefined)
+const chatSetModel = vi.fn(async () => undefined)
+const chatSetPermissionMode = vi.fn(async () => undefined)
+const chatSetView = vi.fn(async () => viewSwitch)
+const agentSetupCheck = vi.fn(async () => setup)
+const searchFiles = vi.fn(async () => [
+  { worktreeId: 'w1', path: 'src/renderer/src/store.ts', score: 9 },
+  { worktreeId: 'w2', path: 'elsewhere/store.ts', score: 8 },
+  { worktreeId: 'w1', path: 'src/renderer/src/store.test.ts', score: 7 }
+])
+const writeClipboard = vi.fn()
+
+/** Send events as main would: numbered on from the snapshot, folded at once. */
+function emit(...events: ChatEvent[]): void {
+  act(() => {
+    for (const env of envelopes(events, seq)) bridge?.(env)
+    seq += events.length
+    __flushChat(TAB)
+  })
+}
+
+async function mount(overrides: Partial<ChatSnapshot> = {}): Promise<ReturnType<typeof render>> {
+  snapshot = fixtureSnapshot(overrides)
+  seq = snapshot.seq
+  const view = render(<ChatView tab={tab} active />)
+  await waitFor(() => expect(chatState(TAB)?.phase).toBe('live'))
+  return view
+}
+
+const composer = (): HTMLTextAreaElement => screen.getByLabelText('Message to the agent') as HTMLTextAreaElement
+const type = (text: string): void => {
+  const el = composer()
+  fireEvent.change(el, { target: { value: text, selectionStart: text.length } })
+}
+
+beforeEach(() => {
+  __resetChatStore()
+  __resetDrafts()
+  __resetFileRefs()
+  __resetMarkdownCache()
+  vi.clearAllMocks()
+  useViewSwitch.setState({ prompt: null, switching: null })
+  bridge = null
+  viewSwitch = { ok: true }
+  setup = { agentId: 'claude', ok: true, stage: 'ok', message: '', checkedAt: 0 }
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+  vi.stubGlobal('orbital', {
+    onChatEvent: (cb: (env: ChatEventEnvelope) => void) => {
+      bridge = cb
+      return () => {
+        bridge = null
+      }
+    },
+    chatSnapshot: vi.fn(async () => snapshot),
+    chatSend,
+    chatRespond,
+    chatInterrupt,
+    chatSetModel,
+    chatSetPermissionMode,
+    chatSetView,
+    chatCheckPaths: vi.fn(async () => ({})),
+    agentSetupCheck,
+    onAgentSetupStatus: () => () => {},
+    searchFiles,
+    writeClipboard,
+    createTab: vi.fn(async () => ({ id: 'new' }) as never),
+    splitPane: vi.fn(async () => ({ id: 'p2' }) as never),
+    setActiveTab: vi.fn(async () => undefined),
+    openExternal: vi.fn(async () => undefined)
+  })
+  useStore.setState({ worktrees: [worktree], repos: [], activeWorktreeId: 'w1', settings: null } as never)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('the conversation', () => {
+  it('shows every kind of item, quietly: prompts, prose, a ledger of tool calls, a plan, a notice, an artifact', async () => {
+    await mount()
+    expect(screen.getByText(/The status dot on chat tabs never goes back to idle/)).toBeTruthy()
+    expect(screen.getByText(/Found it\./)).toBeTruthy()
+    // Tool calls are one line each, named by tool and summary.
+    const grep = screen.getByRole('button', { name: /Grep.*statusReported/ })
+    expect(grep.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: /Edit.*src\/main\/status\.ts.*\+2.*−0/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /orbital \/ screenshot/ })).toBeTruthy()
+    // Only what went wrong is called out.
+    expect(screen.getByRole('button', { name: /Bash.*npx vitest run.*failed/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Bash.*git push.*denied/ })).toBeTruthy()
+    expect(grep.textContent).not.toMatch(/ok|done|✓/i)
+    // Thinking is folded: the row is there, the thought is not.
+    expect(screen.getByRole('button', { name: /Thought/ })).toBeTruthy()
+    expect(screen.queryByText(/who calls statusReported/)).toBeNull()
+    expect(screen.getByText('2 of 4 done')).toBeTruthy()
+    expect(screen.getByText('A SessionStart hook took 4s to finish.')).toBeTruthy()
+    expect(screen.getByTestId('artifact-card').textContent).toContain('Status flow')
+    // The reply's markdown is rendered, not shown as source.
+    expect(screen.getByRole('heading', { name: 'What changed' })).toBeTruthy()
+    expect(screen.getByRole('table')).toBeTruthy()
+    // A turn that is over, with nothing known about it, leaves no status line.
+    expect(screen.queryByText('Working')).toBeNull()
+  })
+
+  it('opens an edit to its diff, and a failed command to what it printed', async () => {
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: /Edit.*src\/main\/status\.ts/ }))
+    expect(screen.getByText(/Chat tabs report through the driver/)).toBeTruthy()
+    // Context lines keep their indentation through DiffView's sign stripping.
+    const diffLines = Array.from(document.querySelectorAll('.whitespace-pre')).map((el) => el.textContent)
+    expect(diffLines).toContain('    if (!tab) return')
+    expect(diffLines).toContain('+   if (isChat(tab) && source === "hook") return')
+
+    fireEvent.click(screen.getByRole('button', { name: /Bash.*npx vitest run.*failed/ }))
+    expect(screen.getByText(/AssertionError: expected "working" to be "idle"/)).toBeTruthy()
+    // The command in full, under its one-line summary.
+    expect(screen.getAllByText('npx vitest run src/main/status.test.ts')).toHaveLength(2)
+  })
+
+  it('nests a subagent’s steps under its call, and shows a tool’s images', async () => {
+    await mount()
+    const task = screen.getByRole('button', { name: /Task.*Check every caller.*2 steps/ })
+    expect(screen.queryByText('src/main/tabs.ts')).toBeNull()
+    fireEvent.click(task)
+    expect(screen.getByRole('button', { name: /Read.*src\/main\/tabs\.ts/ })).toBeTruthy()
+    expect(screen.getByText(/Two call sites in/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /orbital \/ screenshot/ }))
+    const thumb = screen.getByRole('button', { name: 'View image tab-strip.png' })
+    expect(thumb.querySelector('img')?.getAttribute('src')).toBe(`data:image/png;base64,${PIXEL_PNG}`)
+    fireEvent.click(thumb)
+    expect(screen.getByRole('dialog', { name: 'Image' })).toBeTruthy()
+  })
+
+  it('follows a turn as it streams: working, a running tool, the reply growing, then done', async () => {
+    await mount()
+    emit(streamingEvents[0], streamingEvents[1])
+    expect(screen.getByText('Now run the tests again.')).toBeTruthy()
+    expect(screen.getByText('Working')).toBeTruthy()
+
+    emit(streamingEvents[2], streamingEvents[3])
+    expect(screen.getByRole('button', { name: /Thinking.*Run the status suite/ })).toBeTruthy()
+    emit(streamingEvents[4], streamingEvents[5])
+    expect(screen.getAllByRole('button', { name: /^Thought/ })).toHaveLength(2)
+    const running = screen.getByRole('button', { name: /Bash.*npx vitest run$/ })
+    expect(running.querySelector('.spinner')).toBeTruthy()
+
+    emit(streamingEvents[6], streamingEvents[7])
+    expect(screen.getByText('All 29 tests pass.')).toBeTruthy()
+    expect(document.querySelector('.chat-md[data-streaming="true"]')).toBeTruthy()
+    emit(streamingEvents[8], streamingEvents[9], streamingEvents[10], streamingEvents[11])
+    expect(screen.getByText(/for the new case\./)).toBeTruthy()
+    expect(document.querySelector('.chat-md[data-streaming="true"]')).toBeNull()
+    expect(screen.queryByText('Working')).toBeNull()
+    // The footer labels a subscription's cost as an estimate.
+    expect(screen.getAllByText('est. $0.03').length).toBeGreaterThan(0)
+  })
+
+  it('mounts only the tail of a long history, and the rest on request', async () => {
+    await mount({ items: longHistory(200) })
+    expect(screen.getByText('Question 199')).toBeTruthy()
+    expect(screen.queryByText('Question 0')).toBeNull()
+    expect(document.querySelectorAll('[data-item-id]').length).toBeLessThan(100)
+    const more = screen.getByRole('button', { name: /Show earlier messages/ })
+    fireEvent.click(more)
+    expect(document.querySelectorAll('[data-item-id]').length).toBeGreaterThan(100)
+    expect(screen.queryByText('Question 0')).toBeNull()
+  })
+
+  it('docks an artifact beside the conversation and closes it again', async () => {
+    await mount()
+    expect(screen.queryByTestId('artifact-pane')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open beside' }))
+    expect(screen.getByTestId('artifact-pane').textContent).toContain('Status flow')
+    expect(screen.getByRole('separator', { name: 'Resize the artifact pane' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close pane' }))
+    expect(screen.queryByTestId('artifact-pane')).toBeNull()
+  })
+
+  it('invites a first message when there is nothing yet', async () => {
+    await mount({ items: [], turn: null })
+    expect(screen.getByText(/Ask Claude to work in/)).toBeTruthy()
+    expect(screen.getByText('mentions a file')).toBeTruthy()
+  })
+})
+
+describe('requests', () => {
+  it('asks permission above the composer, showing the call, and sends the decision', async () => {
+    await mount({ turn: { turnId: 'turn-1', state: 'running' } })
+    emit({ t: 'item', item: pendingToolItem }, { t: 'request', req: permissionRequest })
+    const card = screen.getByRole('region', { name: 'Run: git push origin feature/claude-ui' })
+    expect(within(card).getByText('Pushes the branch to the remote.')).toBeTruthy()
+    expect(within(card).getByText('git push origin feature/claude-ui')).toBeTruthy()
+    // Nothing else can be sent while the agent waits.
+    expect(composer().disabled).toBe(true)
+    expect(screen.getByText('Answer the request above to continue.')).toBeTruthy()
+    expect(screen.getByText('Waiting for your answer')).toBeTruthy()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Always allow' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-perm', { kind: 'permission', decision: 'allow_always' })
+
+    emit({ t: 'request-done', id: 'req-perm' })
+    expect(screen.queryByRole('region', { name: /git push/ })).toBeNull()
+    expect(composer().disabled).toBe(false)
+  })
+
+  it('denies with a message, and offers "always" only when the driver can', async () => {
+    await mount({ requests: [{ ...permissionRequest, canAlwaysAllow: false }] })
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Deny…' }))
+    const message = screen.getByLabelText('Message to the agent with the denial')
+    fireEvent.change(message, { target: { value: 'Open a PR instead' } })
+    fireEvent.keyDown(message, { key: 'Enter' })
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-perm', { kind: 'permission', decision: 'deny', message: 'Open a PR instead' })
+  })
+
+  it('allows with one click, and says so when main refuses the answer', async () => {
+    chatRespond.mockRejectedValueOnce(new Error('request expired'))
+    await mount({ requests: [permissionRequest] })
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-perm', { kind: 'permission', decision: 'allow' })
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('request expired'))
+  })
+
+  it('collects an answer per question: one choice, several, or the user’s own words', async () => {
+    await mount({ requests: [questionRequest] })
+    const send = screen.getByRole('button', { name: 'Send answers' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('radio', { name: /Chat tabs only/ }))
+    expect(send.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Unit tests' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Lint' }))
+    fireEvent.change(screen.getByLabelText('Your own answer to: Which checks should run before I finish?'), {
+      target: { value: 'A build' }
+    })
+    expect(send.disabled).toBe(false)
+    fireEvent.click(send)
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
+      kind: 'question',
+      answers: {
+        'Which tabs should report status from the driver?': 'Chat tabs only',
+        'Which checks should run before I finish?': 'Unit tests, Lint, A build'
+      }
+    })
+  })
+
+  it('lets a typed answer replace a single choice', async () => {
+    await mount({ requests: [{ ...questionRequest, questions: [questionRequest.questions[0]] }] })
+    fireEvent.click(screen.getByRole('radio', { name: /Every agent tab/ }))
+    fireEvent.change(screen.getByLabelText(/Your own answer to/), { target: { value: 'Only Codex tabs' } })
+    expect((screen.getByRole('radio', { name: /Every agent tab/ }) as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
+      kind: 'question',
+      answers: { 'Which tabs should report status from the driver?': 'Only Codex tabs' }
+    })
+  })
+
+  it('shows a proposed plan and approves it with a mode, or sends it back with feedback', async () => {
+    await mount({ requests: [planRequest] })
+    const card = screen.getByRole('region', { name: 'The agent proposes a plan' })
+    expect(within(card).getByText(/Ignore hook events from chat tabs/)).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve, ask before edits' }))
+    expect(chatRespond).toHaveBeenLastCalledWith(TAB, 'req-plan', { kind: 'plan', approve: true, mode: 'default' })
+    await waitFor(() => expect((within(card).getByRole('button', { name: 'Approve, auto-accept edits' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve, auto-accept edits' }))
+    expect(chatRespond).toHaveBeenLastCalledWith(TAB, 'req-plan', { kind: 'plan', approve: true, mode: 'acceptEdits' })
+
+    await waitFor(() => expect((within(card).getByRole('button', { name: 'Keep planning…' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(within(card).getByRole('button', { name: 'Keep planning…' }))
+    fireEvent.change(screen.getByLabelText('Feedback on the plan'), { target: { value: 'Cover Codex too' } })
+    fireEvent.click(within(card).getByRole('button', { name: 'Keep planning' }))
+    expect(chatRespond).toHaveBeenLastCalledWith(TAB, 'req-plan', { kind: 'plan', approve: false, feedback: 'Cover Codex too' })
+  })
+
+  it('takes requests one at a time, saying how many wait', async () => {
+    await mount({ requests: [permissionRequest, planRequest] })
+    expect(screen.getByText('1 of 2')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'The agent proposes a plan' })).toBeNull()
+    emit({ t: 'request-done', id: 'req-perm' })
+    expect(screen.getByRole('region', { name: 'The agent proposes a plan' })).toBeTruthy()
+  })
+})
+
+describe('the composer', () => {
+  it('sends on Enter, breaks the line on Shift+Enter, and clears', async () => {
+    await mount()
+    type('Add a test for it')
+    fireEvent.keyDown(composer(), { key: 'Enter', shiftKey: true })
+    expect(chatSend).not.toHaveBeenCalled()
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'Add a test for it', images: undefined })
+    expect(composer().value).toBe('')
+  })
+
+  it('hands the words back when main refuses the send', async () => {
+    chatSend.mockRejectedValueOnce(new Error('the session ended'))
+    await mount()
+    type('Lost?')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    await waitFor(() => expect(composer().value).toBe('Lost?'))
+    expect(screen.getByText('Not sent: the session ended')).toBeTruthy()
+  })
+
+  it('queues what is typed during a turn, shows it, and sends it when the turn finishes', async () => {
+    await mount({ turn: { turnId: 'turn-1', state: 'running' } })
+    expect(screen.getByRole('button', { name: 'Queue message' })).toBeTruthy()
+    type('Then update the docs')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    expect(chatSend).not.toHaveBeenCalled()
+    expect(screen.getByText('Queued for when this turn finishes:')).toBeTruthy()
+    expect(screen.getByText('Then update the docs')).toBeTruthy()
+
+    emit({ t: 'turn', turnId: 'turn-1', state: 'done' })
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'Then update the docs', images: undefined }))
+    expect(screen.queryByText('Queued for when this turn finishes:')).toBeNull()
+  })
+
+  it('holds the queue after a stop, until the user sends it or takes it back', async () => {
+    await mount({ turn: { turnId: 'turn-1', state: 'running' } })
+    type('One more thing')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    emit({ t: 'turn', turnId: 'turn-1', state: 'interrupted' })
+    expect(screen.getByText('Held, because the last turn did not finish:')).toBeTruthy()
+    expect(chatSend).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(1))
+  })
+
+  it('completes a slash command from the session’s list, by keyboard', async () => {
+    await mount()
+    type('/co')
+    const list = screen.getByRole('listbox', { name: 'Commands' })
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('/compact'),
+      expect.stringContaining('/code-review')
+    ])
+    fireEvent.keyDown(composer(), { key: 'ArrowDown' })
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    expect(chatSend).not.toHaveBeenCalled()
+    expect(composer().value).toBe('/code-review ')
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    // With more typed, a description that mentions it counts too.
+    type('/conversation')
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('/clear'),
+      expect.stringContaining('/compact')
+    ])
+
+    type('/zzz')
+    expect(screen.getByText('No command matches.')).toBeTruthy()
+    fireEvent.keyDown(composer(), { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('mentions a file from this Worktree with @', async () => {
+    await mount()
+    type('Look at @sto')
+    await waitFor(() => expect(searchFiles).toHaveBeenCalledWith('sto', 200))
+    const list = await screen.findByRole('listbox', { name: 'Files' })
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(2))
+    // The other Worktree's hit is not offered.
+    expect(list.textContent).not.toContain('elsewhere')
+    fireEvent.keyDown(composer(), { key: 'Tab' })
+    expect(composer().value).toBe('Look at @src/renderer/src/store.ts ')
+  })
+
+  it('attaches a pasted image and sends it with the message', async () => {
+    await mount()
+    const file = new File([Uint8Array.from(atob(PIXEL_PNG), (c) => c.charCodeAt(0))], 'shot.png', { type: 'image/png' })
+    fireEvent.paste(composer(), { clipboardData: { files: [file] } })
+    await screen.findByText('shot.png')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    expect(chatSend).toHaveBeenCalledWith(TAB, { text: '', images: [{ mediaType: 'image/png', data: PIXEL_PNG, name: 'shot.png' }] })
+    expect(screen.queryByText('shot.png')).toBeNull()
+  })
+
+  it('keeps a draft across the view being torn down', async () => {
+    const view = await mount()
+    type('half a thought')
+    view.unmount()
+    await mount()
+    expect(composer().value).toBe('half a thought')
+  })
+})
+
+describe('the header', () => {
+  it('changes model and permission mode through the session', async () => {
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Sonnet/ }))
+    expect(chatSetModel).toHaveBeenCalledWith(TAB, 'sonnet')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Permission mode' }))
+    expect(screen.getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('Ask first'),
+      expect.stringContaining('Accept edits'),
+      expect.stringContaining('Plan only'),
+      expect.stringContaining('Skip permissions')
+    ])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Plan only/ }))
+    expect(chatSetPermissionMode).toHaveBeenCalledWith(TAB, 'plan')
+
+    emit({ t: 'session', info: { permissionMode: 'plan', model: 'sonnet' } })
+    expect(screen.getByRole('button', { name: 'Permission mode' }).textContent).toContain('Plan only')
+    expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Sonnet')
+  })
+
+  it('shows only the controls the driver supports', async () => {
+    const caps = { ...fixtureSnapshot().session.capabilities, setModel: false, setPermissionMode: false, interrupt: false, terminalView: false }
+    await mount({ session: { ...fixtureSnapshot().session, capabilities: caps }, turn: { turnId: 't', state: 'running' } })
+    expect(screen.queryByRole('button', { name: 'Model' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Permission mode' })).toBeNull()
+    expect(screen.queryByTitle('Stop the agent')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Switch to terminal view' })).toBeNull()
+  })
+
+  it('offers Stop only while a turn runs', async () => {
+    await mount()
+    expect(screen.queryByTitle('Stop the agent')).toBeNull()
+    emit({ t: 'turn', turnId: 'turn-2', state: 'running' })
+    fireEvent.click(screen.getAllByTitle('Stop the agent')[0])
+    expect(chatInterrupt).toHaveBeenCalledWith(TAB)
+  })
+
+  it('reports usage, and labels cost as an estimate on a subscription', async () => {
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Usage and session details' }))
+    const details = screen.getByRole('dialog', { name: 'Usage and session details' })
+    expect(details.textContent).toContain('84.2k of 200k tokens (42%)')
+    expect(details.textContent).toContain('5-hour window')
+    expect(details.textContent).toContain('37% used')
+    expect(details.textContent).toContain('est. $0.41')
+    expect(details.textContent).toContain('An estimate at API prices')
+    expect(details.textContent).toContain('Subscription')
+
+    emit({ t: 'session', info: { billing: 'api-key', apiKeyLast4: '9f2c' } })
+    expect(details.textContent).toContain('API key ending 9f2c')
+    expect(details.textContent).not.toContain('est.')
+  })
+
+  it('says when the usage limit is reached', async () => {
+    await mount()
+    emit({ t: 'session', info: { rateLimit: { status: 'rejected', type: 'five_hour' } } })
+    expect(screen.getByRole('button', { name: 'Usage and session details' }).textContent).toContain('Limit reached')
+  })
+})
+
+describe('switching to the terminal', () => {
+  it('asks main to switch, and asks the user first when a turn is running', async () => {
+    await mount()
+    render(<ViewSwitchPrompt pane={worktree.panes[0]} />)
+    viewSwitch = { ok: false, reason: 'busy' }
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to terminal view' }))
+    expect(chatSetView).toHaveBeenCalledWith(TAB, 'terminal', false)
+    const prompt = await screen.findByRole('alertdialog')
+    expect(prompt.textContent).toContain('Interrupt it and switch to the terminal?')
+    // The safe answer has the keyboard.
+    expect(document.activeElement?.textContent).toBe('Keep it running')
+
+    viewSwitch = { ok: true }
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Interrupt and switch' }))
+    expect(chatSetView).toHaveBeenLastCalledWith(TAB, 'terminal', true)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('says why when the switch is refused', async () => {
+    await mount()
+    render(<ViewSwitchPrompt pane={worktree.panes[0]} />)
+    viewSwitch = { ok: false, reason: 'unsupported', message: 'This agent cannot resume a session in a terminal.' }
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to terminal view' }))
+    const prompt = await screen.findByRole('alertdialog')
+    expect(prompt.textContent).toContain('This agent cannot resume a session in a terminal.')
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})
+
+describe('setup problems', () => {
+  it('says what is wrong and what to do, blocks the composer, and offers the terminal', async () => {
+    setup = { agentId: 'claude', ok: false, stage: 'logged_out', message: 'Run `claude` and use /login to sign in.', checkedAt: 0 }
+    await mount({ items: [], turn: null })
+    const problem = await screen.findByRole('alert')
+    expect(problem.textContent).toContain('The agent is not signed in')
+    expect(problem.textContent).toContain('Run `claude` and use /login to sign in.')
+    expect(composer().disabled).toBe(true)
+    expect(screen.queryByText(/Ask Claude to work in/)).toBeNull()
+
+    fireEvent.click(within(problem).getByRole('button', { name: 'Open in terminal' }))
+    expect(chatSetView).toHaveBeenCalledWith(TAB, 'terminal', false)
+
+    setup = { agentId: 'claude', ok: true, stage: 'ok', message: '', checkedAt: 1 }
+    fireEvent.click(within(problem).getByRole('button', { name: 'Check again' }))
+    expect(agentSetupCheck).toHaveBeenLastCalledWith('claude', true)
+    await waitFor(() => expect(composer().disabled).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('offers a retry when the conversation cannot be loaded', async () => {
+    const chatSnapshot = vi.fn().mockRejectedValueOnce(new Error('chat is not running for this tab'))
+    chatSnapshot.mockResolvedValue(fixtureSnapshot())
+    ;(window.orbital as unknown as { chatSnapshot: unknown }).chatSnapshot = chatSnapshot
+    render(<ChatView tab={tab} active />)
+    const problem = await screen.findByRole('alert')
+    expect(problem.textContent).toContain('The conversation could not be loaded')
+    expect(problem.textContent).toContain('chat is not running for this tab')
+    fireEvent.click(within(problem).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.getByText(/Found it\./)).toBeTruthy())
+  })
+})
+
+describe('find in conversation', () => {
+  const openFind = (): HTMLInputElement => {
+    fireEvent.keyDown(screen.getByRole('log'), { key: 'f', ctrlKey: true })
+    return screen.getByRole('textbox', { name: 'Find in conversation' }) as HTMLInputElement
+  }
+
+  it('opens on Ctrl+F, counts across the conversation, steps with Enter and closes on Escape', async () => {
+    await mount()
+    const input = openFind()
+    fireEvent.change(input, { target: { value: 'driver' } })
+    const total = fixtureItems.reduce((n, i) => n + (JSON.stringify(i).toLowerCase().split('driver').length - 1), 0)
+    expect(total).toBeGreaterThan(2)
+    await waitFor(() => expect(screen.getByTestId('chat-find-count').textContent).toMatch(/^1 of \d+$/))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByTestId('chat-find-count').textContent).toMatch(/^2 of \d+$/)
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(screen.getByTestId('chat-find-count').textContent).toMatch(/^1 of \d+$/)
+
+    fireEvent.change(input, { target: { value: 'no such words' } })
+    await waitFor(() => expect(screen.getByTestId('chat-find-count').textContent).toBe('no results'))
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('search')).toBeNull()
+  })
+
+  it('opens the folded row a hit is inside, and whatever that row is nested under', async () => {
+    await mount()
+    expect(screen.queryByText(/AssertionError/)).toBeNull()
+    const input = openFind()
+    fireEvent.change(input, { target: { value: 'AssertionError' } })
+    await waitFor(() => expect(screen.getByText(/AssertionError: expected/)).toBeTruthy())
+
+    fireEvent.change(input, { target: { value: 'src/main/tabs.ts' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: /Read.*src\/main\/tabs\.ts/ })).toBeTruthy())
+    // Closing find folds them back.
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Read.*src\/main\/tabs\.ts/ })).toBeNull())
+  })
+
+  it('moves the window to a hit far above it, without mounting everything in between', async () => {
+    await mount({ items: longHistory(200) })
+    const row = (id: string): Element | null => document.querySelector(`[data-item-id="${id}"]`)
+    expect(row('la30')).toBeNull()
+    const input = openFind()
+    fireEvent.change(input, { target: { value: 'Answer 30 ' } })
+    await waitFor(() => expect(row('la30')?.textContent).toContain('Answer 30 mentions'))
+    // A window around the hit: neither the top of the history nor its tail.
+    expect(row('lu0')).toBeNull()
+    expect(row('la199')).toBeNull()
+    expect(document.querySelectorAll('[data-item-id]').length).toBeLessThan(120)
+    expect(screen.getByRole('button', { name: /Show later messages/ })).toBeTruthy()
+
+    // The way back to the tail is always there while the tail is not on the page.
+    fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }))
+    expect(row('la199')).toBeTruthy()
+    expect(row('la30')).toBeNull()
+  })
+
+  it('grows the window to a hit just above it', async () => {
+    await mount({ items: longHistory(60) })
+    const row = (id: string): Element | null => document.querySelector(`[data-item-id="${id}"]`)
+    // 180 blocks, the last 60 mounted: block 119 (la39) is one above the window.
+    expect(row('la39')).toBeNull()
+    fireEvent.change(openFind(), { target: { value: 'Answer 39 ' } })
+    await waitFor(() => expect(row('la39')).toBeTruthy())
+    expect(row('la59')).toBeTruthy()
+  })
+})

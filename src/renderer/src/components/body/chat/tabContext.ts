@@ -1,0 +1,63 @@
+import { useStore } from '@renderer/store'
+import { fireAndForget } from '@renderer/lib/bridge'
+import { openFileInEditor, openTab } from '@renderer/lib/openTab'
+import { chatState } from '@renderer/lib/chatStore'
+import { toWorktreePath, type FileRef } from './fileRefs'
+
+/**
+ * Where a chat tab lives, and the two things a conversation opens: a URL and a
+ * file. Looked up from the store at the moment of the click rather than passed
+ * down as props, so the hundreds of markdown blocks in a long conversation
+ * subscribe to nothing.
+ *
+ * Both open AWAY from the chat's own pane (the same rule the Search tab uses
+ * for its hits): a conversation is something you keep reading, and a file that
+ * opened on top of it would cost a click to get back from.
+ */
+
+export interface TabPlace {
+  worktreeId: string
+  paneId: string
+  /** The Worktree's root on disk. */
+  root: string
+}
+
+export function locateTab(tabId: string): TabPlace | null {
+  for (const worktree of useStore.getState().worktrees) {
+    for (const pane of worktree.panes) {
+      if (pane.tabs.some((t) => t.id === tabId)) return { worktreeId: worktree.id, paneId: pane.id, root: worktree.path }
+    }
+  }
+  return null
+}
+
+/** A reference as the editor wants it, or null when it is outside the tab's Worktree. */
+export function worktreePathFor(tabId: string, path: string): string | null {
+  const place = locateTab(tabId)
+  if (!place) return null
+  return toWorktreePath(path, chatState(tabId)?.session.cwd, place.root)
+}
+
+/** Open a file reference in an editor beside the chat. False when it cannot be opened from here. */
+export function openFileRef(tabId: string, ref: FileRef): boolean {
+  const place = locateTab(tabId)
+  if (!place) return false
+  const path = toWorktreePath(ref.path, chatState(tabId)?.session.cwd, place.root)
+  if (!path) return false
+  openFileInEditor(place.worktreeId, path, { line: ref.line, avoidPaneId: place.paneId })
+  return true
+}
+
+/**
+ * Open a link: in an Orbital browser tab, or in the system browser when the
+ * user held the modifier (the terminal's rule for links, kept the same here).
+ */
+export function openUrl(tabId: string, url: string, external: boolean): void {
+  if (!/^https?:\/\//i.test(url)) return
+  const place = locateTab(tabId)
+  if (external || !place) {
+    fireAndForget(window.orbital.openExternal(url))
+    return
+  }
+  fireAndForget(openTab(place.worktreeId, 'browser', { url }, place.paneId))
+}
