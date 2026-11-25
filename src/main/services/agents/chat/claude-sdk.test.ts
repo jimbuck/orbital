@@ -10,6 +10,7 @@ import {
   buildChatOptions,
   buildChildEnv,
   isSafeCliValue,
+  mcpDeliveryFor,
   parseAuthStatus,
   resolveClaudeLaunch,
   unwrapCmdShim
@@ -124,6 +125,24 @@ describe('buildChatOptions', () => {
   it('rejects unsafe model names and conflicting session args', () => {
     expect(() => buildChatOptions({ launch, env: {}, cwd: '.', model: 'opus --bare' })).toThrow(/Invalid model/)
     expect(() => buildChatOptions({ launch, env: {}, cwd: '.', sessionId: 'a', resume: 'b' })).toThrow()
+  })
+})
+
+describe('mcpDeliveryFor', () => {
+  it('keeps MCP servers off the command line once the CLI is at least the bundled build', () => {
+    expect(mcpDeliveryFor('2.1.332', '0.3.332')).toBe('initialize')
+    expect(mcpDeliveryFor('2.1.340', '0.3.332')).toBe('initialize')
+    expect(mcpDeliveryFor('2.2.0', '0.3.332')).toBe('initialize')
+    expect(mcpDeliveryFor('2.1.300', '0.3.332')).toBe('argv')
+    expect(mcpDeliveryFor('1.9.999', '0.3.332')).toBe('argv')
+    expect(mcpDeliveryFor(undefined, '0.3.332')).toBe('argv')
+    expect(mcpDeliveryFor('2.1.332', undefined)).toBe('argv')
+  })
+
+  it('is always set on the options, defaulting to the command line', () => {
+    const launch = { kind: 'exe' as const, path: 'claude.exe' }
+    expect(buildChatOptions({ launch, env: {}, cwd: '.' }).mcpServersDelivery).toBe('argv')
+    expect(buildChatOptions({ launch, env: {}, cwd: '.', mcpServersDelivery: 'initialize' }).mcpServersDelivery).toBe('initialize')
   })
 })
 

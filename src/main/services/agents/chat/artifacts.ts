@@ -18,7 +18,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ArtifactSource, TurnItem } from '@shared/chat'
 
 export type ArtifactItem = Extract<TurnItem, { kind: 'artifact' }>
@@ -66,7 +66,8 @@ export function publishInstruction(item: ArtifactItem): string {
 }
 
 export interface ShowArtifactArgs {
-  title: string
+  /** Optional: a call made before the tool's schema was loaded often leaves it out. */
+  title?: string
   html?: string
   file?: string
   url?: string
@@ -142,10 +143,24 @@ export interface BuildContext {
   warn?: (msg: string) => void
 }
 
+/** A title for an artifact the agent didn't name: the page's own <title>, the file name, the host. */
+function fallbackTitle(args: ShowArtifactArgs): string {
+  const fromHtml = args.html && /<title[^>]*>([^<]*)<\/title>/i.exec(args.html)?.[1].trim()
+  if (fromHtml) return fromHtml.slice(0, MAX_TITLE_LENGTH)
+  if (args.file) return basename(args.file).slice(0, MAX_TITLE_LENGTH)
+  if (args.url) {
+    try {
+      return new URL(args.url).host || 'Artifact'
+    } catch {
+      return 'Artifact'
+    }
+  }
+  return 'Artifact'
+}
+
 /** Validate a show_artifact call and build the item it shows. */
 export function buildArtifact(args: ShowArtifactArgs, ctx: BuildContext): Result<ArtifactItem> {
-  const title = (args.title ?? '').trim()
-  if (!title) return { ok: false, error: 'title is required.' }
+  const title = (args.title ?? '').trim() || fallbackTitle(args)
   if (title.length > MAX_TITLE_LENGTH) return { ok: false, error: `title is longer than ${MAX_TITLE_LENGTH} characters.` }
 
   const given = (['html', 'file', 'url', 'markdown'] as const).filter((k) => args[k] !== undefined && args[k] !== '')

@@ -8,6 +8,7 @@ import {
   ChatSessionService,
   emptyFold,
   foldEvent,
+  keepArtifacts,
   switchAgentView,
   versionGap,
   type ChatServiceDeps,
@@ -160,7 +161,7 @@ describe('ChatSessionService', () => {
     const second = setup({ store: first.store })
     const snap = second.service.snapshot()
     expect(snap.items).toEqual([assistant('a', 'partial')])
-    expect(snap.turn).toBeNull()
+    expect(snap.turn).toEqual({ turnId: 'T', state: 'interrupted' })
     expect(snap.requests).toEqual([])
     expect(snap.seq).toBeGreaterThan(lastSeq)
   })
@@ -185,15 +186,15 @@ describe('ChatSessionService', () => {
     expect(t.recorded).toEqual(['S2'])
   })
 
-  it('starts on a snapshot only when the tab already has a conversation', async () => {
-    const fresh = setup()
-    fresh.service.snapshot()
-    expect(fresh.drivers).toHaveLength(1)
-    const existing = setup({ hasSession: true })
-    existing.service.snapshot()
-    await new Promise((r) => setTimeout(r, 0))
-    expect(existing.drivers).toHaveLength(2)
-    expect(existing.driver().started).not.toBeNull()
+  it('starts on the first snapshot, new tab or not, and only once', async () => {
+    for (const hasSession of [false, true]) {
+      const t = setup({ hasSession })
+      t.service.snapshot()
+      t.service.snapshot()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(t.drivers).toHaveLength(2) // the probe, then the one started
+      expect(t.driver().started).not.toBeNull()
+    }
   })
 
   it('warns when the CLI has drifted far from the SDK', async () => {
@@ -220,6 +221,20 @@ describe('ChatSessionService', () => {
     await expect(t.service.publishArtifact('nope', () => '')).rejects.toThrow()
   })
 
+  it('serves how the last turn ended until the next starts, across a reload and a compaction', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'done', usage: { outputTokens: 7 } })
+    const ended = { turnId: 'T', state: 'done', usage: { outputTokens: 7 } }
+    expect(t.service.snapshot().turn).toEqual(ended)
+    expect(setup({ store: t.store }).service.snapshot().turn).toEqual(ended)
+    for (let i = 0; i <= COMPACT_AFTER; i++) t.driver().emit({ t: 'item', item: assistant(`a${i % 10}`, `v${i}`) })
+    expect(setup({ store: t.store }).service.snapshot().turn).toEqual(ended)
+    t.driver().emit({ t: 'turn', turnId: 'U', state: 'running' })
+    expect(t.service.snapshot().turn).toEqual({ turnId: 'U', state: 'running' })
+  })
+
   it('compacts a long log to the state it folds to, keeping the seq', async () => {
     const t = setup()
     await t.service.send({ text: 'go' })
@@ -237,9 +252,26 @@ describe('ChatSessionService', () => {
     await t.service.stop()
     expect(t.driver().stopped).toBe(true)
     expect(t.release).toHaveBeenCalled()
-    expect(t.service.snapshot().turn).toBeNull()
+    expect(t.service.snapshot().turn).toEqual({ turnId: 'T', state: 'interrupted' })
     await t.service.dispose()
     expect(t.store.rows.has('t1')).toBe(false)
+  })
+})
+
+describe('keepArtifacts', () => {
+  const tool = (id: string, createdAt?: number): TurnItem => ({ kind: 'tool', id, tool: 'mcp__orbital__show_artifact', toolKind: 'mcp', status: 'ok', input: {}, createdAt })
+  const artifact = (id: string, createdAt: number): TurnItem => ({ kind: 'artifact', id, title: id, source: { html: '<p>' }, createdAt })
+
+  it('puts each artifact back after its tool call, else by time', () => {
+    const user: TurnItem = { kind: 'user', id: 'u2', text: 'next' }
+    const prev = [assistant('a', 'one'), tool('toolu_1'), artifact('art1', 50), user, assistant('b', 'two'), artifact('art2', 250)]
+    const rebuilt = [{ ...assistant('x', 'one'), createdAt: 10 }, tool('toolu_1', 40), { ...assistant('y', 'two'), createdAt: 200 }, { ...assistant('z', 'three'), createdAt: 300 }]
+    expect(keepArtifacts(prev, rebuilt).map((i) => i.id)).toEqual(['x', 'toolu_1', 'art1', 'y', 'art2', 'z'])
+  })
+
+  it('returns the rebuilt list untouched when there were no artifacts', () => {
+    const rebuilt = [assistant('x', 'one')]
+    expect(keepArtifacts([assistant('a', 'one')], rebuilt)).toBe(rebuilt)
   })
 })
 

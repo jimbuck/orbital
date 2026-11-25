@@ -1,4 +1,5 @@
 import type { ChatImage, ToolEdit, ToolKind, TurnItem } from '@shared/chat'
+import { isAbsolute, relative } from 'node:path'
 
 /**
  * Best-effort conversion of a Claude Code session transcript (JSONL) into chat
@@ -58,7 +59,14 @@ function cap(text: string): string {
   return text.length > MAX_TOOL_TEXT ? `${text.slice(0, MAX_TOOL_TEXT)}\n... (truncated)` : text
 }
 
-function toolTitle(name: string, input: unknown): string | undefined {
+/** A path under the worktree as the live chat shows it: relative. */
+function shortPath(p: string, cwd: string | undefined): string {
+  if (!cwd || !isAbsolute(p)) return p
+  const rel = relative(cwd, p)
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : p
+}
+
+function toolTitle(name: string, input: unknown, cwd: string | undefined): string | undefined {
   if (!isObj(input)) return undefined
   const pick = (...keys: string[]): string | undefined => {
     for (const k of keys) {
@@ -69,8 +77,10 @@ function toolTitle(name: string, input: unknown): string | undefined {
   }
   switch (toolKindOf(name)) {
     case 'read':
-    case 'edit':
-      return pick('file_path', 'notebook_path', 'path')
+    case 'edit': {
+      const path = pick('file_path', 'notebook_path', 'path')
+      return path && shortPath(path, cwd)
+    }
     case 'exec':
       return pick('command')
     case 'search':
@@ -145,7 +155,7 @@ function resultOutput(block: Json): { text?: string; images?: ChatImage[]; isErr
   return out
 }
 
-export function transcriptToItems(jsonlText: string): TurnItem[] {
+export function transcriptToItems(jsonlText: string, cwd?: string): TurnItem[] {
   const items: TurnItem[] = []
   const tools = new Map<string, ToolItem>()
   let lastTaskId: string | undefined
@@ -224,7 +234,7 @@ export function transcriptToItems(jsonlText: string): TurnItem[] {
             tool: b.name,
             toolKind: toolKindOf(b.name),
             status: 'running',
-            title: toolTitle(b.name, b.input),
+            title: toolTitle(b.name, b.input, cwd),
             input: b.input,
             ...(edit ? { edit } : {})
           }

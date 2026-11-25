@@ -195,6 +195,25 @@ function UsageMeter({ session }: { session: ChatSessionInfo }): JSX.Element {
   )
 }
 
+/**
+ * The picker option a session's model is. The CLI reports the resolved id
+ * (`claude-haiku-5-5`) where the options are aliases (`haiku`, labelled
+ * "Haiku 5.5"), so an id with no exact match is matched by its name: the
+ * longest option label it starts with.
+ */
+export function matchModelOption(model: string | undefined, options: { value: string; label: string }[]): string | undefined {
+  if (!model) return undefined
+  if (options.some((o) => o.value === model)) return model
+  const words = (s: string): string => s.toLowerCase().replace(/^claude[-\s]/, '').replace(/[^a-z0-9]+/g, ' ').trim()
+  const id = `${words(model)} `
+  let best: { value: string; len: number } | undefined
+  for (const o of options) {
+    const name = words(o.label)
+    if (name && id.startsWith(`${name} `) && name.length > (best?.len ?? 0)) best = { value: o.value, len: name.length }
+  }
+  return best?.value ?? model
+}
+
 export function ChatHeader({
   tabId,
   agentName,
@@ -230,7 +249,7 @@ export function ChatHeader({
       {caps?.setModel && models.length > 0 && (
         <Picker
           ariaLabel="Model"
-          value={session?.model}
+          value={matchModelOption(session?.model, models.map((m) => ({ value: m.id, label: m.label })))}
           fallbackLabel={session?.model ?? 'Model'}
           options={models.map((m) => ({ value: m.id, label: m.label, description: m.description }))}
           onPick={(id) => fireAndForget(window.orbital.chatSetModel(tabId, id))}

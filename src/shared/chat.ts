@@ -247,7 +247,8 @@ export interface ChatSnapshot {
   /** Apply envelopes with seq greater than this. */
   seq: number
   session: ChatSessionInfo
-  turn: { turnId: string; state: TurnState } | null
+  /** The running turn, or how the last one ended (with its usage) until the next starts. */
+  turn: { turnId: string; state: TurnState; usage?: TurnUsage; error?: string } | null
   items: TurnItem[]
   requests: ChatRequest[]
 }

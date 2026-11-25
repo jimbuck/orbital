@@ -139,6 +139,26 @@ export function isSafeCliValue(value: string): boolean {
   return /^[A-Za-z0-9][\w.:\-[\]]*$/.test(value)
 }
 
+/**
+ * How the session's MCP servers (Orbital's, with its bearer token) reach the
+ * CLI. On its command line other users of the machine can read the token, so
+ * they go over stdin ('initialize') whenever the CLI is known to be at least
+ * the build this SDK bundles; an older one would refuse to start that way.
+ * The SDK's patch tracks that build (SDK 0.3.332 bundles CLI 2.1.332).
+ */
+export function mcpDeliveryFor(cliVersion: string | undefined, sdkVersion: string | undefined): 'argv' | 'initialize' {
+  const parse = (v: string | undefined): number[] | null => {
+    const m = v?.match(/^(\d+)\.(\d+)\.(\d+)/)
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+  }
+  const cli = parse(cliVersion)
+  const sdk = parse(sdkVersion)
+  if (!cli || !sdk) return 'argv'
+  const [major, minor, patch] = cli
+  if (major !== 2 || minor !== 1) return major > 2 || (major === 2 && minor > 1) ? 'initialize' : 'argv'
+  return patch >= sdk[2] ? 'initialize' : 'argv'
+}
+
 export interface ChatSessionSpec {
   launch: ClaudeLaunch
   env: Record<string, string>
@@ -155,6 +175,8 @@ export interface ChatSessionSpec {
   canUseTool?: CanUseTool
   /** Extra MCP servers for this session (Orbital's own), beside the profile's configured ones. */
   mcpServers?: Options['mcpServers']
+  /** See mcpDeliveryFor. Always set, so the choice is ours rather than the SDK default. */
+  mcpServersDelivery?: Options['mcpServersDelivery']
   abortController?: AbortController
   stderr?: (data: string) => void
 }
@@ -179,6 +201,7 @@ export function buildChatOptions(spec: ChatSessionSpec): Options {
     ...(spec.model ? { model: spec.model } : {}),
     ...(spec.canUseTool ? { canUseTool: spec.canUseTool } : {}),
     ...(spec.mcpServers && Object.keys(spec.mcpServers).length ? { mcpServers: spec.mcpServers } : {}),
+    mcpServersDelivery: spec.mcpServersDelivery ?? 'argv',
     ...(spec.abortController ? { abortController: spec.abortController } : {}),
     ...(spec.stderr ? { stderr: spec.stderr } : {})
   }

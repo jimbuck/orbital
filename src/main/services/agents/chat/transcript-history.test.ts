@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { join, resolve } from 'node:path'
 import { MAX_ITEMS, MAX_TOOL_TEXT, transcriptToItems } from './transcript-history'
 
 // All fixtures are synthetic; they mirror the transcript shapes only.
@@ -80,6 +81,22 @@ describe('transcriptToItems', () => {
     expect(items[0]).toMatchObject({ edit: { path: 'f.ts', edits: [{ old: 'a', new: 'b' }] } })
     expect(items[1]).toMatchObject({ edit: { path: 'g.ts', created: true, edits: [{ old: '', new: 'xyz' }] } })
     expect(items[2]).toMatchObject({ edit: { edits: [{ old: 'p', new: 'q' }] } })
+  })
+
+  it('titles a file tool with its path relative to the worktree, as the live chat does', () => {
+    const root = resolve('/repo')
+    const inside = join(root, 'src', 'a.ts')
+    const outside = resolve('/other/b.ts')
+    const items = transcriptToItems(
+      j(
+        asst('a', [
+          { type: 'tool_use', id: '1', name: 'Read', input: { file_path: inside } },
+          { type: 'tool_use', id: '2', name: 'Read', input: { file_path: outside } }
+        ])
+      ),
+      root
+    )
+    expect(items.map((i) => (i.kind === 'tool' ? i.title : ''))).toEqual([join('src', 'a.ts'), outside])
   })
 
   it('skips injected and meta user lines, keeps commands and images', () => {

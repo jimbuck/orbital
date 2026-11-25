@@ -117,7 +117,7 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
         description:
           'Show the user an artifact in the chat: a self-contained HTML page, a workspace file (.html, .htm, .md, .svg), an http(s) URL, or markdown. Pass exactly one source. Max 2 MB.',
         inputSchema: {
-          title: z.string().describe('Short title shown on the artifact.'),
+          title: z.string().optional().describe('Short title shown on the artifact.'),
           html: z.string().optional().describe('A complete, self-contained HTML document.'),
           file: z.string().optional().describe('A workspace file path, relative to the working directory or absolute.'),
           url: z.string().optional().describe('An http(s) URL.'),

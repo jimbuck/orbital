@@ -86,6 +86,25 @@ export function existingChatSession(tabId: string): ChatSessionService | undefin
 }
 
 /** A fresh start for the tab's driver: the session, a fresh env, Orbital's MCP server. */
+/** How long a start waits on a setup check it needs. */
+const SETUP_WAIT_MS = 5_000
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms)
+    p.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      () => {
+        clearTimeout(timer)
+        resolve(undefined)
+      }
+    )
+  })
+}
+
 async function prepareStart(tabId: string): Promise<PreparedStart> {
   const tab = tables.tabs.get(tabId)
   if (!tab) throw new Error('This tab is closed.')
@@ -96,7 +115,19 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
   const agentId = spec.agentConfig?.id ?? spec.provider.id
   const clientApp = `orbital/${app.getVersion()}`
   let env: Record<string, string>
+  let info: PreparedStart['info']
+  let cliVersion: string | undefined
   if (spec.provider.id === 'claude') {
+    const apiKey = getApiKey(agentId) ?? undefined
+    // A key chosen here wins over the login; otherwise the setup check knows
+    // whether the profile's own login is a subscription.
+    // Not checked since launch (a tab restored in chat): the cheap check
+    // (`--version`, `auth status`) says how it bills and whether the CLI can
+    // take MCP servers off its command line. Bounded, so it never holds a
+    // start up for long.
+    const setup = cachedAgentSetup(agentId) ?? (await withTimeout(checkAgentSetup(agentId, { deep: false }), SETUP_WAIT_MS))
+    cliVersion = setup?.version
+    info = apiKey ? { billing: 'api-key', apiKeyLast4: apiKey.slice(-4) } : { billing: setup?.billing ?? 'unknown' }
     env = buildChildEnv({
       base: process.env,
       configDir: spec.profileDir,
@@ -105,7 +136,7 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
         // Load the CLAUDE.md of each extra directory too, as the terminal does.
         ...(spec.addDirs.length ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } : {})
       },
-      apiKey: getApiKey(agentId) ?? undefined,
+      apiKey,
       orbitalEnv: spec.terminalEnv,
       clientApp
     })
@@ -140,7 +171,8 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     profileArgs: spec.agentConfig?.args,
     session: spec.session,
     appendSystemPrompt: prompt || undefined,
-    mcpServers: mcpServer ? [mcpServer] : []
+    mcpServers: mcpServer ? [mcpServer] : [],
+    cliVersion
   }
   logger.info('chat: starting session', {
     tab: tabId,
@@ -149,7 +181,7 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     resume: spec.session?.resume ?? false,
     apiKey: !!env.ANTHROPIC_API_KEY
   })
-  return { opts, release }
+  return { opts, release, info }
 }
 
 /** Open a file the agent pointed at (open_file) in an editor tab of the chat tab's worktree. */
@@ -302,7 +334,7 @@ async function loadHistory(tabId: string): Promise<TurnItem[] | null> {
   } catch {
     return null
   }
-  return transcriptToItems(text)
+  return transcriptToItems(text, worktree.path)
 }
 
 /* ---- file references ------------------------------------------------------ */

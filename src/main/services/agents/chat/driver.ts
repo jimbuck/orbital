@@ -52,6 +52,8 @@ export interface ChatStartOptions {
   model?: string
   permissionMode?: PermissionMode
   mcpServers?: ChatMcpServer[]
+  /** The agent CLI's version, when a setup check has seen it. */
+  cliVersion?: string
 }
 
 export interface AgentDriver {

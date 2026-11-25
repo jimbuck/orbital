@@ -155,13 +155,15 @@ describe('ClaudeSdkDriver options', () => {
     expect(t.q().options.sessionId).toBeUndefined()
   })
 
-  it('loads commands and models before the first turn', async () => {
+  it('loads commands and models before the first turn, and reports the session ready', async () => {
     const t = setup()
     await t.start
     await flush()
     expect(t.events).toContainEqual({
       t: 'session',
       info: {
+        state: 'ready',
+        permissionMode: 'default',
         commands: [{ name: 'review', description: 'Review a PR', argumentHint: '<pr>' }],
         models: [{ id: 'sonnet', label: 'Sonnet', description: 'Fast' }]
       }
@@ -401,6 +403,11 @@ describe('ClaudeSdkDriver mapping', () => {
     await t.driver.setModel('sonnet')
     expect(t.q().setModel).toHaveBeenCalledWith('sonnet')
     await expect(t.driver.setModel('bad model; rm')).rejects.toThrow()
+    // init names the resolved id; the picked alias is what the picker knows.
+    t.q().emit(init())
+    await flush()
+    const models = t.events.filter((e) => e.t === 'session' && e.info.model).map((e) => (e as Extract<ChatEvent, { t: 'session' }>).info.model)
+    expect(models.at(-1)).toBe('sonnet')
     await t.driver.setPermissionMode('plan')
     expect(t.events).toContainEqual({ t: 'session', info: { permissionMode: 'plan' } })
     await t.driver.stop()
@@ -417,7 +424,8 @@ describe('mapping helpers', () => {
     expect(claudeToolKind('Grep')).toBe('search')
     expect(claudeToolTitle('Bash', { command: 'npm test\nmore', description: undefined })).toBe('npm test')
     expect(claudeToolTitle('Read', { file_path: 'C:\\repo\\src\\a.ts' }, 'C:\\repo')).toBe('src\\a.ts')
-    expect(claudeToolTitle('mcp__orbital__show_artifact', {})).toBe('orbital: show_artifact')
+    expect(claudeToolTitle('mcp__orbital__show_artifact', {})).toBeUndefined()
+    expect(claudeToolTitle('mcp__orbital__show_artifact', { title: 'Planet sizes', html: '<p>' })).toBe('Planet sizes')
     expect(claudeToolEdit('MultiEdit', { file_path: 'a', edits: [{ old_string: 'x', new_string: 'y' }] })).toEqual({
       path: 'a',
       edits: [{ old: 'x', new: 'y' }]

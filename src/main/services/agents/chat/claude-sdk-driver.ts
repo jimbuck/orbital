@@ -47,7 +47,15 @@ import type {
 } from '@shared/chat'
 import { logger } from '../../logger'
 import type { AgentDriver, ChatMcpServer, ChatStartOptions } from './driver'
-import { buildChatOptions, isSafeCliValue, loadClaudeSdk, resolveClaudeLaunch, type ClaudeLaunch } from './claude-sdk'
+import {
+  buildChatOptions,
+  claudeSdkVersion,
+  isSafeCliValue,
+  loadClaudeSdk,
+  mcpDeliveryFor,
+  resolveClaudeLaunch,
+  type ClaudeLaunch
+} from './claude-sdk'
 
 type ToolItem = Extract<TurnItem, { kind: 'tool' }>
 type PlanEntry = Extract<TurnItem, { kind: 'plan' }>['entries'][number]
@@ -208,10 +216,9 @@ export function claudeToolTitle(name: string, input: unknown, cwd?: string): str
     case 'Skill':
       return str(input.skill) ?? str(input.command)
     default:
-      if (name.startsWith('mcp__')) {
-        const [, server, ...tool] = name.split('__')
-        return `${server}: ${tool.join('__')}`
-      }
+      // The card already labels an MCP call "server / tool", so the summary is
+      // what the call is about, when its input names that.
+      if (name.startsWith('mcp__')) return oneLine(str(input.title) ?? str(input.name) ?? '') || undefined
       return undefined
   }
 }
@@ -565,6 +572,7 @@ export class ClaudeSdkDriver implements AgentDriver {
       permissionMode: opts.permissionMode,
       canUseTool: this.canUseTool,
       mcpServers: toSdkMcp(opts.mcpServers),
+      mcpServersDelivery: mcpDeliveryFor(opts.cliVersion, claudeSdkVersion()),
       stderr: (data) => {
         this.stderr = (this.stderr + data).slice(-STDERR_KEEP)
       }
@@ -593,7 +601,14 @@ export class ClaudeSdkDriver implements AgentDriver {
     try {
       const init = await q.initializationResult()
       if (generation !== this.generation) return
-      const info: Partial<ChatSessionInfo> = {}
+      // The CLI's `init` message only comes with the first turn, so a session
+      // started ahead of it would sit at "starting" with no permission mode.
+      // Answering initialize means it is up.
+      const info: Partial<ChatSessionInfo> = {
+        state: 'ready',
+        permissionMode: this.opts?.permissionMode ?? 'default',
+        ...(this.opts?.model ? { model: this.opts.model } : {})
+      }
       if (init.commands?.length) {
         this.hasRichCommands = true
         info.commands = init.commands.map((c) => ({
@@ -718,7 +733,9 @@ export class ClaudeSdkDriver implements AgentDriver {
           state: 'ready',
           sessionId: this.sessionId,
           capabilities: this.capabilities,
-          ...(str(msg.model) ? { model: str(msg.model) } : {}),
+          // A model the user picked is reported as picked ('haiku'), which is
+          // what the picker's options are keyed by; init names the resolved id.
+          ...(this.opts?.model ? { model: this.opts.model } : str(msg.model) ? { model: str(msg.model) } : {}),
           ...(isPermissionMode(msg.permissionMode) ? { permissionMode: msg.permissionMode } : {}),
           ...(str(msg.claude_code_version) ? { version: str(msg.claude_code_version) } : {}),
           ...(str(msg.cwd) ? { cwd: str(msg.cwd) } : {})

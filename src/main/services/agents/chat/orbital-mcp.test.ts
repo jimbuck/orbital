@@ -103,6 +103,13 @@ describe('orbital MCP server', () => {
     expect(h.onArtifact).toHaveBeenCalledTimes(1)
   })
 
+  it('titles an untitled artifact from the page, the file or the host', async () => {
+    await client.callTool({ name: 'show_artifact', arguments: { html: '<html><head><title> Planet sizes </title></head></html>' } })
+    await client.callTool({ name: 'show_artifact', arguments: { html: '<p>no title</p>' } })
+    await client.callTool({ name: 'show_artifact', arguments: { url: 'https://example.com/x' } })
+    expect(h.onArtifact.mock.calls.map((c) => c[0].title)).toEqual(['Planet sizes', 'Artifact', 'example.com'])
+  })
+
   it('requires exactly one source', async () => {
     const none = await client.callTool({ name: 'show_artifact', arguments: { title: 'X' } })
     const two = await client.callTool({ name: 'show_artifact', arguments: { title: 'X', html: '<p/>', url: 'https://a.b' } })

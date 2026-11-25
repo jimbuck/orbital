@@ -2,8 +2,8 @@
  * ChatSessionService: one per agent tab in the chat view. It owns what the
  * renderer sees of the conversation, and nothing about any particular agent:
  *
- *  - the driver's lifecycle: started lazily (first send, or a snapshot of a tab
- *    that already has a session), with a fresh env per start;
+ *  - the driver's lifecycle: started lazily (the first snapshot, i.e. the tab
+ *    being shown, or the first send), with a fresh env per start;
  *  - the append-only, sequence-numbered event log, persisted per tab so a
  *    restart shows the same conversation, and compacted when it grows;
  *  - the folded snapshot (items upserted, deltas folded, open requests, turn)
@@ -40,6 +40,8 @@ type ArtifactItem = Extract<TurnItem, { kind: 'artifact' }>
 export interface FoldState {
   session: ChatSessionInfo
   turn: { turnId: string; state: TurnState } | null
+  /** How the last turn ended, until the next starts: its footer survives a reload. */
+  ended: NonNullable<ChatSnapshot['turn']> | null
   items: TurnItem[]
   /** item id → index in items */
   index: Map<string, number>
@@ -47,7 +49,7 @@ export interface FoldState {
 }
 
 export function emptyFold(session: ChatSessionInfo): FoldState {
-  return { session, turn: null, items: [], index: new Map(), requests: [] }
+  return { session, turn: null, ended: null, items: [], index: new Map(), requests: [] }
 }
 
 function upsert(state: FoldState, item: TurnItem): void {
@@ -70,6 +72,10 @@ export function foldEvent(state: FoldState, event: ChatEvent): void {
       return
     case 'turn':
       state.turn = event.state === 'running' ? { turnId: event.turnId, state: 'running' } : null
+      state.ended =
+        event.state === 'running'
+          ? null
+          : { turnId: event.turnId, state: event.state, ...(event.usage ? { usage: event.usage } : {}), ...(event.error ? { error: event.error } : {}) }
       if (event.usage) state.session = { ...state.session, lastTurnUsage: event.usage }
       return
     case 'item':
@@ -104,6 +110,7 @@ export function foldEvent(state: FoldState, event: ChatEvent): void {
       state.requests = state.requests.filter((r) => r.id !== event.id)
       return
     case 'reset':
+      state.ended = null
       state.items = []
       state.index = new Map()
       for (const item of event.items ?? []) upsert(state, item)
@@ -129,6 +136,8 @@ export interface PreparedStart {
   opts: ChatStartOptions
   /** Undo what preparing set up (the MCP attachment), when the driver stops. */
   release?: () => void
+  /** Session facts known before the driver says anything (how it bills). */
+  info?: Partial<ChatSessionInfo>
 }
 
 export interface ChatServiceDeps {
@@ -236,9 +245,11 @@ export class ChatSessionService {
   }
 
   snapshot(): ChatSnapshot {
-    // Showing a conversation that already exists starts its session, so the
-    // composer's commands and models are there before the first send.
-    if (this.info.hasSession && !this.driver && !this.starting && !this.autoStarted && this.mayRun()) {
+    // Showing the tab starts its session (no turn is sent, so it costs
+    // nothing), so the composer's commands, the model picker and the
+    // permission mode are there before the first send. A brand-new tab needs
+    // this most: its empty state points the user at `/` commands.
+    if (!this.driver && !this.starting && !this.autoStarted && this.mayRun()) {
       this.autoStarted = true
       void this.ensureStarted().catch(() => undefined)
     }
@@ -246,7 +257,7 @@ export class ChatSessionService {
       tabId: this.tabId,
       seq: this.seq,
       session: this.state.session,
-      turn: this.state.turn,
+      turn: this.state.turn ?? this.state.ended,
       items: [...this.state.items],
       requests: [...this.state.requests]
     }
@@ -316,9 +327,13 @@ export class ChatSessionService {
     }
   }
 
-  /** Replace the conversation shown (history rebuilt from the transcript). */
+  /**
+   * Replace the conversation shown with history rebuilt from the transcript.
+   * Artifacts live only in this log (the transcript has the tool call, not
+   * what Orbital showed for it), so the ones already here are carried over.
+   */
   reset(items: TurnItem[]): void {
-    this.append({ t: 'reset', items })
+    this.append({ t: 'reset', items: keepArtifacts(this.state.items, items) })
   }
 
   /** Show something inline, outside any turn (a setup failure, a resumed session). */
@@ -388,7 +403,7 @@ export class ChatSessionService {
     try {
       const prepared = await this.deps.prepareStart(this.tabId, this)
       this.release = prepared.release
-      this.append({ t: 'session', info: { driver: driver.kind, capabilities: driver.capabilities } })
+      this.append({ t: 'session', info: { ...prepared.info, driver: driver.kind, capabilities: driver.capabilities } })
       await driver.start(prepared.opts)
       this.driver = driver
       if (prepared.opts.session?.id) this.info.hasSession = true
@@ -472,6 +487,7 @@ export class ChatSessionService {
     const { tabId: _tab, ...info } = this.state.session
     const events: ChatEvent[] = [{ t: 'session', info }, { t: 'reset', items: this.state.items }]
     if (this.state.turn) events.push({ t: 'turn', turnId: this.state.turn.turnId, state: 'running' })
+    else if (this.state.ended) events.push({ t: 'turn', ...this.state.ended })
     // Distinct seqs ending at the current one, so a reload resumes numbering from here.
     const rows: StoredChatEvent[] = events.map((event, i) => ({ seq: this.seq - (events.length - 1 - i), event }))
     this.deps.store.replace(this.tabId, rows)
@@ -485,6 +501,39 @@ export class ChatSessionService {
     this.lastStatus = status
     this.deps.reportStatus(this.tabId, status)
   }
+}
+
+/**
+ * `rebuilt` with the artifact items of `prev` put back: each goes after the
+ * tool call before it in the same turn (a tool item's id is its tool-use id in
+ * both lists; other items' ids differ), else by time, else at the end.
+ */
+export function keepArtifacts(prev: readonly TurnItem[], rebuilt: TurnItem[]): TurnItem[] {
+  if (!prev.some((i) => i.kind === 'artifact')) return rebuilt
+  const out = rebuilt.filter((i) => i.kind !== 'artifact' || !prev.some((p) => p.id === i.id))
+  prev.forEach((item, at) => {
+    if (item.kind !== 'artifact') return
+    let anchor = -1
+    for (let i = at - 1; i >= 0 && prev[i].kind !== 'user'; i--) {
+      if (prev[i].kind !== 'tool') continue
+      const id = prev[i].id
+      anchor = out.findIndex((o) => o.id === id)
+      // After any artifacts already put back behind the same call.
+      while (anchor !== -1 && out[anchor + 1]?.kind === 'artifact') anchor++
+      break
+    }
+    if (anchor === -1 && item.createdAt !== undefined) {
+      const when = item.createdAt
+      out.forEach((o, i) => {
+        if (o.createdAt !== undefined && o.createdAt <= when) anchor = i
+      })
+      if (anchor === -1 && out.some((o) => o.createdAt !== undefined)) anchor = -2
+    }
+    if (anchor === -2) out.unshift(item)
+    else if (anchor === -1) out.push(item)
+    else out.splice(anchor + 1, 0, item)
+  })
+  return out
 }
 
 /* ---- the view toggle ------------------------------------------------------ */
