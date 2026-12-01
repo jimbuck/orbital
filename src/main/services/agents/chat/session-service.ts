@@ -30,6 +30,7 @@ import type {
 } from '@shared/chat'
 import type { TerminalStatus } from '@shared/types'
 import { logger } from '../../logger'
+import { isSafeCliValue } from './claude-sdk'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import type { ChatEventStore, StoredChatEvent } from './event-log'
 
@@ -196,7 +197,7 @@ export class ChatSessionService {
   private pendingPublish: string | null = null
   private versionChecked = false
   private disposed = false
-  /** A snapshot already tried starting the session (once per service, so a failure isn't retried on every render). */
+  /** A snapshot already tried starting the session (once until the next stop, so a failure isn't retried on every render). */
   private autoStarted = false
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
@@ -364,6 +365,8 @@ export class ChatSessionService {
     this.release?.()
     this.release = undefined
     this.versionChecked = false
+    // Showing the tab again (back from the terminal view) starts it again.
+    this.autoStarted = false
     if (this.state.turn) this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
     for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
@@ -404,7 +407,7 @@ export class ChatSessionService {
       const prepared = await this.deps.prepareStart(this.tabId, this)
       this.release = prepared.release
       this.append({ t: 'session', info: { ...prepared.info, driver: driver.kind, capabilities: driver.capabilities } })
-      await driver.start(prepared.opts)
+      await driver.start(withSessionChoices(prepared.opts, this.state.session))
       this.driver = driver
       if (prepared.opts.session?.id) this.info.hasSession = true
     } catch (err) {
@@ -501,6 +504,22 @@ export class ChatSessionService {
     this.lastStatus = status
     this.deps.reportStatus(this.tabId, status)
   }
+}
+
+/**
+ * The model and permission mode this conversation was last on (picked in the
+ * header, or reported by the agent), so a restarted driver (app restart, a
+ * trip through the terminal view) carries on with them rather than the
+ * defaults, while the header still shows them. What the start already sets wins.
+ */
+export function withSessionChoices(opts: ChatStartOptions, session: ChatSessionInfo): ChatStartOptions {
+  // Only a model the user could have picked: when nothing was picked, the
+  // saved model is the id the CLI resolved, and carrying that would pin the
+  // tab to it instead of following the profile's default.
+  const picked = session.model && session.models?.some((m) => m.id === session.model) ? session.model : undefined
+  const model = opts.model ?? (picked && isSafeCliValue(picked) ? picked : undefined)
+  const permissionMode = opts.permissionMode ?? session.permissionMode
+  return { ...opts, ...(model ? { model } : {}), ...(permissionMode ? { permissionMode } : {}) }
 }
 
 /**

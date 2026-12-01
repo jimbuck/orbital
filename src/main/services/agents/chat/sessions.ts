@@ -16,7 +16,7 @@ import { chatStatus } from '../../../status'
 import { logger } from '../../logger'
 import { getSettings } from '../../settings'
 import { agentAddDirs, roleOf } from '../../project-map'
-import { agentProfileFor, clearAgentPrompt, recordAgentSession, resolveAgentSession, startPtyTab } from '../launch'
+import { agentExecPathFor, agentProfileFor, clearAgentPrompt, recordAgentSession, resolveAgentSession, startPtyTab } from '../launch'
 import { claudeTranscriptPath } from '../claude'
 import { buildChildEnv, claudeSdkVersion } from './claude-sdk'
 import { createDriver, hasChatDriver } from './drivers'
@@ -125,7 +125,11 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     // (`--version`, `auth status`) says how it bills and whether the CLI can
     // take MCP servers off its command line. Bounded, so it never holds a
     // start up for long.
-    const setup = cachedAgentSetup(agentId) ?? (await withTimeout(checkAgentSetup(agentId, { deep: false }), SETUP_WAIT_MS))
+    // Checked against the executable this session runs: a repo may override the profile's.
+    const execPath = spec.execPath
+    const setup =
+      cachedAgentSetup(agentId, execPath) ??
+      (await withTimeout(checkAgentSetup(agentId, { deep: false, execPath }), SETUP_WAIT_MS))
     cliVersion = setup?.version
     info = apiKey ? { billing: 'api-key', apiKeyLast4: apiKey.slice(-4) } : { billing: setup?.billing ?? 'unknown' }
     env = buildChildEnv({
@@ -218,7 +222,7 @@ export function defaultAgentView(worktree: Worktree, config: TabConfig): AgentVi
   if (getSettings().agentDefaultView === 'terminal') return 'terminal'
   const profile = agentProfileFor(worktree, { config })
   if (!profile || !hasChatDriver(profile.provider.id)) return 'terminal'
-  const setup = cachedAgentSetup(profile.agentConfig?.id ?? profile.provider.id)
+  const setup = cachedAgentSetup(profile.agentConfig?.id ?? profile.provider.id, agentExecPathFor(profile))
   return setup && !setup.ok ? 'terminal' : 'chat'
 }
 
@@ -227,7 +231,8 @@ export function startChatTab(worktree: Worktree, tab: Tab): void {
   const service = chatSession(tab.id)
   const profile = agentProfileFor(worktree, tab)
   const agentId = profile?.agentConfig?.id ?? profile?.provider.id
-  if (agentId && !cachedAgentSetup(agentId)) watchSetup(tab.id, agentId)
+  const execPath = profile ? agentExecPathFor(profile) : undefined
+  if (agentId && !cachedAgentSetup(agentId, execPath)) watchSetup(tab.id, agentId, execPath)
   const prompt = tab.config.agentPrompt?.trim()
   if (prompt) {
     clearAgentPrompt(tab.id)
@@ -242,8 +247,8 @@ export function startChatTab(worktree: Worktree, tab: Tab): void {
  * fails and the conversation hasn't started, fall back to the terminal and
  * leave the reason in the chat log.
  */
-function watchSetup(tabId: string, agentId: string): void {
-  checkAgentSetup(agentId)
+function watchSetup(tabId: string, agentId: string, execPath: string | undefined): void {
+  checkAgentSetup(agentId, { execPath })
     .then((status) => {
       if (status.ok) return
       const tab = tables.tabs.get(tabId)
@@ -302,7 +307,7 @@ export function setAgentView(tabId: string, view: AgentView, force: boolean): Pr
       if (!profile || !hasChatDriver(profile.provider.id)) {
         return { ok: false, message: `${profile?.provider.displayName ?? 'This agent'} has no chat view yet.` }
       }
-      const setup = cachedAgentSetup(profile.agentConfig?.id ?? profile.provider.id)
+      const setup = cachedAgentSetup(profile.agentConfig?.id ?? profile.provider.id, agentExecPathFor(profile))
       return setup && !setup.ok ? { ok: false, message: setup.message } : { ok: true }
     },
     ptyBusy: (id) => {

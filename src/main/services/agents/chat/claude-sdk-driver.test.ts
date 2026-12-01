@@ -326,6 +326,30 @@ describe('ClaudeSdkDriver mapping', () => {
     expect(await rejected).toEqual({ behavior: 'deny', message: 'smaller steps' })
   })
 
+  it('a query reopened later keeps a mode set by plan approval or by the CLI', async () => {
+    for (const how of ['plan', 'status'] as const) {
+      const t = setup({ session: { id: SID, resume: true } })
+      await t.start
+      if (how === 'plan') {
+        const p = t.q().options.canUseTool!('ExitPlanMode', { plan: 'p' }, { signal: new AbortController().signal, toolUseID: 'tp' } as never)
+        await t.driver.respond('tp', { kind: 'plan', approve: true, mode: 'acceptEdits' })
+        await p
+      } else {
+        t.q().emit({ type: 'system', subtype: 'status', permissionMode: 'acceptEdits', session_id: SID })
+        await flush()
+      }
+      expect(t.events).toContainEqual({ t: 'session', info: { permissionMode: 'acceptEdits' } })
+      // The session to resume is gone: the driver opens a fresh query.
+      await t.driver.send({ text: 'hello' })
+      await flush()
+      t.q().emit(result({ subtype: 'error_during_execution', is_error: true, errors: [`No conversation found with session ID: ${SID}`] }))
+      await flush()
+      await flush()
+      expect(t.queries).toHaveLength(2)
+      expect(t.queries[1].options.permissionMode).toBe('acceptEdits')
+    }
+  })
+
   it('shows TodoWrite as a plan, nests subagent items, and maps rate limits', async () => {
     const t = setup()
     await t.start

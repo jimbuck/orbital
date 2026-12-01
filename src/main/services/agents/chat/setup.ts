@@ -14,7 +14,9 @@
  *
  * Results are cached per profile in memory; `refresh` re-runs, concurrent
  * checks for the same profile share one run, and every finished check is
- * reported through onAgentSetupChanged.
+ * reported through onAgentSetupChanged. A check of another executable than the
+ * profile's own (a repo's override, see CheckOptions.execPath) is cached apart
+ * and not reported: the renderer shows the profile's status.
  */
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
@@ -36,6 +38,7 @@ import {
   type ClaudeAuthStatus,
   type ClaudeLaunch
 } from './claude-sdk'
+import { hasChatDriver } from './drivers'
 
 export type SdkQuery = (args: { prompt: string; options?: Options }) => AsyncIterable<SDKMessage>
 
@@ -52,6 +55,8 @@ export interface SetupDeps {
   clientApp(): string
   /** An empty working directory for the probe call, so there is nothing to discover. */
   probeDir(): string
+  /** Whether Orbital has a chat driver for the provider. */
+  hasChatDriver(provider: string): boolean
   timeoutMs: number
   now(): number
 }
@@ -64,6 +69,12 @@ export interface CheckOptions {
   refresh?: boolean
   /** Include the real (billed, tiny) call. Default true; false for a cheap install + auth check. */
   deep?: boolean
+  /**
+   * The executable a session will actually run, when that may differ from the
+   * profile's own (a repo's agentExecPath overrides it). Main passes it so its
+   * gating and the CLI version it reads come from the right binary.
+   */
+  execPath?: string
 }
 
 const PROBE_MODEL = 'haiku'
@@ -92,13 +103,11 @@ function profileConfigDir(agent: AgentConfig): string {
 }
 
 function childEnv(deps: SetupDeps, agent: AgentConfig, apiKey: string | null): Record<string, string> {
-  const configDir = profileConfigDir(agent)
-  // The resolved dir is authoritative; a duplicate in the profile's env must not undo it.
-  const { CLAUDE_CONFIG_DIR: _dup, ...profileEnv } = agent.env ?? {}
+  // buildChildEnv keeps the resolved dir over a duplicate in the profile's env.
   return buildChildEnv({
     base: deps.baseEnv(),
-    configDir,
-    profileEnv,
+    configDir: profileConfigDir(agent),
+    profileEnv: agent.env,
     apiKey: apiKey ?? undefined,
     clientApp: deps.clientApp()
   })
@@ -250,12 +259,17 @@ async function probe(
   }
 }
 
-export async function runClaudeCheck(deps: SetupDeps, agent: AgentConfig, deep: boolean): Promise<AgentSetupStatus> {
+export async function runClaudeCheck(
+  deps: SetupDeps,
+  agent: AgentConfig,
+  deep: boolean,
+  execPath: string | undefined = agent.execPath
+): Promise<AgentSetupStatus> {
   const base = { agentId: agent.id, checkedAt: deps.now() }
 
   let launch: ClaudeLaunch
   try {
-    launch = await deps.resolveLaunch(agent.execPath)
+    launch = await deps.resolveLaunch(execPath)
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     return { ...base, ok: false, stage: 'missing', message: `${why} ${INSTALL_HINT}`.trim() }
@@ -330,6 +344,7 @@ const electronDeps: SetupDeps = {
     mkdirSync(dir, { recursive: true })
     return dir
   },
+  hasChatDriver,
   timeoutMs: 45_000,
   now: () => Date.now()
 }
@@ -342,6 +357,7 @@ interface Cached {
 }
 
 let deps: SetupDeps = electronDeps
+/** Keyed by setupKey: the profile id, plus the executable when it isn't the profile's own. */
 const cache = new Map<string, Cached>()
 const inflight = new Map<string, Promise<AgentSetupStatus>>()
 const listeners = new Set<(s: AgentSetupStatus) => void>()
@@ -351,7 +367,8 @@ const generations = new Map<string, number>()
 
 /**
  * Extension point for other providers' drivers (Codex app-server, ACP): a
- * provider with a registered check gets it; one without is `unsupported`.
+ * provider with a registered check gets it; one with a chat driver but no
+ * check is let through unchecked; one with neither is `unsupported`.
  */
 export function registerSetupCheck(provider: string, check: ProviderSetupCheck): void {
   providerChecks.set(provider, check)
@@ -366,14 +383,34 @@ export function setSetupDepsForTests(next: Partial<SetupDeps> | null): void {
   generations.clear()
 }
 
-async function runCheck(agentId: string, deep: boolean): Promise<AgentSetupStatus> {
+/** The executable to check when it isn't the profile's own, else undefined. */
+function overrideOf(agentId: string, execPath: string | undefined): string | undefined {
+  return execPath && execPath !== deps.findAgent(agentId)?.execPath ? execPath : undefined
+}
+
+function setupKey(agentId: string, override: string | undefined): string {
+  return override ? `${agentId}\0path\0${override}` : agentId
+}
+
+async function runCheck(agentId: string, deep: boolean, override: string | undefined): Promise<AgentSetupStatus> {
   const agent = deps.findAgent(agentId)
   if (!agent) {
     return { agentId, ok: false, stage: 'failed', message: `No agent profile '${agentId}' is configured.`, checkedAt: deps.now() }
   }
-  if (agent.provider === 'claude') return runClaudeCheck(deps, agent, deep)
+  if (agent.provider === 'claude') return runClaudeCheck(deps, agent, deep, override ?? agent.execPath)
   const check = providerChecks.get(agent.provider)
   if (check) return check(agent, { deep })
+  if (deps.hasChatDriver(agent.provider)) {
+    // No check of its own yet: let the chat open, and let the session report
+    // whatever is wrong when it starts.
+    return {
+      agentId,
+      ok: true,
+      stage: 'ok',
+      message: "Chat for this agent is experimental and isn't checked ahead of time. Any problem shows when the session starts.",
+      checkedAt: deps.now()
+    }
+  }
   return {
     agentId,
     ok: false,
@@ -389,14 +426,16 @@ async function runCheck(agentId: string, deep: boolean): Promise<AgentSetupStatu
  */
 export function checkAgentSetup(agentId: string, opts: CheckOptions = {}): Promise<AgentSetupStatus> {
   const deep = opts.deep ?? true
-  const hit = cache.get(agentId)
+  const override = overrideOf(agentId, opts.execPath)
+  const cacheKey = setupKey(agentId, override)
+  const hit = cache.get(cacheKey)
   if (!opts.refresh && hit && (hit.deep || !deep)) return Promise.resolve(hit.status)
-  const key = `${agentId}\0${deep ? 'deep' : 'cheap'}`
-  const running = inflight.get(key) ?? (deep ? undefined : inflight.get(`${agentId}\0deep`))
+  const key = `${cacheKey}\0${deep ? 'deep' : 'cheap'}`
+  const running = inflight.get(key) ?? (deep ? undefined : inflight.get(`${cacheKey}\0deep`))
   if (running) return running
 
   const generation = generations.get(agentId) ?? 0
-  const p = runCheck(agentId, deep)
+  const p = runCheck(agentId, deep, override)
     .catch((err: unknown): AgentSetupStatus => {
       logger.error('chat setup: check threw', { agentId, error: redactSecrets(String(err)) })
       return {
@@ -411,7 +450,9 @@ export function checkAgentSetup(agentId: string, opts: CheckOptions = {}): Promi
       // A run that started before an invalidate (say, the key changed) answers
       // its own callers but must not become the cached truth.
       if ((generations.get(agentId) ?? 0) !== generation) return status
-      cache.set(agentId, { status, deep })
+      cache.set(cacheKey, { status, deep })
+      // The renderer shows the profile's status; another binary's is main's own business.
+      if (override) return status
       for (const cb of listeners) {
         try {
           cb(status)
@@ -428,13 +469,14 @@ export function checkAgentSetup(agentId: string, opts: CheckOptions = {}): Promi
   return p
 }
 
-export function cachedAgentSetup(agentId: string): AgentSetupStatus | undefined {
-  return cache.get(agentId)?.status
+/** The cached status, for the profile's own executable or for `execPath` (see CheckOptions.execPath). */
+export function cachedAgentSetup(agentId: string, execPath?: string): AgentSetupStatus | undefined {
+  return cache.get(setupKey(agentId, overrideOf(agentId, execPath)))?.status
 }
 
-/** Forget a profile's result (its API key or settings changed), so the next check re-runs. */
+/** Forget a profile's results (its API key or settings changed), so the next check re-runs. */
 export function invalidateAgentSetup(agentId: string): void {
-  cache.delete(agentId)
+  for (const key of [...cache.keys()]) if (key === agentId || key.startsWith(`${agentId}\0`)) cache.delete(key)
   generations.set(agentId, (generations.get(agentId) ?? 0) + 1)
   for (const key of [...inflight.keys()]) if (key.startsWith(`${agentId}\0`)) inflight.delete(key)
 }

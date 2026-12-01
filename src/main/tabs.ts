@@ -30,12 +30,15 @@ export function createTabInWorktree(worktreeId: string, paneId: string | null, t
   return tab
 }
 
-/** A chat session to end in the background (nothing awaits a tab close), with failures logged. */
-function endChat(tabId: string, forget: boolean): void {
-  ;(forget ? closeChatSession(tabId) : stopChatSession(tabId)).catch((err: unknown) =>
+/** End a chat session, with failures logged. Resolves once its processes have exited (or it failed). */
+function endChat(tabId: string, forget: boolean): Promise<void> {
+  return (forget ? closeChatSession(tabId) : stopChatSession(tabId)).catch((err: unknown) =>
     logger.warn('could not end chat session', { tab: tabId, error: String(err) })
   )
 }
+
+/** How long a worktree's teardown waits for its chat sessions' processes to exit. */
+const CHAT_STOP_WAIT_MS = 5_000
 
 /**
  * Let go of what the runtime holds for a tab that is about to be removed: its
@@ -47,7 +50,8 @@ export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 
   if (tab.type === 'agent') {
     deleteBriefing(tab.worktreeId, tab.id)
     // Either view may have left a chat session or log behind (a toggled tab keeps its log).
-    endChat(tab.id, true)
+    // In the background: nothing awaits a tab close.
+    void endChat(tab.id, true)
   }
 }
 
@@ -103,14 +107,34 @@ export function watchPtyExits(): void {
   })
 }
 
-export function killWorktreeTerminals(worktreeId: string): void {
+/**
+ * Kill the worktree's PTYs and stop its chat sessions. Resolves once the chat
+ * sessions' processes (the agent CLI and its MCP children, which hold the
+ * folder as their cwd) have exited, or after CHAT_STOP_WAIT_MS, so a removal
+ * that follows doesn't trip over them on Windows and can't hang on them.
+ */
+export async function killWorktreeTerminals(worktreeId: string): Promise<void> {
   const worktree = tables.worktrees.get(worktreeId)
   if (!worktree) return
+  const stopping: Promise<void>[] = []
   for (const pane of worktree.panes) {
     for (const tab of pane.tabs) {
       if (ownsPty(tab)) runtime.terminals.kill(tab.id)
-      else if (tab.type === 'agent') endChat(tab.id, false)
+      else if (tab.type === 'agent') stopping.push(endChat(tab.id, false))
     }
+  }
+  if (!stopping.length) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      logger.warn('chat sessions did not stop in time', { worktree: worktreeId })
+      resolve()
+    }, CHAT_STOP_WAIT_MS)
+  })
+  try {
+    await Promise.race([Promise.all(stopping), timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 

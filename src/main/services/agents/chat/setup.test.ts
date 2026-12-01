@@ -195,11 +195,15 @@ describe('checkAgentSetup', () => {
     expect(deps.calls).toHaveLength(0)
   })
 
-  it('is unsupported for other providers unless they register a check', async () => {
+  it('lets a provider with a chat driver through unchecked, a registered check wins, and one without a driver is unsupported', async () => {
     setup()
-    expect(await checkAgentSetup('codex')).toMatchObject({ stage: 'unsupported', ok: false })
-    registerSetupCheck('codex', async (agent) => ({ agentId: agent.id, ok: true, stage: 'ok', message: 'fine', checkedAt: 1 }))
-    expect(await checkAgentSetup('codex', { refresh: true })).toMatchObject({ stage: 'ok' })
+    agents.push({ id: 'other', name: 'Other', provider: 'nochat' } as unknown as AgentConfig)
+    const codex = await checkAgentSetup('codex')
+    expect(codex).toMatchObject({ stage: 'ok', ok: true })
+    expect(codex.message).toMatch(/isn't checked ahead of time/)
+    expect(await checkAgentSetup('other')).toMatchObject({ stage: 'unsupported', ok: false })
+    registerSetupCheck('codex', async (agent) => ({ agentId: agent.id, ok: false, stage: 'logged_out', message: 'sign in', checkedAt: 1 }))
+    expect(await checkAgentSetup('codex', { refresh: true })).toMatchObject({ stage: 'logged_out' })
   })
 
   it('fails clearly for an unknown profile', async () => {
@@ -236,6 +240,34 @@ describe('cache, dedupe and notify', () => {
     expect(deps.calls).toHaveLength(1)
     await checkAgentSetup('claude', { deep: false })
     expect(deps.version).toHaveBeenCalledTimes(2)
+  })
+
+  it("checks a repo's executable apart from the profile's, without reporting it", async () => {
+    agents[0] = { ...agents[0], execPath: 'C:/profile/claude.exe' }
+    setup({
+      resolveLaunch: vi.fn(async (execPath: string | undefined) => ({ kind: 'exe' as const, path: execPath ?? 'C:/bin/claude.exe' })),
+      version: vi.fn(async (launch) => (launch.path.startsWith('D:') ? '2.1.100' : '2.1.332'))
+    })
+    const seen: string[] = []
+    const off = onAgentSetupChanged((s) => seen.push(s.version ?? ''))
+
+    const repo = await checkAgentSetup('claude', { deep: false, execPath: 'D:/repo/claude.exe' })
+    expect(deps.resolveLaunch).toHaveBeenLastCalledWith('D:/repo/claude.exe')
+    expect(repo.version).toBe('2.1.100')
+    expect(cachedAgentSetup('claude', 'D:/repo/claude.exe')).toBe(repo)
+    expect(cachedAgentSetup('claude')).toBeUndefined()
+    expect(seen).toEqual([])
+
+    const profile = await checkAgentSetup('claude', { deep: false })
+    expect(deps.resolveLaunch).toHaveBeenLastCalledWith('C:/profile/claude.exe')
+    expect(profile.version).toBe('2.1.332')
+    expect(seen).toEqual(['2.1.332'])
+    // The profile's own path is the profile's result.
+    expect(cachedAgentSetup('claude', 'C:/profile/claude.exe')).toBe(profile)
+
+    invalidateAgentSetup('claude')
+    expect(cachedAgentSetup('claude', 'D:/repo/claude.exe')).toBeUndefined()
+    off()
   })
 
   it('invalidate drops the cache, and a run in flight does not repopulate it', async () => {

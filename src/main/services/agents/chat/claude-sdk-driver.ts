@@ -552,6 +552,12 @@ export class ClaudeSdkDriver implements AgentDriver {
     this.emit({ t: 'session', info: { permissionMode: now } })
   }
 
+  /** The mode changed outside setPermissionMode: show it, and keep it for a query reopened later. */
+  private noteMode(mode: PermissionMode): void {
+    if (this.opts) this.opts = { ...this.opts, permissionMode: mode }
+    this.emit({ t: 'session', info: { permissionMode: mode } })
+  }
+
   async commands(): Promise<SlashCommand[]> {
     const list = (await this.query?.supportedCommands?.()) ?? []
     return list.map((c) => ({ name: c.name, description: c.description || undefined, argumentHint: c.argumentHint || undefined }))
@@ -772,7 +778,7 @@ export class ClaudeSdkDriver implements AgentDriver {
         return
       }
       case 'status':
-        if (isPermissionMode(msg.permissionMode)) this.emit({ t: 'session', info: { permissionMode: msg.permissionMode } })
+        if (isPermissionMode(msg.permissionMode)) this.noteMode(msg.permissionMode)
         return
       case 'compact_boundary':
         this.emit({ t: 'item', item: this.notice('info', 'The conversation was compacted.') })
@@ -1108,7 +1114,7 @@ export class ClaudeSdkDriver implements AgentDriver {
         if (!answer.approve) {
           return { behavior: 'deny', message: answer.feedback?.trim() || 'The user rejected the plan. Ask what to change.' }
         }
-        if (answer.mode) this.emit({ t: 'session', info: { permissionMode: answer.mode } })
+        if (answer.mode) this.noteMode(answer.mode)
         return {
           behavior: 'allow',
           updatedInput: p.input,

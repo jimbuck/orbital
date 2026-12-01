@@ -210,6 +210,14 @@ export function agentProfileFor(
 }
 
 /**
+ * The executable an agent tab runs. A repo-level path is the more specific
+ * override; the workspace agent's path fills in when the repo doesn't set one.
+ */
+export function agentExecPathFor(profile: { repo: Repo; agentConfig: AgentConfig | undefined }): string | undefined {
+  return profile.repo.agentExecPath || profile.agentConfig?.execPath
+}
+
+/**
  * Everything an agent launch needs that does not depend on HOW the session is
  * shown: the profile, provider, profile dir, executable, the directories it may
  * reach, the briefing, the session it resumes or mints, the starting prompt and
@@ -283,9 +291,7 @@ export async function resolveAgentSession(
     }
     briefing = view === 'chat' ? { path: null, text: briefingText(input) } : { path: writeBriefing(input), text: '' }
   }
-  // A repo-level path is the more specific override; the workspace
-  // agent's path fills in when the repo doesn't set one.
-  const execPath = repo.agentExecPath || agentConfig?.execPath
+  const execPath = agentExecPathFor(profile)
   const lookup: SessionLookup = { profileDir, cwd: worktree.path, execPath }
   const session = await agentSession(tab, provider, lookup)
   // A starting prompt goes with the tab's first launch only: never into a

@@ -95,6 +95,18 @@ describe('buildChildEnv', () => {
     expect(env).toMatchObject({ FOO: '1', ANTHROPIC_API_KEY: 'sk-ant-api-chosen', ORBITAL_TERMINAL_ID: 'this-tab' })
   })
 
+  it("keeps the resolved config dir over the profile env's own entry, in any case", () => {
+    const env = buildChildEnv({
+      base,
+      configDir: 'C:/Users/me/.claude-work',
+      profileEnv: { CLAUDE_CONFIG_DIR: '~/.claude-work', claude_config_dir: '~/.x', FOO: '1' },
+      clientApp: 'orbital/1.0.0'
+    })
+    expect(env.CLAUDE_CONFIG_DIR).toBe('C:/Users/me/.claude-work')
+    expect(env.claude_config_dir).toBeUndefined()
+    expect(env.FOO).toBe('1')
+  })
+
   it('returns a new object every call', () => {
     const spec = { base, configDir: 'C:\\p', clientApp: 'orbital/1.0.0' }
     expect(buildChildEnv(spec)).not.toBe(buildChildEnv(spec))

@@ -127,7 +127,11 @@ export function buildChildEnv(spec: ChildEnvSpec): Record<string, string> {
     env[key] = value
   }
   env.CLAUDE_CONFIG_DIR = spec.configDir
-  Object.assign(env, spec.profileEnv ?? {})
+  for (const [key, value] of Object.entries(spec.profileEnv ?? {})) {
+    // The resolved (expanded) dir is authoritative; the profile's own entry may
+    // be a raw `~/…` the CLI would read relative to its cwd.
+    if (key.toUpperCase() !== 'CLAUDE_CONFIG_DIR') env[key] = value
+  }
   if (spec.apiKey) env.ANTHROPIC_API_KEY = spec.apiKey
   Object.assign(env, spec.orbitalEnv ?? {})
   env.CLAUDE_AGENT_SDK_CLIENT_APP = spec.clientApp

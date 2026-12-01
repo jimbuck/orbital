@@ -122,7 +122,7 @@ export async function removeWorktree(worktreeId: string, opts: RemoveWorktreeOpt
     // deletes it — on Windows a PTY cwd'd there (or a directory watcher)
     // locks the folder and makes the removal fail on the first attempt.
     runtime.gitWatcher.unwatch(worktree.path)
-    killWorktreeTerminals(worktreeId)
+    await killWorktreeTerminals(worktreeId)
     try {
       await removeCheckout(repo.repoPath, worktree.path, opts.force)
     } catch (err) {

@@ -146,10 +146,10 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
       'open_file',
       {
         title: 'Open file',
-        description: 'Open a workspace file in front of the user, optionally at a 1-based line.',
+        description: 'Open a workspace file in front of the user. It opens at the top: Orbital cannot jump to a line yet.',
         inputSchema: {
           path: z.string().describe('Relative to the working directory, or absolute inside it.'),
-          line: z.number().int().positive().optional()
+          line: z.number().int().positive().optional().describe('Not used yet: the file opens at the top.')
         },
         annotations: { readOnlyHint: true, openWorldHint: false }
       },
@@ -167,7 +167,7 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
           logger.warn('orbital-mcp: onOpenFile threw', { tab: entry.tabId, error: String(err) })
           return text('Could not open the file.', true)
         }
-        return text(`Opened ${path}${line ? `:${line}` : ''} for the user.`)
+        return text(`Opened ${path} for the user${line ? ` at the top of the file (Orbital can't jump to line ${line} yet)` : ''}.`)
       }
     )
 

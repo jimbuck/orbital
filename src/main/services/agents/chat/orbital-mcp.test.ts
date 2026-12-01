@@ -157,6 +157,9 @@ describe('orbital MCP server', () => {
     const ok = await client.callTool({ name: 'open_file', arguments: { path: 'main.ts', line: 3 } })
     expect(ok.isError).toBeFalsy()
     expect(h.onOpenFile).toHaveBeenCalledWith(join(cwd, 'main.ts'), 3)
+    // The line isn't honored yet, and the reply must not claim it was.
+    expect(resultText(ok)).not.toMatch(/main\.ts:3/)
+    expect(resultText(ok)).toMatch(/at the top/)
     const missing = await client.callTool({ name: 'open_file', arguments: { path: 'nope.ts' } })
     expect(missing.isError).toBe(true)
     expect(resultText(missing)).toMatch(/Not found/)

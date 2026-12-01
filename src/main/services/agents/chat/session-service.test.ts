@@ -11,6 +11,7 @@ import {
   keepArtifacts,
   switchAgentView,
   versionGap,
+  withSessionChoices,
   type ChatServiceDeps,
   type ViewSwitchDeps
 } from './session-service'
@@ -197,6 +198,26 @@ describe('ChatSessionService', () => {
     }
   })
 
+  it('starts again on the next snapshot after a stop (back from the terminal view)', async () => {
+    const t = setup()
+    t.service.snapshot()
+    await new Promise((r) => setTimeout(r, 0))
+    await t.service.stop()
+    t.service.snapshot()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(t.drivers).toHaveLength(3) // the probe, the first start, the restart
+    expect(t.driver().started).not.toBeNull()
+  })
+
+  it('restarts the driver on the model and permission mode the conversation was on', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'session', info: { models: [{ id: 'sonnet', label: 'Sonnet' }], model: 'sonnet', permissionMode: 'acceptEdits' } })
+    await t.service.stop()
+    await t.service.send({ text: 'again' })
+    expect(t.driver().started).toMatchObject({ model: 'sonnet', permissionMode: 'acceptEdits' })
+  })
+
   it('warns when the CLI has drifted far from the SDK', async () => {
     const t = setup()
     await t.service.send({ text: 'go' })
@@ -255,6 +276,27 @@ describe('ChatSessionService', () => {
     expect(t.service.snapshot().turn).toEqual({ turnId: 'T', state: 'interrupted' })
     await t.service.dispose()
     expect(t.store.rows.has('t1')).toBe(false)
+  })
+})
+
+describe('withSessionChoices', () => {
+  const opts: ChatStartOptions = { tabId: 't', agentId: 'claude', cwd: 'C:/repo', env: {} }
+  const session = { tabId: 't', agentId: 'claude', provider: 'claude', driver: 'claude-sdk' as const, capabilities: CAPS, state: 'idle' as const }
+
+  it("fills in the session's model and mode, drops an unsafe model, and leaves what the start sets", () => {
+    const models = [{ id: 'opus[1m]', label: 'Opus' }, { id: 'x; rm -rf /', label: 'Bad' }]
+    expect(withSessionChoices(opts, { ...session, models, model: 'opus[1m]', permissionMode: 'plan' })).toMatchObject({
+      model: 'opus[1m]',
+      permissionMode: 'plan'
+    })
+    expect(withSessionChoices(opts, { ...session, models, model: 'x; rm -rf /' }).model).toBeUndefined()
+    // Not a picker choice: the id the CLI resolved when nothing was picked.
+    expect(withSessionChoices(opts, { ...session, models, model: 'claude-opus-5-5' }).model).toBeUndefined()
+    expect(withSessionChoices({ ...opts, model: 'haiku', permissionMode: 'default' }, { ...session, model: 'sonnet', permissionMode: 'plan' })).toMatchObject({
+      model: 'haiku',
+      permissionMode: 'default'
+    })
+    expect(withSessionChoices(opts, session)).toEqual(opts)
   })
 })
 
