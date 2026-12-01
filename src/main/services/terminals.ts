@@ -353,6 +353,28 @@ export class TerminalManager extends EventEmitter {
     entry.proc?.kill()
   }
 
+  /**
+   * Kill the tab's PTY and resolve once its process has actually exited (or
+   * after `timeoutMs`), for a caller that must not start something else on the
+   * same session while the old process still holds it (the chat/terminal
+   * toggle). Like kill(), emits no 'exit', so the tab stays.
+   */
+  killAndWait(tabId: string, timeoutMs = 5_000): Promise<void> {
+    const proc = this.terminals.get(tabId)?.proc
+    if (!proc) {
+      this.kill(tabId)
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs)
+      proc.onExit(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+      this.kill(tabId)
+    })
+  }
+
   /** Kill every managed terminal (e.g. on app shutdown). */
   killAll(): void {
     for (const tabId of [...this.terminals.keys()]) {

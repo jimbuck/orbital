@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import {
-  isPtyTabType,
+  ownsPty,
   type Project,
   type Repo,
   type RemoveWorktreeOptions,
@@ -122,13 +122,13 @@ export async function removeWorktree(worktreeId: string, opts: RemoveWorktreeOpt
     // deletes it — on Windows a PTY cwd'd there (or a directory watcher)
     // locks the folder and makes the removal fail on the first attempt.
     runtime.gitWatcher.unwatch(worktree.path)
-    killWorktreeTerminals(worktreeId)
+    await killWorktreeTerminals(worktreeId)
     try {
       await removeCheckout(repo.repoPath, worktree.path, opts.force)
     } catch (err) {
       runtime.gitWatcher.watch(worktree.path)
       for (const pane of worktree.panes) {
-        for (const tab of pane.tabs) if (isPtyTabType(tab.type)) startPtyTab(worktree, tab)
+        for (const tab of pane.tabs) if (ownsPty(tab)) startPtyTab(worktree, tab)
       }
       announce()
       throw err

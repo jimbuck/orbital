@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { isPtyTabType, type TabType, type TabConfig, type Tab } from '@shared/types'
+import { ownsPty, type TabType, type TabConfig, type Tab } from '@shared/types'
 import { runtime, tables } from './runtime'
 import { safeWrite } from './db/database'
 import { removePane } from './services/layout'
@@ -7,28 +7,52 @@ import { startPtyTab } from './services/agents/launch'
 import { pruneBriefings, briefingKey, deleteBriefing } from './services/agents/briefing'
 import { prunePastedImages } from './services/pasted-images'
 import { ptyExited, resetWorktree, tabsClosed } from './status'
+import { closeChatSession, defaultAgentView, startChatTab, stopChatSession } from './services/agents/chat/sessions'
+import { logger } from './services/logger'
 
 /** Tab and pane plumbing shared by the IPC handlers and the CLI control channel. */
 
-/** Create a tab in a Worktree (resolving the target pane) and start its PTY if PTY-backed. */
+/**
+ * Create a tab in a Worktree (resolving the target pane) and start what runs
+ * it: the PTY of a terminal or terminal-view agent tab, or the chat session of
+ * a chat-view one. An agent tab that doesn't say which view gets the
+ * workspace's default (see defaultAgentView); both the UI and the CLI come here.
+ */
 export function createTabInWorktree(worktreeId: string, paneId: string | null, type: TabType, config?: TabConfig): Tab {
   const worktree = tables.worktrees.get(worktreeId)
   if (!worktree) throw new Error(`worktree ${worktreeId} not found`)
   const targetPane = paneId ?? tables.panes.firstPaneId(worktreeId)
   if (!targetPane) throw new Error(`worktree ${worktreeId} has no pane`)
-  const tab = tables.tabs.create({ worktreeId, paneId: targetPane, type, config })
-  startPtyTab(worktree, tab)
+  const tabConfig = type === 'agent' && !config?.view ? { ...config, view: defaultAgentView(worktree, config ?? {}) } : config
+  const tab = tables.tabs.create({ worktreeId, paneId: targetPane, type, config: tabConfig })
+  if (ownsPty(tab)) startPtyTab(worktree, tab)
+  else if (tab.type === 'agent') startChatTab(worktree, tab)
   return tab
 }
+
+/** End a chat session, with failures logged. Resolves once its processes have exited (or it failed). */
+function endChat(tabId: string, forget: boolean): Promise<void> {
+  return (forget ? closeChatSession(tabId) : stopChatSession(tabId)).catch((err: unknown) =>
+    logger.warn('could not end chat session', { tab: tabId, error: String(err) })
+  )
+}
+
+/** How long a worktree's teardown waits for its chat sessions' processes to exit. */
+const CHAT_STOP_WAIT_MS = 5_000
 
 /**
  * Let go of what the runtime holds for a tab that is about to be removed: its
  * PTY and, for an agent, its briefing file. The row and the status bookkeeping
  * are the caller's next two steps (see {@link closeTab}).
  */
-export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type'>): void {
-  if (isPtyTabType(tab.type)) runtime.terminals.kill(tab.id)
-  if (tab.type === 'agent') deleteBriefing(tab.worktreeId, tab.id)
+export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 'config'>): void {
+  if (ownsPty(tab)) runtime.terminals.kill(tab.id)
+  if (tab.type === 'agent') {
+    deleteBriefing(tab.worktreeId, tab.id)
+    // Either view may have left a chat session or log behind (a toggled tab keeps its log).
+    // In the background: nothing awaits a tab close.
+    void endChat(tab.id, true)
+  }
 }
 
 /**
@@ -83,13 +107,34 @@ export function watchPtyExits(): void {
   })
 }
 
-export function killWorktreeTerminals(worktreeId: string): void {
+/**
+ * Kill the worktree's PTYs and stop its chat sessions. Resolves once the chat
+ * sessions' processes (the agent CLI and its MCP children, which hold the
+ * folder as their cwd) have exited, or after CHAT_STOP_WAIT_MS, so a removal
+ * that follows doesn't trip over them on Windows and can't hang on them.
+ */
+export async function killWorktreeTerminals(worktreeId: string): Promise<void> {
   const worktree = tables.worktrees.get(worktreeId)
   if (!worktree) return
+  const stopping: Promise<void>[] = []
   for (const pane of worktree.panes) {
     for (const tab of pane.tabs) {
-      if (isPtyTabType(tab.type)) runtime.terminals.kill(tab.id)
+      if (ownsPty(tab)) runtime.terminals.kill(tab.id)
+      else if (tab.type === 'agent') stopping.push(endChat(tab.id, false))
     }
+  }
+  if (!stopping.length) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      logger.warn('chat sessions did not stop in time', { worktree: worktreeId })
+      resolve()
+    }, CHAT_STOP_WAIT_MS)
+  })
+  try {
+    await Promise.race([Promise.all(stopping), timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -129,7 +174,8 @@ export function resumeTerminals(): void {
     safeWrite('resume reset status', () => resetWorktree(worktree.id))
     for (const pane of worktree.panes) {
       for (const tab of pane.tabs) {
-        if (!isPtyTabType(tab.type)) continue
+        // A chat-view agent tab has no PTY; its session starts when it is next used.
+        if (!ownsPty(tab)) continue
         try {
           // spawnAgent owns its own error handling; spawnTerminal can throw synchronously.
           startPtyTab(worktree, tab)

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { aggregateStatus, isPtyTabType, type TabType, type TerminalStatus } from '@shared/types'
+import { aggregateStatus, hasAgentStatus, type TabConfig, type TabType, type TerminalStatus } from '@shared/types'
 
 /**
  * The status module through its interface: events in, a tab status and a
@@ -11,6 +11,7 @@ interface FakeTab {
   worktreeId: string
   type: TabType
   status: TerminalStatus
+  config: TabConfig
 }
 
 const store = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ vi.mock('./runtime', () => ({
       },
       recomputeStatus: (wid: string) => {
         const statuses = [...store.tabs.values()]
-          .filter((t) => t.worktreeId === wid && isPtyTabType(t.type))
+          .filter((t) => t.worktreeId === wid && hasAgentStatus(t))
           .map((t) => t.status)
         const agg = aggregateStatus(statuses)
         store.rollUps.set(wid, agg)
@@ -47,15 +48,15 @@ vi.mock('./runtime', () => ({
   }
 }))
 
-const { hookFired, statusReported, humanTyped, resetWorktree, ptyExited, launchFailed, tabsClosed, forgetTabs } =
+const { hookFired, statusReported, humanTyped, resetWorktree, ptyExited, launchFailed, tabsClosed, forgetTabs, chatStatus } =
   await import('./status')
 
 const WT = 'wt'
 let n = 0
 /** A fresh tab per test, so one test's bookkeeping never reaches the next. */
-const addTab = (type: TabType = 'agent', status: TerminalStatus = 'idle', worktreeId = WT): string => {
+const addTab = (type: TabType = 'agent', status: TerminalStatus = 'idle', worktreeId = WT, config: TabConfig = {}): string => {
   const id = `tab-${++n}`
-  store.tabs.set(id, { id, worktreeId, type, status })
+  store.tabs.set(id, { id, worktreeId, type, status, config })
   return id
 }
 const statusOf = (id: string): TerminalStatus | undefined => store.tabs.get(id)?.status
@@ -325,5 +326,37 @@ describe('forgetting tabs', () => {
     // Fired "before" the forgotten Stop, and with no SessionStart on record:
     // both the ordering guard and the unprompted-idle check start from scratch.
     expect(hookFired(tab, 'Notification', notify('idle_prompt'), 500)).toBe('needs_attention')
+  })
+})
+
+describe('a chat-view agent tab', () => {
+  const chatTab = (status: TerminalStatus = 'idle'): string => addTab('agent', status, WT, { view: 'chat' })
+
+  it('ignores hooks and self-reports: the chat driver owns its status', () => {
+    const tab = chatTab('working')
+    expect(hookFired(tab, 'Stop', {}, 100)).toBeNull()
+    statusReported(tab, 'needs_attention', 101)
+    expect(statusOf(tab)).toBe('working')
+  })
+
+  it('takes the status the driver reports, in order, and rolls it up', () => {
+    const tab = chatTab()
+    chatStatus(tab, 'working')
+    expect(statusOf(tab)).toBe('working')
+    chatStatus(tab, 'needs_attention')
+    expect(store.rollUps.get(WT)).toBe('needs_attention')
+    chatStatus(tab, 'idle')
+    expect(statusOf(tab)).toBe('idle')
+  })
+
+  it('is not answered by keystrokes: it has no PTY', () => {
+    const tab = chatTab('needs_attention')
+    humanTyped(tab, 'y')
+    expect(statusOf(tab)).toBe('needs_attention')
+  })
+
+  it('still reads hooks once the tab is back in the terminal view', () => {
+    const tab = addTab('agent', 'idle', WT, { view: 'terminal' })
+    expect(hookFired(tab, 'UserPromptSubmit', {}, 100)).toBe('working')
   })
 })

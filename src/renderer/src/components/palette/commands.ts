@@ -20,6 +20,7 @@ import {
   KanbanSquare,
   LayoutGrid,
   ListPlus,
+  MessagesSquare,
   Minus,
   Plus,
   RefreshCw,
@@ -48,6 +49,7 @@ import { editCopy, editPaste, editSelectAll } from '@renderer/lib/editActions'
 import { setFontLigatures, setThemeMode, systemThemeId, themeModeLabel } from '@renderer/lib/theme'
 import { THEMES } from '@shared/themes'
 import { fileManagerName } from '@renderer/lib/platform'
+import { agentViewOf, switchAgentView } from '../body/chat/viewSwitch'
 
 /**
  * Everything the command palette can DO, as plain records.
@@ -206,6 +208,20 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
         keywords: 'localhost preview browser',
         icon: Globe,
         run: () => fireAndForget(openTab(wid, 'browser', { url }))
+      })
+    }
+
+    // The active agent tab's other view, on the same session. If the agent is
+    // mid-turn, the pane asks before interrupting (see chat/viewSwitch).
+    if (tab?.type === 'agent') {
+      const toChat = agentViewOf(tab) === 'terminal'
+      add({
+        id: 'tab.agentView',
+        group: 'Tabs',
+        label: toChat ? 'Switch to Chat View' : 'Switch to Terminal View',
+        keywords: 'agent conversation chat terminal tui toggle view',
+        icon: toChat ? MessagesSquare : SquareTerminal,
+        run: () => fireAndForget(switchAgentView(tab.id, toChat ? 'chat' : 'terminal'))
       })
     }
 

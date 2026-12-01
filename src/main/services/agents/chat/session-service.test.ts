@@ -1,0 +1,412 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvelope, ChatInput, TurnItem } from '@shared/chat'
+import type { TerminalStatus } from '@shared/types'
+import type { AgentDriver, ChatStartOptions } from './driver'
+import { memoryChatEventStore } from './event-log'
+import {
+  COMPACT_AFTER,
+  ChatSessionService,
+  emptyFold,
+  foldEvent,
+  keepArtifacts,
+  switchAgentView,
+  versionGap,
+  withSessionChoices,
+  type ChatServiceDeps,
+  type ViewSwitchDeps
+} from './session-service'
+
+const CAPS: ChatCapabilities = {
+  streaming: true,
+  images: true,
+  permissions: true,
+  planMode: true,
+  interrupt: true,
+  resume: true,
+  setModel: true,
+  setPermissionMode: true,
+  slashCommands: true,
+  terminalView: true,
+  artifacts: true,
+  publish: true
+}
+
+class FakeDriver implements AgentDriver {
+  readonly kind = 'claude-sdk' as const
+  readonly capabilities = CAPS
+  private listener: ((e: ChatEvent) => void) | null = null
+  started: ChatStartOptions | null = null
+  sent: ChatInput[] = []
+  stopped = false
+  interrupted = false
+  answers: [string, ChatAnswer][] = []
+  async start(opts: ChatStartOptions): Promise<void> {
+    this.started = opts
+  }
+  async send(input: ChatInput): Promise<void> {
+    this.sent.push(input)
+  }
+  async interrupt(): Promise<void> {
+    this.interrupted = true
+    this.emit({ t: 'turn', turnId: 'T', state: 'interrupted' })
+  }
+  async respond(id: string, answer: ChatAnswer): Promise<void> {
+    this.answers.push([id, answer])
+    this.emit({ t: 'request-done', id })
+  }
+  async stop(): Promise<void> {
+    this.stopped = true
+  }
+  on(l: (e: ChatEvent) => void): () => void {
+    this.listener = l
+    return () => (this.listener = null)
+  }
+  emit(e: ChatEvent): void {
+    this.listener?.(e)
+  }
+}
+
+function setup(opts: { hasSession?: boolean; store?: ReturnType<typeof memoryChatEventStore> } = {}) {
+  const store = opts.store ?? memoryChatEventStore()
+  const drivers: FakeDriver[] = []
+  const envelopes: ChatEventEnvelope[] = []
+  const statuses: TerminalStatus[] = []
+  const recorded: string[] = []
+  const release = vi.fn()
+  const deps: ChatServiceDeps = {
+    store,
+    broadcast: (env) => envelopes.push(env),
+    createDriver: () => {
+      const d = new FakeDriver()
+      drivers.push(d)
+      return d
+    },
+    prepareStart: async () => ({
+      opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {}, session: { id: 'S1', resume: false } },
+      release
+    }),
+    reportStatus: (_tab, s) => statuses.push(s),
+    recordSession: (_tab, id) => recorded.push(id),
+    sdkVersion: () => '0.3.332'
+  }
+  const service = new ChatSessionService({ tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: !!opts.hasSession }, deps)
+  // drivers[0] is the capability probe made by the constructor.
+  const driver = (): FakeDriver => drivers.at(-1)!
+  return { service, store, envelopes, statuses, recorded, release, driver, drivers }
+}
+
+const assistant = (id: string, markdown: string): TurnItem => ({ kind: 'assistant', id, markdown, final: true })
+
+describe('foldEvent', () => {
+  it('upserts items in place, folds deltas, tracks requests and the turn, and resets', () => {
+    const s = emptyFold({ tabId: 't', agentId: 'a', provider: 'claude', driver: 'claude-sdk', capabilities: CAPS, state: 'idle' })
+    foldEvent(s, { t: 'turn', turnId: 'T', state: 'running' })
+    foldEvent(s, { t: 'item', item: { kind: 'user', id: 'u', text: 'hi', createdAt: 5 } })
+    foldEvent(s, { t: 'delta', itemId: 'a1', kind: 'assistant', text: 'He' })
+    foldEvent(s, { t: 'delta', itemId: 'a1', kind: 'assistant', text: 'llo' })
+    expect(s.items[1]).toEqual({ kind: 'assistant', id: 'a1', markdown: 'Hello', final: false })
+    foldEvent(s, { t: 'item', item: assistant('a1', 'Hello!') })
+    expect(s.items.map((i) => i.id)).toEqual(['u', 'a1'])
+    expect(s.items[1]).toMatchObject({ markdown: 'Hello!', final: true })
+    foldEvent(s, { t: 'item', item: { kind: 'user', id: 'u', text: 'edited' } })
+    expect(s.items[0]).toMatchObject({ text: 'edited', createdAt: 5 })
+    foldEvent(s, { t: 'request', req: { kind: 'plan', id: 'r', plan: 'p' } })
+    expect(s.requests).toHaveLength(1)
+    foldEvent(s, { t: 'request-done', id: 'r' })
+    expect(s.requests).toHaveLength(0)
+    foldEvent(s, { t: 'turn', turnId: 'T', state: 'done', usage: { outputTokens: 3 } })
+    expect(s.turn).toBeNull()
+    expect(s.session.lastTurnUsage).toEqual({ outputTokens: 3 })
+    foldEvent(s, { t: 'reset', items: [assistant('x', 'only')] })
+    expect(s.items.map((i) => i.id)).toEqual(['x'])
+  })
+})
+
+describe('ChatSessionService', () => {
+  it('starts the driver lazily on first send, with the prepared options', async () => {
+    const t = setup()
+    expect(t.drivers).toHaveLength(1) // the probe only
+    await t.service.send({ text: '  hello  ' })
+    expect(t.driver().started?.session).toEqual({ id: 'S1', resume: false })
+    expect(t.driver().sent).toEqual([{ text: 'hello' }])
+    await t.service.send({ text: 'again' })
+    expect(t.drivers).toHaveLength(2)
+  })
+
+  it('numbers every event, persists all but deltas, and serves a snapshot at a cut-point', async () => {
+    const t = setup()
+    await t.service.send({ text: 'hi' })
+    const d = t.driver()
+    d.emit({ t: 'turn', turnId: 'T', state: 'running' })
+    d.emit({ t: 'delta', itemId: 'a', kind: 'assistant', text: 'O' })
+    d.emit({ t: 'item', item: assistant('a', 'OK') })
+    const seqs = t.envelopes.map((e) => e.seq)
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1))
+    const snap = t.service.snapshot()
+    expect(snap.seq).toBe(seqs.at(-1))
+    expect(snap.turn).toEqual({ turnId: 'T', state: 'running' })
+    expect(snap.items).toEqual([assistant('a', 'OK')])
+    const stored = t.store.rows.get('t1')!
+    expect(stored.some((r) => r.event.t === 'delta')).toBe(false)
+    expect(stored.length).toBe(seqs.length - 1)
+  })
+
+  it('reloads the same conversation after a restart, closing what was left open', async () => {
+    const first = setup()
+    await first.service.send({ text: 'hi' })
+    first.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    first.driver().emit({ t: 'item', item: assistant('a', 'partial') })
+    first.driver().emit({ t: 'request', req: { kind: 'plan', id: 'r', plan: 'p' } })
+    const lastSeq = first.envelopes.at(-1)!.seq
+
+    const second = setup({ store: first.store })
+    const snap = second.service.snapshot()
+    expect(snap.items).toEqual([assistant('a', 'partial')])
+    expect(snap.turn).toEqual({ turnId: 'T', state: 'interrupted' })
+    expect(snap.requests).toEqual([])
+    expect(snap.seq).toBeGreaterThan(lastSeq)
+  })
+
+  it('reports working, needs-attention and idle from the driver events', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    const d = t.driver()
+    d.emit({ t: 'turn', turnId: 'T', state: 'running' })
+    d.emit({ t: 'request', req: { kind: 'permission', id: 'p', tool: 'Bash', input: {} } })
+    await t.service.respond('p', { kind: 'permission', decision: 'allow' })
+    d.emit({ t: 'turn', turnId: 'T', state: 'done' })
+    d.emit({ t: 'turn', turnId: 'T2', state: 'running' })
+    d.emit({ t: 'turn', turnId: 'T2', state: 'error', error: 'boom' })
+    expect(t.statuses).toEqual(['working', 'needs_attention', 'working', 'idle', 'working', 'error'])
+  })
+
+  it('records the session id the driver names', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'session', info: { sessionId: 'S2', state: 'ready' } })
+    expect(t.recorded).toEqual(['S2'])
+  })
+
+  it('starts on the first snapshot, new tab or not, and only once', async () => {
+    for (const hasSession of [false, true]) {
+      const t = setup({ hasSession })
+      t.service.snapshot()
+      t.service.snapshot()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(t.drivers).toHaveLength(2) // the probe, then the one started
+      expect(t.driver().started).not.toBeNull()
+    }
+  })
+
+  it('starts again on the next snapshot after a stop (back from the terminal view)', async () => {
+    const t = setup()
+    t.service.snapshot()
+    await new Promise((r) => setTimeout(r, 0))
+    await t.service.stop()
+    t.service.snapshot()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(t.drivers).toHaveLength(3) // the probe, the first start, the restart
+    expect(t.driver().started).not.toBeNull()
+  })
+
+  it('restarts the driver on the model and permission mode the conversation was on', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'session', info: { models: [{ id: 'sonnet', label: 'Sonnet' }], model: 'sonnet', permissionMode: 'acceptEdits' } })
+    await t.service.stop()
+    await t.service.send({ text: 'again' })
+    expect(t.driver().started).toMatchObject({ model: 'sonnet', permissionMode: 'acceptEdits' })
+  })
+
+  it('warns when the CLI has drifted far from the SDK', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'session', info: { version: '2.1.400' } })
+    expect(t.service.snapshot().items.some((i) => i.kind === 'notice' && i.level === 'warn')).toBe(true)
+    expect(versionGap('0.3.332', '2.1.332')).toBe(0)
+    expect(versionGap('0.3.332', 'nope')).toBeNull()
+  })
+
+  it('publishes an artifact by asking the session, and stores the claude.ai link it replies with', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    const d = t.driver()
+    d.emit({ t: 'session', info: { capabilities: CAPS } })
+    const art: TurnItem = { kind: 'artifact', id: 'art1', title: 'Chart', source: { file: 'C:/a/chart.html' } }
+    t.service.addItem(art)
+    await t.service.publishArtifact('art1', (item) => `publish ${item.id}`)
+    expect(d.sent.at(-1)).toEqual({ text: 'publish art1' })
+    d.emit({ t: 'turn', turnId: 'P', state: 'running' })
+    d.emit({ t: 'item', item: assistant('r', 'Done: https://claude.ai/artifact/abc123') })
+    expect(t.service.item('art1')).toMatchObject({ publishedUrl: 'https://claude.ai/artifact/abc123' })
+    await expect(t.service.publishArtifact('nope', () => '')).rejects.toThrow()
+  })
+
+  it('serves how the last turn ended until the next starts, across a reload and a compaction', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'done', usage: { outputTokens: 7 } })
+    const ended = { turnId: 'T', state: 'done', usage: { outputTokens: 7 } }
+    expect(t.service.snapshot().turn).toEqual(ended)
+    expect(setup({ store: t.store }).service.snapshot().turn).toEqual(ended)
+    for (let i = 0; i <= COMPACT_AFTER; i++) t.driver().emit({ t: 'item', item: assistant(`a${i % 10}`, `v${i}`) })
+    expect(setup({ store: t.store }).service.snapshot().turn).toEqual(ended)
+    t.driver().emit({ t: 'turn', turnId: 'U', state: 'running' })
+    expect(t.service.snapshot().turn).toEqual({ turnId: 'U', state: 'running' })
+  })
+
+  it('compacts a long log to the state it folds to, keeping the seq', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    for (let i = 0; i <= COMPACT_AFTER; i++) t.driver().emit({ t: 'item', item: assistant(`a${i % 10}`, `v${i}`) })
+    const rows = t.store.rows.get('t1')!
+    expect(rows.length).toBeLessThan(50)
+    const reloaded = setup({ store: t.store })
+    expect(reloaded.service.snapshot().items).toEqual(t.service.snapshot().items)
+  })
+
+  it('stop ends the driver, releases the MCP attachment and closes an open turn; dispose drops the log', async () => {
+    const t = setup()
+    await t.service.send({ text: 'go' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    await t.service.stop()
+    expect(t.driver().stopped).toBe(true)
+    expect(t.release).toHaveBeenCalled()
+    expect(t.service.snapshot().turn).toEqual({ turnId: 'T', state: 'interrupted' })
+    await t.service.dispose()
+    expect(t.store.rows.has('t1')).toBe(false)
+  })
+})
+
+describe('withSessionChoices', () => {
+  const opts: ChatStartOptions = { tabId: 't', agentId: 'claude', cwd: 'C:/repo', env: {} }
+  const session = { tabId: 't', agentId: 'claude', provider: 'claude', driver: 'claude-sdk' as const, capabilities: CAPS, state: 'idle' as const }
+
+  it("fills in the session's model and mode, drops an unsafe model, and leaves what the start sets", () => {
+    const models = [{ id: 'opus[1m]', label: 'Opus' }, { id: 'x; rm -rf /', label: 'Bad' }]
+    expect(withSessionChoices(opts, { ...session, models, model: 'opus[1m]', permissionMode: 'plan' })).toMatchObject({
+      model: 'opus[1m]',
+      permissionMode: 'plan'
+    })
+    expect(withSessionChoices(opts, { ...session, models, model: 'x; rm -rf /' }).model).toBeUndefined()
+    // Not a picker choice: the id the CLI resolved when nothing was picked.
+    expect(withSessionChoices(opts, { ...session, models, model: 'claude-opus-5-5' }).model).toBeUndefined()
+    expect(withSessionChoices({ ...opts, model: 'haiku', permissionMode: 'default' }, { ...session, model: 'sonnet', permissionMode: 'plan' })).toMatchObject({
+      model: 'haiku',
+      permissionMode: 'default'
+    })
+    expect(withSessionChoices(opts, session)).toEqual(opts)
+  })
+})
+
+describe('keepArtifacts', () => {
+  const tool = (id: string, createdAt?: number): TurnItem => ({ kind: 'tool', id, tool: 'mcp__orbital__show_artifact', toolKind: 'mcp', status: 'ok', input: {}, createdAt })
+  const artifact = (id: string, createdAt: number): TurnItem => ({ kind: 'artifact', id, title: id, source: { html: '<p>' }, createdAt })
+
+  it('puts each artifact back after its tool call, else by time', () => {
+    const user: TurnItem = { kind: 'user', id: 'u2', text: 'next' }
+    const prev = [assistant('a', 'one'), tool('toolu_1'), artifact('art1', 50), user, assistant('b', 'two'), artifact('art2', 250)]
+    const rebuilt = [{ ...assistant('x', 'one'), createdAt: 10 }, tool('toolu_1', 40), { ...assistant('y', 'two'), createdAt: 200 }, { ...assistant('z', 'three'), createdAt: 300 }]
+    expect(keepArtifacts(prev, rebuilt).map((i) => i.id)).toEqual(['x', 'toolu_1', 'art1', 'y', 'art2', 'z'])
+  })
+
+  it('returns the rebuilt list untouched when there were no artifacts', () => {
+    const rebuilt = [assistant('x', 'one')]
+    expect(keepArtifacts([assistant('a', 'one')], rebuilt)).toBe(rebuilt)
+  })
+})
+
+describe('switchAgentView', () => {
+  function toggle(initial: AgentView, opts: { chatBusy?: boolean; ptyBusy?: boolean; canChat?: boolean } = {}) {
+    let view: AgentView | undefined = initial
+    const calls: string[] = []
+    const chat = setup()
+    const deps: ViewSwitchDeps = {
+      view: () => view,
+      setView: (_id, v) => {
+        calls.push(`view:${v}`)
+        view = v
+      },
+      existingSession: () => chat.service,
+      session: () => chat.service,
+      canChat: () => (opts.canChat === false ? { ok: false, message: 'not logged in' } : { ok: true }),
+      ptyBusy: () => !!opts.ptyBusy,
+      killPty: async () => {
+        calls.push('killPty')
+      },
+      startPty: () => calls.push('startPty'),
+      loadHistory: async () => [assistant('h', 'from the terminal')],
+      reportStatus: (_id, s) => calls.push(`status:${s}`)
+    }
+    return { deps, calls, chat, view: () => view }
+  }
+
+  it('chat → terminal: busy without force; with force interrupts, stops, then starts the PTY', async () => {
+    const t = toggle('chat')
+    await t.chat.service.send({ text: 'go' })
+    t.chat.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    expect(await switchAgentView('t1', 'terminal', false, t.deps)).toEqual({ ok: false, reason: 'busy' })
+    expect(t.view()).toBe('chat')
+    expect(await switchAgentView('t1', 'terminal', true, t.deps)).toEqual({ ok: true })
+    expect(t.chat.driver().interrupted).toBe(true)
+    expect(t.chat.driver().stopped).toBe(true)
+    expect(t.calls).toEqual(['view:terminal', 'status:idle', 'startPty'])
+  })
+
+  it('terminal → chat: busy PTY needs force; kills the PTY first, then rebuilds history', async () => {
+    const busy = toggle('terminal', { ptyBusy: true })
+    expect(await switchAgentView('t1', 'chat', false, busy.deps)).toEqual({ ok: false, reason: 'busy' })
+    expect(busy.calls).toEqual([])
+    const t = toggle('terminal')
+    expect(await switchAgentView('t1', 'chat', false, t.deps)).toEqual({ ok: true })
+    expect(t.calls).toEqual(['killPty', 'view:chat', 'status:idle'])
+    expect(t.chat.service.snapshot().items).toEqual([assistant('h', 'from the terminal')])
+  })
+
+  it('refuses chat for an agent that cannot, and is a no-op for the current view', async () => {
+    const t = toggle('terminal', { canChat: false })
+    expect(await switchAgentView('t1', 'chat', true, t.deps)).toEqual({ ok: false, reason: 'unsupported', message: 'not logged in' })
+    expect(await switchAgentView('t1', 'terminal', false, t.deps)).toEqual({ ok: true })
+    expect(t.calls).toEqual([])
+  })
+
+  it('runs one switch at a time per tab', async () => {
+    const t = toggle('terminal')
+    const a = switchAgentView('t1', 'chat', false, t.deps)
+    const b = switchAgentView('t1', 'terminal', false, t.deps)
+    expect(await a).toEqual({ ok: true })
+    expect(await b).toEqual({ ok: true })
+    expect(t.calls).toEqual(['killPty', 'view:chat', 'status:idle', 'view:terminal', 'status:idle', 'startPty'])
+  })
+})
+
+describe('the session lock', () => {
+  it('never starts a driver while the tab shows the terminal', async () => {
+    const store = memoryChatEventStore()
+    const drivers: AgentDriver[] = []
+    let view: AgentView = 'terminal'
+    const service = new ChatSessionService(
+      { tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: true },
+      {
+        store,
+        broadcast: () => undefined,
+        createDriver: () => {
+          const d = new FakeDriver()
+          drivers.push(d)
+          return d
+        },
+        prepareStart: async () => ({ opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {} } }),
+        reportStatus: () => undefined,
+        recordSession: () => undefined,
+        canRun: () => view === 'chat'
+      }
+    )
+    service.snapshot()
+    await expect(service.send({ text: 'hi' })).rejects.toThrow(/terminal/)
+    expect(drivers).toHaveLength(1) // the probe
+    view = 'chat'
+    await service.send({ text: 'hi' })
+    expect(drivers).toHaveLength(2)
+  })
+})

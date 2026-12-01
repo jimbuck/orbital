@@ -16,6 +16,7 @@ describe('the settings schema', () => {
       defaultOpenAction: 'right',
       accentColor: null,
       worktreeBranchPrefix: 'feature/',
+      agentDefaultView: 'chat',
       envSyncPatterns: DEFAULT_ENV_SYNC_PATTERNS,
       alerts: { indicator: true, sound: true, taskbarBadge: true, taskbarFlash: true }
     })
@@ -114,5 +115,18 @@ describe('parseSettings', () => {
     expect(parseSettings(null)).toBeUndefined()
     expect(parseSettings('settings')).toBeUndefined()
     expect(parseSettings([])).toBeUndefined()
+  })
+})
+
+describe('agentDefaultView', () => {
+  it('defaults to chat and keeps either view', () => {
+    expect(resolveSettings({}).agentDefaultView).toBe('chat')
+    expect(resolveSettings({ agentDefaultView: 'terminal' }).agentDefaultView).toBe('terminal')
+  })
+
+  it('drops anything else, from storage or a workspace YAML', () => {
+    expect(resolveSettings({ agentDefaultView: 'tui' }).agentDefaultView).toBe('chat')
+    expect(parseSettings({ agentDefaultView: 'terminal' })).toEqual({ agentDefaultView: 'terminal' })
+    expect(parseSettings({ agentDefaultView: 3 })).toBeUndefined()
   })
 })

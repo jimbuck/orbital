@@ -283,9 +283,21 @@ export function formatArgsString(args: string[]): string {
     .join(' ')
 }
 
-/** Tab types that are backed by a live PTY and carry a TerminalStatus. */
-export function isPtyTabType(type: TabType): boolean {
-  return type === 'terminal' || type === 'agent'
+/**
+ * Tabs that carry a TerminalStatus and count as a running session: terminals
+ * and agent tabs, whichever view an agent tab shows.
+ */
+export function hasAgentStatus(tab: { type: TabType }): boolean {
+  return tab.type === 'terminal' || tab.type === 'agent'
+}
+
+/**
+ * Tabs whose process is a PTY: terminals, and agent tabs in the terminal view.
+ * An agent tab in the chat view runs its session through a chat driver instead
+ * (ChatSessionService), so the PTY plumbing leaves it alone.
+ */
+export function ownsPty(tab: { type: TabType; config?: { view?: string } }): boolean {
+  return tab.type === 'terminal' || (tab.type === 'agent' && tab.config?.view !== 'chat')
 }
 
 /** Direction a split tiles its two children: row = side-by-side, column = stacked. */
@@ -500,6 +512,12 @@ export interface TabConfig {
    */
   agentPrompt?: string
   /**
+   * agent: show the session as a chat (Agent SDK driver) or as the agent's own
+   * TUI in a terminal. Flipped in place on the same session (chatSetView).
+   * Unset on tabs made before the chat view existed, which read as 'terminal'.
+   */
+  view?: import('./chat').AgentView
+  /**
    * search: what this Search tab is searching for. Persisted so a tab restored
    * after a restart comes back on the query you left it on.
    */
@@ -660,6 +678,12 @@ export interface Settings {
    * or an existing one being opened, is used as it is. See shared/worktree-branch.ts.
    */
   worktreeBranchPrefix: string
+  /**
+   * How a new agent tab shows its session: as a chat ('chat', when the agent
+   * has a chat driver and its setup check passes) or as the agent's own TUI
+   * ('terminal'). Either can be flipped per tab afterwards.
+   */
+  agentDefaultView: import('./chat').AgentView
 }
 
 /**

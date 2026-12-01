@@ -27,6 +27,7 @@ import {
   providerLabel
 } from '@shared/types'
 import { ModalShell, primaryBtn, ghostBtn, sectionLabel, fieldLabel, inputBase } from './ModalRoot'
+import { AgentChatPanel, AgentDefaultViewRow } from './ChatSettings'
 import { isWindows } from '@renderer/lib/platform'
 
 /** Common shells for this OS, offered in the default-shell picker. */
@@ -460,6 +461,7 @@ export default function Settings(): React.JSX.Element {
     settingOf(settings, 'defaultOpenAction')
   )
   const [debugLogging, setDebugLogging] = useState(() => settingOf(settings, 'debugLogging'))
+  const [agentDefaultView, setAgentDefaultView] = useState(() => settingOf(settings, 'agentDefaultView'))
   // Read live from the store rather than copied into a working copy, for the
   // same reason the theme is: it applies on click, so a Save that wrote this
   // modal's opening snapshot back could only ever undo a later change.
@@ -598,6 +600,7 @@ export default function Settings(): React.JSX.Element {
         defaultOpenAction,
         externalEditor: externalEditor.trim(),
         worktreeBranchPrefix: cleanBranchPrefix(branchPrefix),
+        agentDefaultView,
         agents: cleanedAgents
       }
       await window.orbital.setSettings(changedOnly(edited, seededRef.current))
@@ -1010,6 +1013,10 @@ export default function Settings(): React.JSX.Element {
               />
             </div>
 
+            {/* Chat readiness and the API key are read from, and written for, the
+                SAVED profile, for the same reason the installs below are. */}
+            {!dirty && <AgentChatPanel agentId={agent.id} provider={agent.provider} />}
+
             {/* What Orbital can install into THIS profile's directory. */}
             {installs.length > 0 &&
               (dirty ? (
@@ -1034,6 +1041,7 @@ export default function Settings(): React.JSX.Element {
           </button>
         ))}
       </div>
+      <AgentDefaultViewRow value={agentDefaultView} onChange={setAgentDefaultView} />
       <div className="mt-3 flex items-center justify-between gap-4">
         <span className="text-[12.5px] text-text-2">
           Default agent <span className="text-faint">· this repo</span>

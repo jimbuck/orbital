@@ -16,6 +16,10 @@ directories:
 files:
   - out/**/*
   - package.json
+  # The Claude Agent SDK pulls in a ~385 MB Claude Code binary per platform as
+  # optional dependencies. The chat view always runs the user's own installed
+  # `claude` (pathToClaudeCodeExecutable), so never ship one.
+  - '!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**'
 extraResources:
   - from: resources/cli
     to: cli

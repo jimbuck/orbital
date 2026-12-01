@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      The page an artifact frame navigates to (see artifactDocument.ts for why
+      this is not srcdoc). It is a real file, so it gets THIS policy instead of
+      inheriting the app's, and inline scripts in the artifact can run.
+
+      Keep the policy identical to ARTIFACT_CSP: artifactDocument.test.ts fails
+      if the two differ. No network source may ever be added here.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
+    />
+    <script>
+      // Takes one document from the embedding window and becomes it. The
+      // policy above belongs to this Document and survives document.open(),
+      // so the artifact runs under it. open() also drops this listener.
+      addEventListener('message', function once(e) {
+        if (e.source !== parent || !e.data || e.data.type !== 'orbital-artifact:document') return
+        if (typeof e.data.html !== 'string') return
+        removeEventListener('message', once)
+        document.open()
+        document.write(e.data.html)
+        document.close()
+      })
+      parent.postMessage({ type: 'orbital-artifact:shell-ready' }, '*')
+    </script>
+  </head>
+  <body></body>
+</html>

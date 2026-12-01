@@ -85,6 +85,7 @@ const tableNames = (): string[] =>
     .filter((n) => !n.startsWith('sqlite_'))
 
 const ALL_TABLES = [
+  'chat_events',
   'panes',
   'projects',
   'rail_folders',

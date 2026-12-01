@@ -22,7 +22,7 @@ import {
   type WorkspaceInfo,
   type WorkspaceSettings,
   aggregateStatus,
-  isPtyTabType
+  hasAgentStatus
 } from '@shared/types'
 import { leaf, defaultLayout, layoutCovers } from '../services/layout'
 import { placeTab } from '@shared/tabOrder'
@@ -1270,7 +1270,7 @@ export const tabs = {
             .prepare('SELECT COALESCE(MAX(position), -1) AS m FROM tabs WHERE pane_id = ?')
             .get(input.paneId) as any
         ).m + 1
-      const status = isPtyTabType(input.type) ? (input.status ?? 'idle') : null
+      const status = hasAgentStatus(input) ? (input.status ?? 'idle') : null
       getDb()
         .prepare(
           'INSERT INTO tabs (id, worktree_id, pane_id, type, status, position, active, config) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'

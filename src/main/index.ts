@@ -18,6 +18,7 @@ import { primaryModHeld } from './services/shortcut-mod'
 import { applicationMenu } from './services/app-menu'
 import { adoptLoginShellPath } from './services/login-env'
 import { appImageShimPath } from './services/agents/paths'
+import { stopAllChatSessions } from './services/agents/chat/sessions'
 import {
   registerIpc,
   handleControl,
@@ -231,6 +232,8 @@ if (!gotLock) {
   app.on('before-quit', () => {
     updater.stop()
     stopWorktreesWatchers()
+    // Before closeDb: the chat SDK processes are children that must not outlive the app.
+    stopAllChatSessions()
     runtime.shutdown()
     closeDb()
   })
