@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+## [1.50.1](https://github.com/jimbuck/orbital/compare/v1.50.0...v1.50.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **build:** sync the lockfile for npm 10 so release builds install ([#23](https://github.com/jimbuck/orbital/issues/23)) ([98dc840](https://github.com/jimbuck/orbital/commit/98dc840342458fd756966987c4d8d6e579136b6b))
+
 # [1.50.0](https://github.com/jimbuck/orbital/compare/v1.49.0...v1.50.0) (2026-12-01)
 
 
