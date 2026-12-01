@@ -12,6 +12,7 @@ import { IPC } from '@shared/contract'
 import type { AgentView, ChatViewSwitch, TurnItem } from '@shared/chat'
 import type { TabConfig, Tab, Worktree } from '@shared/types'
 import { runtime, tables } from '../../../runtime'
+import { activateFileTab, findFileTab } from '../../../file-tabs'
 import { chatStatus } from '../../../status'
 import { logger } from '../../logger'
 import { getSettings } from '../../settings'
@@ -188,25 +189,22 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
   return { opts, release, info }
 }
 
-/** Open a file the agent pointed at (open_file) in an editor tab of the chat tab's worktree. */
+/** Open a file the agent pointed at (open_file) in a file tab of the chat tab's worktree. */
 function openEditorTab(tabId: string, absPath: string): void {
   const tab = tables.tabs.get(tabId)
   const worktree = tab ? tables.worktrees.get(tab.worktreeId) : undefined
   if (!tab || !worktree) return
   const rel = relative(worktree.path, absPath)
   const filePath = rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : absPath
-  const same = (a: string): boolean => a.replace(/\\/g, '/').toLowerCase() === filePath.replace(/\\/g, '/').toLowerCase()
-  for (const pane of worktree.panes) {
-    const open = pane.tabs.find((t) => t.type === 'editor' && t.config.filePath && same(t.config.filePath))
-    if (open) {
-      tables.tabs.setActive(pane.id, open.id)
-      runtime.broadcastState()
-      return
-    }
+  const open = findFileTab(worktree.id, filePath)
+  if (open) {
+    activateFileTab(open)
+    runtime.broadcastState()
+    return
   }
   // Late import: tabs.ts imports this module.
   void import('../../../tabs').then(({ createTabInWorktree }) => {
-    createTabInWorktree(worktree.id, tab.paneId, 'editor', { filePath })
+    createTabInWorktree(worktree.id, tab.paneId, 'file', { filePath })
     runtime.broadcastState()
   })
 }

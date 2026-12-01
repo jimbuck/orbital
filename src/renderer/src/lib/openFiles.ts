@@ -22,8 +22,10 @@
  */
 import type { FileDiff, GitFileState } from '@shared/types'
 import { imageMime } from './markdownAssets'
+import { freshBuffer, isDirty, loadNeeds, type FileBuffer, type ViewMode } from './fileBuffer'
 
-export type ViewMode = 'file' | 'diff' | 'preview'
+// One buffer is the same thing here as in a file tab (lib/fileBuffer).
+export { isDirty, loadNeeds, type ViewMode }
 
 /**
  * One open buffer: the file's identity plus everything fetched or typed for
@@ -32,25 +34,9 @@ export type ViewMode = 'file' | 'diff' | 'preview'
  * Everything is per file, view mode included: peeking at one file's Diff must
  * not flip another's editor.
  */
-export interface OpenFile {
-  path: string
+export interface OpenFile extends FileBuffer {
   /** The one replaceable, italic preview pill. */
   preview: boolean
-  gitState?: GitFileState
-  /** Viewing the staged (index) side of the diff. */
-  staged: boolean
-  mode: ViewMode
-  diff: FileDiff | null
-  content: string | null
-  imageData: string | null
-  draft: string
-  loading: boolean
-  /** The fetch whose results this buffer is waiting for (see `loadStarted`). */
-  loadId: number | null
-  /** Why the last content/diff/image fetch failed (main's message, e.g. the size cap), if it did. */
-  loadError: string | null
-  /** Why the last save failed, if it did. The draft is kept; the message sits by the path. */
-  saveError: string | null
 }
 
 /** What a file is opened from: its path, and what git says about it if known. */
@@ -83,23 +69,10 @@ export const NOTHING_OPEN: OpenFiles = { files: [], activePath: null, folder: nu
 
 /* ---- Reading it ---------------------------------------------------------- */
 
-/** Edits not yet written to disk. */
-export const isDirty = (f: OpenFile): boolean => f.content !== null && f.draft !== f.content
-
 export const fileAt = (s: OpenFiles, path: string | null): OpenFile | null =>
   path === null ? null : (s.files.find((f) => f.path === path) ?? null)
 
 export const activeFile = (s: OpenFiles): OpenFile | null => fileAt(s, s.activePath)
-
-/** What a buffer still has to fetch before its current mode can be shown. */
-export function loadNeeds(f: OpenFile): { diff: boolean; image: boolean; content: boolean } {
-  const image = !!imageMime(f.path)
-  return {
-    diff: f.mode === 'diff' && f.diff === null,
-    image: f.mode !== 'diff' && image && f.imageData === null,
-    content: f.mode !== 'diff' && !image && f.content === null
-  }
-}
 
 /** Where `path` ends up when `from` is renamed to `to`: itself or anything under it moves; null otherwise. */
 export function movedPath(path: string, from: string, to: string): string | null {
@@ -112,22 +85,7 @@ export const isWithin = (path: string, dir: string): boolean => path === dir || 
 /* ---- Showing files -------------------------------------------------------- */
 
 function freshFile(ref: FileRef, staged: boolean, preview: boolean): OpenFile {
-  return {
-    path: ref.path,
-    preview,
-    gitState: ref.gitState,
-    staged,
-    // Images open on the rendered image — their "diff" is just a binary notice.
-    mode: !imageMime(ref.path) && (staged || ref.gitState) ? 'diff' : 'file',
-    diff: null,
-    content: null,
-    imageData: null,
-    draft: '',
-    loading: false,
-    loadId: null,
-    loadError: null,
-    saveError: null
-  }
+  return { ...freshBuffer(ref.path, { staged, gitState: ref.gitState }), preview }
 }
 
 /** Change one buffer, leaving the value alone when there is no such buffer or `fn` changes nothing. */

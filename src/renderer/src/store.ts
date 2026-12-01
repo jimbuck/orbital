@@ -82,6 +82,13 @@ interface UIState {
    * one; `seq` makes a repeat of the same file a fresh request. Renderer-only.
    */
   editorOpen: EditorOpenRequest | null
+  /**
+   * File tabs holding edits not yet saved (tabId → true). Set and cleared by
+   * each FileTab as its buffer changes (and cleared when it unmounts), and read
+   * by whatever closes tabs — the tab strip asks save / discard / cancel first —
+   * and by the dirty dot on the tab's chip. Renderer-only.
+   */
+  dirtyTabs: Record<string, true>
   /** Count of Worktrees currently needing attention (drives the title-bar banner). */
   alertCount: number
   /** Auto-updater state (drives the "restart to update" pill and the About dialog). */
@@ -163,6 +170,10 @@ interface Actions {
   setActivePane: (worktreeId: string, paneId: string) => void
   /** Ask editor `tabId` to show a file (see `editorOpen`). */
   openInEditor: (tabId: string, target: EditorOpenTarget) => void
+  /** Record that file tab `tabId` has unsaved edits (see `dirtyTabs`). */
+  markTabDirty: (tabId: string) => void
+  /** Record that file tab `tabId` has no unsaved edits, or is gone. */
+  clearTabDirty: (tabId: string) => void
   /** Open (or re-seed) the command palette with `prefix` already typed. */
   openPalette: (prefix?: string) => void
   closePalette: () => void
@@ -312,6 +323,7 @@ export const useStore = create<Store>((set, get) => ({
   modalStack: [],
   activePaneIds: {},
   editorOpen: null,
+  dirtyTabs: {},
   alertCount: 0,
   updateStatus: { phase: 'idle' },
   zoomFactor: 1,
@@ -492,6 +504,19 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({
       editorOpen: { ...target, tabId, staged: !!target.staged, seq: (s.editorOpen?.seq ?? 0) + 1 }
     }))
+  },
+
+  markTabDirty(tabId) {
+    if (get().dirtyTabs[tabId]) return
+    set((s) => ({ dirtyTabs: { ...s.dirtyTabs, [tabId]: true } }))
+  },
+
+  clearTabDirty(tabId) {
+    if (!get().dirtyTabs[tabId]) return
+    set((s) => {
+      const { [tabId]: _gone, ...rest } = s.dirtyTabs
+      return { dirtyTabs: rest }
+    })
   },
 
   openPalette(prefix = '') {

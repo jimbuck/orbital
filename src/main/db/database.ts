@@ -305,6 +305,32 @@ function migrate(d: Database.Database): void {
   d.exec('CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id)')
   migrateEnvPatternsToSettings(d)
   migrateEnvPatternsRecursive(d)
+  convertEditorTabsToFileTabs(d)
+}
+
+/**
+ * The `editor` tab (an explorer with the open files as pills inside it) gave
+ * way to one `file` tab per open file. An editor tab that remembers a file
+ * becomes a file tab on it; one that doesn't (a bare explorer) has nothing to
+ * show and is dropped. A pane whose active tab was dropped gets its first
+ * remaining tab back as the active one. Idempotent: a no-op once no editor
+ * tabs remain.
+ */
+function convertEditorTabsToFileTabs(d: Database.Database): void {
+  d.transaction(() => {
+    d.exec(`
+      UPDATE tabs SET type = 'file'
+      WHERE type = 'editor' AND json_valid(config)
+        AND json_type(config, '$.filePath') = 'text' AND json_extract(config, '$.filePath') <> '';
+      DELETE FROM tabs WHERE type = 'editor';
+      UPDATE tabs SET active = 1
+      WHERE id IN (
+        SELECT (SELECT t.id FROM tabs t WHERE t.pane_id = p.id ORDER BY t.position, t.rowid LIMIT 1)
+        FROM panes p
+        WHERE NOT EXISTS (SELECT 1 FROM tabs a WHERE a.pane_id = p.id AND a.active = 1)
+      );
+    `)
+  }).immediate()
 }
 
 /**

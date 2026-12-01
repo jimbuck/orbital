@@ -68,7 +68,7 @@ export function normalizeOpenAction(value: unknown): OpenAction | null {
  * The kinds of tab a Worktree pane can host (PRD §6). `agent` is a PTY-backed tab
  * (like `terminal`) that boots straight into a coding agent — see TabConfig.agentId.
  */
-export type TabType = 'terminal' | 'browser' | 'editor' | 'agent' | 'search'
+export type TabType = 'terminal' | 'browser' | 'editor' | 'file' | 'agent' | 'search'
 
 /**
  * Agent providers Orbital can launch, in menu order. Keep in sync with
@@ -486,10 +486,15 @@ export interface TabConfig {
   cwd?: string
   /** browser: current URL. */
   url?: string
-  /** editor: path (relative to worktree working dir) of the open file. */
+  /** file/editor: path (relative to worktree working dir) of the open file. */
   filePath?: string
-  /** editor: open `filePath` as a diff of its staged (index) version, not the worktree. */
+  /** file/editor: open `filePath` as a diff of its staged (index) version, not the worktree. */
   diffStaged?: boolean
+  /**
+   * file: a preview tab — shown in italics and replaced by the next single-click
+   * open. Cleared (made permanent) on the first edit or a double-click.
+   */
+  preview?: boolean
   /** agent: which configured profile this tab launches; defaults to the repo's. */
   agentId?: string
   /**

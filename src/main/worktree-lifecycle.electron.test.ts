@@ -269,7 +269,7 @@ describe('removing a Worktree', () => {
   it('puts the Worktree back in a usable state when git cannot delete the checkout', async () => {
     const w = await made()
     const terminal = tables.tabs.create({ worktreeId: w.id, paneId: w.panes[0].id, type: 'terminal' })
-    tables.tabs.create({ worktreeId: w.id, paneId: w.panes[0].id, type: 'editor' })
+    tables.tabs.create({ worktreeId: w.id, paneId: w.panes[0].id, type: 'file', config: { filePath: 'README.md' } })
     vi.mocked(checkout.removeWorktree).mockRejectedValueOnce(new Error('directory is locked'))
 
     await expect(removeWorktree(w.id, { removeWorktree: true })).rejects.toThrow('directory is locked')

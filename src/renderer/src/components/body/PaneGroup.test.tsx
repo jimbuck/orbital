@@ -18,9 +18,15 @@ vi.mock('./EditorTab', () => ({
   )
 }))
 
+vi.mock('./FileTab', () => ({
+  default: ({ tab, active }: { tab: { id: string }; active: boolean }) => (
+    <div data-testid={`file-${tab.id}`} data-active={String(active)} />
+  )
+}))
+
 import PaneGroup from './PaneGroup'
 
-/** A worktree with one pane holding a terminal + an editor tab. */
+/** A worktree with one pane holding a terminal, an editor tab and two file tabs. */
 function makeWorktree(activeTabId: string): Worktree {
   return {
     id: 'w1',
@@ -37,7 +43,9 @@ function makeWorktree(activeTabId: string): Worktree {
         activeTabId,
         tabs: [
           { id: 'T1', worktreeId: 'w1', paneId: 'pane1', type: 'terminal', status: 'idle', config: {} },
-          { id: 'E1', worktreeId: 'w1', paneId: 'pane1', type: 'editor', config: {} }
+          { id: 'E1', worktreeId: 'w1', paneId: 'pane1', type: 'editor', config: {} },
+          { id: 'F1', worktreeId: 'w1', paneId: 'pane1', type: 'file', config: { filePath: 'a.ts' } },
+          { id: 'F2', worktreeId: 'w1', paneId: 'pane1', type: 'file', config: { filePath: 'b.ts' } }
         ]
       }
     ]
@@ -87,6 +95,38 @@ describe('PaneView editor tab mounting', () => {
     const after = screen.getByTestId('editor-E1')
     expect(after).toBe(before) // same node → the editor was not unmounted
     expect(after.getAttribute('data-active')).toBe('false')
+  })
+})
+
+describe('PaneView file tab mounting', () => {
+  afterEach(cleanup)
+
+  it('shows the active file tab and keeps the others mounted, hidden and inactive', () => {
+    seed('F1')
+    render(<PaneGroup />)
+    const f1 = screen.getByTestId('file-F1')
+    const f2 = screen.getByTestId('file-F2')
+    expect(f1.getAttribute('data-active')).toBe('true')
+    expect(f1.parentElement?.className).not.toContain('hidden')
+    // Its unsaved draft lives in component state, so the other one stays in the DOM.
+    expect(f2.getAttribute('data-active')).toBe('false')
+    expect(f2.parentElement?.className).toContain('hidden')
+  })
+
+  it('keeps the same file tab DOM node while another tab is showing', () => {
+    seed('F2')
+    render(<PaneGroup />)
+    const before = screen.getByTestId('file-F2')
+
+    act(() => seed('T1'))
+    const after = screen.getByTestId('file-F2')
+    expect(after).toBe(before)
+    expect(after.getAttribute('data-active')).toBe('false')
+    expect(after.parentElement?.className).toContain('hidden')
+
+    act(() => seed('F2'))
+    expect(screen.getByTestId('file-F2')).toBe(before)
+    expect(before.getAttribute('data-active')).toBe('true')
   })
 })
 

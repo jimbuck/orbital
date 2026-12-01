@@ -228,6 +228,46 @@ describe('projects', () => {
     expect(createTabInWorktree).not.toHaveBeenCalled()
   })
 
+  it('tab new file opens a file tab on the path, and needs one', async () => {
+    const { apiRoot } = platform()
+    const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'file', arg: 'src/a.ts' } })
+    expect(res).toMatchObject({ ok: true, data: { id: 'tab-new', type: 'file' } })
+    expect(createTabInWorktree).toHaveBeenLastCalledWith(apiRoot.id, null, 'file', { filePath: 'src/a.ts' })
+
+    expect(await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'file' } })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/needs a path/)
+    })
+    expect(createTabInWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('tab new editor is the old name of a file tab', async () => {
+    const { apiRoot } = platform()
+    const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'editor', arg: 'README.md' } })
+    expect(res).toMatchObject({ ok: true, data: { type: 'file' } })
+    expect(createTabInWorktree).toHaveBeenLastCalledWith(apiRoot.id, null, 'file', { filePath: 'README.md' })
+  })
+
+  it('tab new file activates the tab already on that file instead of opening another', async () => {
+    const { apiRoot } = platform()
+    const pane = apiRoot.panes[0].id
+    const open = tables.tabs.create({
+      worktreeId: apiRoot.id,
+      paneId: pane,
+      type: 'file',
+      config: { filePath: 'src/A.ts', preview: true }
+    })
+    const later = tables.tabs.create({ worktreeId: apiRoot.id, paneId: pane, type: 'terminal' })
+    expect(tables.worktrees.get(apiRoot.id)!.panes[0].activeTabId).toBe(later.id)
+
+    const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'editor', arg: 'src\\a.ts' } })
+    expect(res).toMatchObject({ ok: true, data: { id: open.id, type: 'file' } })
+    expect(createTabInWorktree).not.toHaveBeenCalled()
+    expect(tables.worktrees.get(apiRoot.id)!.panes[0].activeTabId).toBe(open.id)
+    // Opened on purpose, a preview tab is kept.
+    expect(tables.tabs.get(open.id)!.config).toEqual({ filePath: 'src/A.ts', preview: false })
+  })
+
   describe('tasks at project scope', () => {
     const add = async (worktreeId: string, args: Record<string, unknown>) => {
       const res = await handleControl({ cmd: 'task-add', worktreeId, args: { title: 't', ...args } })

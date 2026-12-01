@@ -181,6 +181,24 @@ export function acquireFileTree(worktreeId: string, onTree: (tree: FileNode[]) =
   }
 }
 
+/** The tree already loaded for `worktreeId`, or [] when nothing has been fetched yet. */
+function cachedFileTree(worktreeId: string | undefined): FileNode[] {
+  const entry = worktreeId ? registry.get(worktreeId) : undefined
+  return entry?.loadedOnce ? entry.tree : []
+}
+
+/** Depth-first search of a tree for the node at `path`. */
+export function findNode(nodes: FileNode[], path: string): FileNode | null {
+  for (const node of nodes) {
+    if (node.path === path) return node
+    if (node.children) {
+      const hit = findNode(node.children, path)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
 /**
  * Subscribe a component to its worktree's shared file tree. `active` reflects
  * whether this editor's tab is currently showing; while it's false the tree is
@@ -190,7 +208,9 @@ export function useFileTree(
   worktreeId: string | undefined,
   active: boolean
 ): { tree: FileNode[]; refresh: () => void } {
-  const [tree, setTree] = useState<FileNode[]>([])
+  // Start from the cached tree when another consumer already loaded it, so a
+  // component mounting into a warm cache sees it on its first render.
+  const [tree, setTree] = useState<FileNode[]>(() => cachedFileTree(worktreeId))
   const handleRef = useRef<FileTreeHandle | null>(null)
   // Track the latest `active` so a handle (re)acquired when `worktreeId`
   // resolves is synced immediately, without putting `active` in this effect's

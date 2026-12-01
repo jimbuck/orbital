@@ -111,6 +111,7 @@ const TAB_ICONS: Record<TabType, IconType> = {
   terminal: Terminal,
   browser: Globe,
   editor: FileText,
+  file: FileText,
   agent: SquareTerminal,
   search: TextSearch
 }

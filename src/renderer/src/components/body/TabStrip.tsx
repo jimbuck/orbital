@@ -24,6 +24,9 @@ import { ContextMenu, MenuItem, MenuConfirm, clampMenuPos, type MenuPos } from '
 import { dropSlot, isNoopDrop } from '@shared/tabOrder'
 import { TAB_DND } from './PaneGroup'
 import { agentViewOf, switchAgentView } from './chat/viewSwitch'
+import { fileIcon } from '@renderer/lib/fileIcons'
+import { saveFileTab } from '@renderer/lib/fileTabSave'
+import UnsavedPrompt from './UnsavedPrompt'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -37,17 +40,24 @@ export function serverLabel(url: string): string {
 
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
-/** Glyph for a tab type (agent tabs get their provider's brand mark). */
+/** Glyph for a tab type (agent tabs get their provider's brand mark, file tabs their file type's). */
 function TypeIcon({
   type,
   provider,
+  path,
   className
 }: {
   type: TabType
   provider?: string
+  /** file: the file shown, whose type picks the glyph and its tint. */
+  path?: string
   className?: string
 }): JSX.Element {
   const props = { size: 14, strokeWidth: 1.5, className }
+  if (type === 'file') {
+    const { Icon, className: tint } = fileIcon(path ?? '')
+    return <Icon size={14} strokeWidth={1.5} className={tint} />
+  }
   if (type === 'browser') return <Globe {...props} />
   if (type === 'editor') return <FileText {...props} />
   if (type === 'search') return <TextSearch {...props} />
@@ -77,15 +87,20 @@ function tabAgent(tab: Tab, agents: AgentConfig[], defaultAgentId?: string): Age
   return resolveAgentRef(agents, tab.config.agentId, tab.config.agentProvider, defaultAgentId)
 }
 
+/** The last segment of a file path, either slash. */
+const baseName = (path: string): string => path.split(/[\\/]/).pop() || path
+
 /**
  * Display title: explicit override, else something derived from the config.
  * An editor is always "Editor" — it holds many files, and the one it was
- * opened with is just the first of them. A browser is "Browser" until it has
+ * opened with is just the first of them. A file tab is its file's name (the
+ * full path is the chip's tooltip). A browser is "Browser" until it has
  * loaded a page, then that page's host.
  */
 export function tabTitle(tab: Tab, agent?: AgentConfig): string {
   if (tab.config.title) return tab.config.title
   if (tab.type === 'editor') return 'Editor'
+  if (tab.type === 'file') return tab.config.filePath ? baseName(tab.config.filePath) : 'File'
   // The query, once there is one: several Search tabs are only tellable apart
   // by what they are searching for.
   if (tab.type === 'search') {
@@ -120,6 +135,12 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   const [tabMenu, setTabMenu] = useState<{ pos: MenuPos; tab: Tab } | null>(null)
   // Close was requested for tabs that still have a live process — confirm first.
   const [closeConfirm, setCloseConfirm] = useState<{ pos: MenuPos; tabs: Tab[] } | null>(null)
+  // Closing file tabs with unsaved edits: asked about one at a time (the head
+  // of `queue`), then `then` carries on with whatever the close was.
+  const [unsaved, setUnsaved] = useState<{ queue: Tab[]; then: () => void } | null>(null)
+  const [unsavedBusy, setUnsavedBusy] = useState(false)
+  const [unsavedError, setUnsavedError] = useState<string | null>(null)
+  const dirtyTabs = useStore((s) => s.dirtyTabs)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const renameRef = useRef<HTMLInputElement>(null)
@@ -172,10 +193,54 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   }
 
   /**
-   * Close tabs, but confirm first when any is a terminal/agent whose process is
-   * still alive (an exited shell or a non-pty tab closes straight away).
+   * Ask save / discard / cancel for each file tab in `tabs` with unsaved
+   * edits, closing each once answered, then run `then` with the rest. Cancel
+   * at any point stops the whole close.
    */
-  const requestClose = async (pos: MenuPos, tabs: Tab[]): Promise<void> => {
+  const closeUnsavedFirst = (tabs: Tab[], then: (rest: Tab[]) => void): void => {
+    const dirty = useStore.getState().dirtyTabs
+    const queue = tabs.filter((t) => dirty[t.id])
+    const rest = tabs.filter((t) => !dirty[t.id])
+    if (queue.length === 0) then(rest)
+    else {
+      setUnsavedError(null)
+      setUnsaved({ queue, then: () => then(rest) })
+    }
+  }
+  /** The head of the unsaved queue was answered (and closed): on to the next, or finish. */
+  const nextUnsaved = (): void => {
+    setUnsavedError(null)
+    if (!unsaved) return
+    const queue = unsaved.queue.slice(1)
+    if (queue.length > 0) setUnsaved({ ...unsaved, queue })
+    else {
+      setUnsaved(null)
+      unsaved.then()
+    }
+  }
+  const saveUnsaved = async (tab: Tab): Promise<void> => {
+    setUnsavedBusy(true)
+    const error = await saveFileTab(tab.id)
+    setUnsavedBusy(false)
+    if (error !== null) {
+      setUnsavedError(error)
+      return
+    }
+    void window.orbital.closeTab(tab.id)
+    nextUnsaved()
+  }
+
+  /**
+   * Close tabs: file tabs with unsaved edits ask first (save / discard /
+   * cancel), then the rest close — after a confirm when any is a terminal or
+   * agent whose process is still alive (an exited shell or a non-pty tab
+   * closes straight away).
+   */
+  const requestClose = (pos: MenuPos, tabs: Tab[]): void => {
+    closeUnsavedFirst(tabs, (rest) => void closeLive(pos, rest))
+  }
+  const closeLive = async (pos: MenuPos, tabs: Tab[]): Promise<void> => {
+    if (tabs.length === 0) return
     const alive = await Promise.all(
       tabs.map((t) =>
         ownsPty(t)
@@ -189,7 +254,7 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
 
   const closeOthers = (tab: Tab, pos: MenuPos): void => {
     setTabMenu(null)
-    void requestClose(
+    requestClose(
       pos,
       pane.tabs.filter((t) => t.id !== tab.id)
     )
@@ -247,6 +312,8 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
         const isActive = tab.id === pane.activeTabId
         const showDot =
           (tab.type === 'terminal' || tab.type === 'agent') && !!tab.status && tab.status !== 'idle'
+        const isPreview = tab.type === 'file' && !!tab.config.preview
+        const isDirty = !!dirtyTabs[tab.id]
         const chipClass = isActive
           ? '-mb-px rounded-t-btn border border-line-2 border-b-pane bg-pane text-text'
           : 'text-text-3 hover:text-text'
@@ -278,20 +345,32 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
               // The browser snapshots synchronously; drop the clone on the next tick.
               setTimeout(() => ghost.remove(), 0)
             }}
-            title="Drag to reorder or move to another pane"
+            title={tab.type === 'file' && tab.config.filePath ? tab.config.filePath : 'Drag to reorder or move to another pane'}
+            data-preview={isPreview || undefined}
+            data-dirty={isDirty || undefined}
             onClick={() => window.orbital.setActiveTab(pane.id, tab.id)}
+            // A preview tab (the italic one the next single-click open replaces)
+            // is kept by double-clicking it. Renaming is on the context menu.
+            onDoubleClick={() => {
+              if (isPreview) void window.orbital.updateTabConfig(tab.id, { preview: false })
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
                 void window.orbital.setActiveTab(pane.id, tab.id)
               }
             }}
-            className={`flex cursor-pointer items-center gap-2 px-3 ${chipClass} ${FOCUS}`}
+            className={`group flex cursor-pointer items-center gap-2 px-3 ${chipClass} ${FOCUS}`}
           >
             {showDot && tab.status ? (
               <StatusDot status={tab.status} />
             ) : (
-              <TypeIcon type={tab.type} provider={tabAgent(tab, agents, defaultAgentId)?.provider} className="text-text-3" />
+              <TypeIcon
+                type={tab.type}
+                provider={tabAgent(tab, agents, defaultAgentId)?.provider}
+                path={tab.config.filePath}
+                className="text-text-3"
+              />
             )}
             {renamingId === tab.id ? (
               <input
@@ -313,7 +392,7 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
               />
             ) : (
               <span
-                className={`text-xs ${isActive ? 'font-semibold' : 'font-medium'}`}
+                className={`text-xs ${isActive ? 'font-semibold' : 'font-medium'} ${isPreview ? 'italic' : ''}`}
               >
                 {tabTitle(tab, tabAgent(tab, agents, defaultAgentId))}
               </span>
@@ -322,12 +401,21 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             <button
               onClick={(e) => {
                 e.stopPropagation()
-                void requestClose(clampMenuPos(e, 220, 120), [tab])
+                requestClose(clampMenuPos(e, 220, 120), [tab])
               }}
-              aria-label="Close tab"
+              aria-label={isDirty ? 'Close tab (unsaved changes)' : 'Close tab'}
               className={`-mr-1 flex size-4 items-center justify-center rounded text-faint hover:text-text-2 ${FOCUS}`}
             >
-              <X size={12} strokeWidth={1.5} />
+              {/* Unsaved edits: a dot that turns into the X under the pointer,
+                  so the dot never has to be aimed at (VS Code's convention). */}
+              {isDirty && (
+                <span
+                  aria-hidden
+                  data-testid="dirty-dot"
+                  className="size-[7px] rounded-full bg-text-2 group-hover:hidden"
+                />
+              )}
+              <X size={12} strokeWidth={1.5} className={isDirty ? 'hidden group-hover:block' : ''} />
             </button>
           </div>
         )
@@ -445,7 +533,8 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                 disabled={onlyPane}
                 onClick={() => {
                   setPaneMenu(false)
-                  void window.orbital.closePane(worktree.id, pane.id)
+                  // The pane's tabs go with it, so unsaved files ask first.
+                  closeUnsavedFirst(pane.tabs, () => void window.orbital.closePane(worktree.id, pane.id))
                 }}
               />
             </div>
@@ -505,7 +594,7 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             danger
             onClick={() => {
               setTabMenu(null)
-              void requestClose(tabMenu.pos, [tabMenu.tab])
+              requestClose(tabMenu.pos, [tabMenu.tab])
             }}
           />
           {pane.tabs.length > 1 && (
@@ -517,6 +606,26 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             />
           )}
         </ContextMenu>
+      )}
+
+      {/* Save / discard / cancel for a file tab with unsaved edits being closed. */}
+      {unsaved && (
+        <UnsavedPrompt
+          key={unsaved.queue[0].id}
+          placement="window"
+          name={tabTitle(unsaved.queue[0])}
+          busy={unsavedBusy}
+          error={unsavedError}
+          onSave={() => void saveUnsaved(unsaved.queue[0])}
+          onDiscard={() => {
+            void window.orbital.closeTab(unsaved.queue[0].id)
+            nextUnsaved()
+          }}
+          onCancel={() => {
+            setUnsaved(null)
+            setUnsavedError(null)
+          }}
+        />
       )}
 
       {/* Close confirm — the close target still has a running process */}

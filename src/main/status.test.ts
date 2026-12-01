@@ -243,11 +243,11 @@ describe('resetting a Worktree', () => {
   it('idles every PTY tab, leaves other tabs alone, and re-aggregates', () => {
     const agent = addTab('agent', 'needs_attention')
     const terminal = addTab('terminal', 'working')
-    const editor = addTab('editor', 'done')
+    const file = addTab('file', 'done')
     resetWorktree(WT)
     expect(statusOf(agent)).toBe('idle')
     expect(statusOf(terminal)).toBe('idle')
-    expect(statusOf(editor)).toBe('done')
+    expect(statusOf(file)).toBe('done')
     expect(store.rollUps.get(WT)).toBe('idle')
     expect(store.state).toHaveBeenCalledTimes(1)
     expect(store.alert).toHaveBeenCalledTimes(1)

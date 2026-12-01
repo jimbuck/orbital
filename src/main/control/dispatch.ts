@@ -20,6 +20,7 @@ import { recordAgentSession } from '../services/agents/launch'
 import { loadProjectMap } from '../services/project-map'
 import { agentTabConfig } from '../agent-tab'
 import { createTabInWorktree } from '../tabs'
+import { activateFileTab, findFileTab } from '../file-tabs'
 import { createWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from './folders'
 import { hookFired, statusReported } from '../status'
@@ -282,10 +283,12 @@ const handlers: Record<ControlCommand, Handler> = {
     }
   },
   'tab-new': async (req) => {
-    const type = String(req.args.type ?? 'terminal') as TabType
-    if (!['terminal', 'browser', 'editor', 'agent', 'search'].includes(type)) {
-      return { ok: false, error: `unknown tab type '${type}'` }
+    const requested = String(req.args.type ?? 'terminal')
+    if (!['terminal', 'browser', 'file', 'editor', 'agent', 'search'].includes(requested)) {
+      return { ok: false, error: `unknown tab type '${requested}'` }
     }
+    // `editor` is the old name of the file tab, kept so existing scripts work.
+    const type = (requested === 'editor' ? 'file' : requested) as TabType
     const target = tabTarget(req)
     if (!target.worktreeId) return { ok: false, error: target.error }
     const worktreeId = target.worktreeId
@@ -306,14 +309,21 @@ const handlers: Record<ControlCommand, Handler> = {
       runtime.broadcastState()
       return { ok: true, data: { id: tab.id, type: tab.type, ...where() } }
     }
+    if (type === 'file') {
+      // One tab per file: opening one that is already open activates its tab.
+      if (!arg) return { ok: false, error: 'a file tab needs a path: orbital tab new file <path>' }
+      const open = findFileTab(worktreeId, arg)
+      if (open) activateFileTab(open)
+      const tab = open ?? createTabInWorktree(worktreeId, null, 'file', { filePath: arg })
+      runtime.broadcastState()
+      return { ok: true, data: { id: tab.id, type: tab.type, ...where() } }
+    }
     // A search tab's argument is the query, scoped to the target Worktree —
     // `orbital tab new search TODO` is how an agent hands its findings over.
     const config: TabConfig =
       type === 'browser'
         ? { url: arg }
-        : type === 'editor'
-          ? { filePath: arg }
-          : type === 'search' && arg
+        : type === 'search' && arg
             ? { search: { query: arg, scope: 'worktree', worktreeId } }
             : {}
     const tab = createTabInWorktree(worktreeId, null, type, config)

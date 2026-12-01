@@ -131,7 +131,7 @@ orbital repos                                              # this workspace's re
 orbital worktrees                                          # list worktrees in this repo
 orbital worktree new [--worktree <branch>] [--existing-branch <b>] [--base <ref>] [name]
 orbital worktree new "Login flow" --prompt "<what to do>"  # new worktree with an agent already on it
-orbital tab new <terminal|browser|editor|agent> [arg]      # open a tab in this worktree
+orbital tab new <terminal|browser|file|agent|search> [arg] # open a tab in this worktree
 orbital task add "<title>" [--description <text>] [--tags <a,b>]   # capture a task
 orbital task list [--all | --archived] [--status <s>] [--tag <t>]   # open tasks (number, status, title)
 orbital task show <number>                                 # full detail for one task

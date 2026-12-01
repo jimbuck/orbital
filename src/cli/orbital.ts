@@ -34,7 +34,7 @@ Usage:
   orbital worktree new [--worktree <branch>] [--existing-branch <branch>] [--base <ref>] [--task <number>] [--repo <name|id>] [name]
                        [--agent] [--profile <name>] [--prompt "<text>"]
   orbital worktree sync
-  orbital tab new <terminal|browser|editor|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
+  orbital tab new <terminal|browser|file|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
   orbital tab new agent [profile] --prompt "<text>" [--repo <name|id>] [--worktree <name|branch>]
   orbital task add "<title>" [--description <text>] [--tags <a,b,c>] [--repo <name|id> | --no-repo]
   orbital task list [--all | --archived] [--status <status>] [--tag <tag>] [--repo <name|id> | --no-repo | --all-repos]
@@ -194,7 +194,8 @@ function request(cmd: ControlCommand, args: Record<string, unknown>): ControlReq
   }
 }
 
-const TAB_TYPES = ['terminal', 'browser', 'editor', 'agent', 'search'] as const
+// `editor` is the old name of `file`, still accepted (main maps it).
+const TAB_TYPES = ['terminal', 'browser', 'file', 'editor', 'agent', 'search'] as const
 
 /**
  * `--json` swaps every printer for the raw response payload. It is stripped from

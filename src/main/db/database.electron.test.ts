@@ -1233,13 +1233,73 @@ describe('repositories', () => {
     const w = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
     const pane = w.panes[0].id
     const t1 = tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'terminal' })
-    const t2 = tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'editor' })
+    const t2 = tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'file', config: { filePath: 'a.ts' } })
     expect(tables.worktrees.get(w.id)!.panes[0].activeTabId).toBe(t2.id)
     const other = tables.panes.create(w.id)
     tables.tabs.move(t1.id, other.id)
     const panes = tables.worktrees.get(w.id)!.panes
     expect(panes.find((p) => p.id === other.id)!.activeTabId).toBe(t1.id)
     expect(panes.find((p) => p.id === pane)!.tabs.map((t) => t.id)).toEqual([t2.id])
+  })
+
+  describe('converting editor tabs to file tabs', () => {
+    /** Write tabs as an older build did: `editor` is no longer a type the repositories create. */
+    function editorTab(worktreeId: string, paneId: string, config: object): string {
+      const t = tables.tabs.create({ worktreeId, paneId, type: 'terminal' })
+      getDb().prepare("UPDATE tabs SET type = 'editor', config = ? WHERE id = ?").run(JSON.stringify(config), t.id)
+      return t.id
+    }
+    const reboot = (): void => {
+      closeDb()
+      initDb(dir)
+    }
+
+    it('turns an editor tab on a file into a file tab, keeping its config, and drops bare editors', () => {
+      const w = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
+      const pane = w.panes[0].id
+      const term = tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'terminal' })
+      const onFile = editorTab(w.id, pane, { filePath: 'src/a.ts', diffStaged: true })
+      const bare = editorTab(w.id, pane, {})
+      const blank = editorTab(w.id, pane, { filePath: '' })
+
+      reboot()
+      const tabs = tables.worktrees.get(w.id)!.panes[0].tabs
+      expect(tabs.map((t) => [t.id, t.type])).toEqual([
+        [term.id, 'terminal'],
+        [onFile, 'file']
+      ])
+      expect(tabs[1].config).toEqual({ filePath: 'src/a.ts', diffStaged: true })
+      expect(tables.tabs.get(bare)).toBeUndefined()
+      expect(tables.tabs.get(blank)).toBeUndefined()
+
+      // A second boot finds nothing left to do.
+      reboot()
+      expect(tables.worktrees.get(w.id)!.panes[0].tabs.map((t) => t.type)).toEqual(['terminal', 'file'])
+    })
+
+    it('hands the active slot to the first remaining tab when the active editor is dropped', () => {
+      const w = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
+      const pane = w.panes[0].id
+      const term = tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'terminal' })
+      tables.tabs.create({ worktreeId: w.id, paneId: pane, type: 'browser' })
+      const bare = editorTab(w.id, pane, {})
+      expect(tables.worktrees.get(w.id)!.panes[0].activeTabId).toBe(bare)
+
+      reboot()
+      expect(getDb().prepare('SELECT id FROM tabs WHERE pane_id = ? AND active = 1').all(pane)).toEqual([
+        { id: term.id }
+      ])
+      expect(tables.worktrees.get(w.id)!.panes[0].activeTabId).toBe(term.id)
+    })
+
+    it('leaves the active tab alone when it survives', () => {
+      const w = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
+      const pane = w.panes[0].id
+      editorTab(w.id, pane, {})
+      const onFile = editorTab(w.id, pane, { filePath: 'a.md' })
+      reboot()
+      expect(tables.worktrees.get(w.id)!.panes[0].activeTabId).toBe(onFile)
+    })
   })
 })
 

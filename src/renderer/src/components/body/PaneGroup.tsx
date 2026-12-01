@@ -9,6 +9,7 @@ import { fireAndForget } from '@renderer/lib/bridge'
 import TabStrip from './TabStrip'
 import TerminalTab from './TerminalTab'
 import EditorTab from './EditorTab'
+import FileTab from './FileTab'
 import BrowserTab from './BrowserTab'
 import SearchTab from './SearchTab'
 import ChatView from './chat/ChatView'
@@ -182,6 +183,8 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
   // expansion, view mode, scroll); keep them mounted (hidden when inactive) so
   // that state survives switching away and back.
   const editorTabs = pane.tabs.filter((t) => t.type === 'editor')
+  // File tabs likewise hold an unsaved draft, view mode, folds and scroll.
+  const fileTabs = pane.tabs.filter((t) => t.type === 'file')
   // Search tabs keep their query, results and expansion state in component
   // state, so like editors they stay mounted when another tab is showing —
   // coming back to a search should not mean running it again.
@@ -265,6 +268,16 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
             <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
               {/* `active` lets a hidden editor pause its background tree refetches. */}
               <EditorTab tab={t} active={isActive} />
+            </div>
+          )
+        })}
+        {/* Keyed for the same reason: each holds its own file's buffer. */}
+        {fileTabs.map((t) => {
+          const isActive = !!activeTab && t.id === activeTab.id
+          return (
+            <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
+              {/* `active` lets a hidden file tab pause its git-state refetches. */}
+              <FileTab tab={t} active={isActive} />
             </div>
           )
         })}
