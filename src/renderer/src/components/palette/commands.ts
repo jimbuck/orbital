@@ -9,6 +9,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GitBranch,
   House,
   Layers,
@@ -19,6 +20,7 @@ import {
   Info,
   KanbanSquare,
   LayoutGrid,
+  ListChecks,
   ListPlus,
   MessagesSquare,
   Minus,
@@ -50,6 +52,7 @@ import { setFontLigatures, setThemeMode, systemThemeId, themeModeLabel } from '@
 import { THEMES } from '@shared/themes'
 import { fileManagerName } from '@renderer/lib/platform'
 import { agentViewOf, switchAgentView } from '../body/chat/viewSwitch'
+import { showPanel } from '@renderer/lib/useRightPanelLayout'
 
 /**
  * Everything the command palette can DO, as plain records.
@@ -478,6 +481,22 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
   }
 
   /* ---- View ------------------------------------------------------------ */
+  // The side panel's tabs: expand the panel if it is tucked away, and bring the
+  // tab forward in whichever group holds it.
+  for (const [id, label, icon] of [
+    ['files', 'Files', FolderTree],
+    ['git', 'Git', GitBranch],
+    ['tasks', 'Tasks', ListChecks]
+  ] as const) {
+    add({
+      id: `view.panel.${id}`,
+      group: 'View',
+      label: `Show ${label}`,
+      keywords: 'side panel right sidebar tab focus',
+      icon,
+      run: () => showPanel(id)
+    })
+  }
   add({
     id: 'view.settings',
     group: 'View',

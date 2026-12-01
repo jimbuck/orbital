@@ -449,7 +449,7 @@ export default function GitPanel(): JSX.Element {
 
   if (!worktree || isFolder) {
     return (
-      <div className="border-b border-soft px-[15px] py-4">
+      <div className="px-[15px] py-4">
         <span className="text-[11px] tracking-[0.9px] uppercase text-muted font-bold">Git</span>
         <div className="mt-2 text-[12px] text-faint">{worktree ? 'Not a git checkout' : 'No Worktree'}</div>
         {worktree && (
@@ -631,10 +631,10 @@ export default function GitPanel(): JSX.Element {
   }
 
   // A column whose fixed parts (header, actions, commit box) never scroll: only
-  // the Staged/Changes file lists between them do. RightPanel caps this panel's
-  // height, and the lists are what shrinks to fit under that cap.
+  // the Staged/Changes file lists between them do. The panel fills its group
+  // in the side panel, and the lists are what shrinks to fit in it.
   return (
-    <div className="flex min-h-0 flex-col border-b border-soft">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* header: label + branch + ahead/behind + refresh */}
       <div className="flex flex-none items-center justify-between px-[15px] pt-[13px] pb-[11px]">
         <div className="flex items-center gap-2 min-w-0">
@@ -814,8 +814,8 @@ export default function GitPanel(): JSX.Element {
 
       {/* The file lists: the one part that scrolls. `shrink` rather than `flex-1`,
           so an empty or short list takes only its own height. The floor keeps a
-          few rows visible when the window is short; below that RightPanel's
-          wrapper scrolls the whole panel as a last resort. */}
+          few rows visible when the group is short; below that the panel body
+          scrolls the whole panel as a last resort. */}
       <div className="min-h-[88px] shrink overflow-y-auto">
         {/* staged */}
         <div className="px-[15px]">
