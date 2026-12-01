@@ -2,6 +2,21 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.51.0](https://github.com/jimbuck/orbital/compare/v1.50.1...v1.51.0) (2026-12-01)
+
+
+### Bug Fixes
+
+* **files:** keep unsaved drafts across renames, remounts and closes ([5316334](https://github.com/jimbuck/orbital/commit/531633452c1e85976ff192d38e2ad7e02c760ee5))
+
+
+### Features
+
+* **files:** files panel opens files as top-level tabs ([cd7e607](https://github.com/jimbuck/orbital/commit/cd7e607954d8dfa8cc4963cd536b22e9c9b1d379))
+* **panel:** tabbed right panel with top/bottom snapping ([915feb1](https://github.com/jimbuck/orbital/commit/915feb14482dfde8acc2d6165459fc29f4831d23))
+* **tabs:** file tab type with migration from editor tabs ([9c6de05](https://github.com/jimbuck/orbital/commit/9c6de05395089ea0d64c6d71363694ee441e533c))
+* **worktrees:** start an agent with a new worktree in one step ([2574c57](https://github.com/jimbuck/orbital/commit/2574c57b28572ca1b8aabb372862b2f7ba5b6ff4))
+
 ## [1.50.1](https://github.com/jimbuck/orbital/compare/v1.50.0...v1.50.1) (2026-12-01)
 
 
