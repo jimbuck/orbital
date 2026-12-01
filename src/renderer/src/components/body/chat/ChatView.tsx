@@ -16,7 +16,7 @@ import { Composer } from './Composer'
 import { Conversation, type ConversationHandle } from './Conversation'
 import { RequestDock } from './RequestCards'
 import type { ItemOf } from './rows'
-import { BTN_PRIMARY, BTN_QUIET } from './ui'
+import { BTN_PRIMARY, BTN_QUIET, CHAT_COLUMN, CHAT_UNDER_SCROLL } from './ui'
 import { switchAgentView } from './viewSwitch'
 
 /**
@@ -106,24 +106,28 @@ function Problem({
   onTerminal: (() => void) | null
 }): JSX.Element {
   return (
-    <section role="alert" className="mx-3 mb-2 max-w-[896px] rounded-card border border-amber/40 bg-panel px-3 py-2.5">
-      <div className="flex items-center gap-2">
-        <TriangleAlert size={14} strokeWidth={1.75} className="flex-none text-amber" />
-        <h3 className="m-0 text-[12.5px] font-semibold text-text">{headline}</h3>
+    <div className={`mb-2 flex-none ${CHAT_UNDER_SCROLL}`}>
+      <div className={CHAT_COLUMN}>
+        <section role="alert" className="rounded-[14px] border border-amber/40 bg-panel px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <TriangleAlert size={14} strokeWidth={1.75} className="flex-none text-amber" />
+            <h3 className="m-0 text-[12.5px] font-semibold text-text">{headline}</h3>
+          </div>
+          <p className="allow-select m-0 mt-1 whitespace-pre-wrap break-words text-[12px] leading-[1.5] text-text-3">{message}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {onTerminal && (
+              <button type="button" onClick={onTerminal} className={BTN_PRIMARY}>
+                Open in terminal
+              </button>
+            )}
+            <button type="button" disabled={retrying} onClick={onRetry} className={BTN_QUIET}>
+              {retrying && <Spinner className="text-[11px]" />}
+              {retryLabel}
+            </button>
+          </div>
+        </section>
       </div>
-      <p className="allow-select m-0 mt-1 whitespace-pre-wrap break-words text-[12px] leading-[1.5] text-text-3">{message}</p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        {onTerminal && (
-          <button type="button" onClick={onTerminal} className={BTN_PRIMARY}>
-            Open in terminal
-          </button>
-        )}
-        <button type="button" disabled={retrying} onClick={onRetry} className={BTN_QUIET}>
-          {retrying && <Spinner className="text-[11px]" />}
-          {retryLabel}
-        </button>
-      </div>
-    </section>
+    </div>
   )
 }
 
@@ -241,12 +245,12 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
 
   const empty =
     phase === 'loading' ? (
-      <div className="flex items-center gap-2 pl-[4px] pt-2 text-[12px] text-muted">
+      <div className="flex items-center gap-2 pl-[2px] pt-2 text-[12px] text-muted">
         <Spinner className="text-[11px] text-working" />
         Loading the conversation
       </div>
     ) : setupProblem || phase === 'failed' ? null : (
-      <div className="pl-[26px] pt-3">
+      <div className="pt-3">
         <ProviderIcon provider={provider} size={18} className="text-faint" />
         <p className="m-0 mt-2.5 text-[13px] leading-[1.5] text-text-2">
           Ask {agentName} to work in <span className="font-mono text-[12px] text-text">{worktree?.name ?? 'this Worktree'}</span>.

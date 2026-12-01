@@ -5,7 +5,7 @@ import { fireAndForget } from '@renderer/lib/bridge'
 import { isBusy, queueHeld, removeQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
 import { locateTab } from './tabContext'
-import { FOCUS, ICON_BTN, imageDataUrl } from './ui'
+import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
 
 /**
  * Where the user writes to the agent.
@@ -81,7 +81,7 @@ type MenuItem = { key: string; primary: string; secondary?: string; hint?: strin
 
 function QueuedRow({ tabId, entry, held, first }: { tabId: string; entry: QueuedInput; held: boolean; first: boolean }): JSX.Element {
   return (
-    <li className="flex items-center gap-2 rounded-[7px] border border-dashed border-line-strong px-2.5 py-1 text-[12px]">
+    <li className="flex items-center gap-2 rounded-[10px] border border-dashed border-line-strong px-3 py-1 text-[12px]">
       <ListPlus size={13} strokeWidth={1.5} className="flex-none text-muted" />
       <span className="min-w-0 flex-1 truncate text-text-3">
         {entry.text || `${entry.images?.length ?? 0} image${entry.images?.length === 1 ? '' : 's'}`}
@@ -298,193 +298,196 @@ export function Composer({
 
   return (
     // Held to the transcript's measure, so the box lines up under what it answers.
-    <div className="max-w-[920px] flex-none px-3 pb-3">
-      {queue && queue.length > 0 && (
-        <div className="mb-1.5">
-          <p className="m-0 mb-1 text-[11px] text-muted">
-            {held ? 'Held, because the last turn did not finish:' : 'Queued for when this turn finishes:'}
-          </p>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {queue.map((q, i) => (
-              <QueuedRow key={q.id} tabId={tabId} entry={q} held={held} first={i === 0} />
-            ))}
-          </ul>
-        </div>
-      )}
-      <div
-        onDragOver={(e) => {
-          if (!canImages || !e.dataTransfer.types.includes('Files')) return
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
-        }}
-        onDrop={(e) => {
-          if (!canImages || !e.dataTransfer.types.includes('Files')) return
-          e.preventDefault()
-          setDragging(false)
-          addFiles(Array.from(e.dataTransfer.files))
-        }}
-        className={`relative rounded-card border bg-panel transition-colors ${
-          dragging ? 'border-accent bg-accent/[0.06]' : blocked ? 'border-line' : 'border-line-2 focus-within:border-accent/50'
-        }`}
-      >
-        {menuOpen && (trigger?.type === 'slash' || mentionQuery !== null) && (
-          <div
-            id={listId}
-            role="listbox"
-            aria-label={trigger?.type === 'slash' ? 'Commands' : 'Files'}
-            className="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-[248px] overflow-y-auto rounded-card border border-line-strong bg-elev p-1 elev-menu"
-          >
-            {menuItems.length === 0 ? (
-              <div className="px-2 py-1.5 text-[11.5px] text-muted">
-                {trigger?.type === 'slash'
-                  ? 'No command matches.'
-                  : mentionQuery === ''
-                    ? 'Type a file name to mention it.'
-                    : 'No file matches.'}
-              </div>
-            ) : (
-              menuItems.map((item, i) => (
-                <div
-                  key={item.key}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={i === at}
-                  ref={i === at ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                  // mousedown, so the textarea keeps its focus and selection.
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    accept(item)
-                  }}
-                  onMouseEnter={() => setIndex(i)}
-                  className={`flex cursor-pointer items-baseline gap-2 rounded-chip px-2 py-1 ${i === at ? 'bg-accent/15' : ''}`}
-                >
-                  {trigger?.type === 'mention' && <FileText size={12} strokeWidth={1.5} className="flex-none self-center text-muted" />}
-                  <span className="flex-none font-mono text-[11.5px] font-medium text-text">{item.primary}</span>
-                  {item.hint && <span className="flex-none font-mono text-[11px] text-faint">{item.hint}</span>}
-                  {item.secondary && <span className="min-w-0 truncate text-[11.5px] text-muted">{item.secondary}</span>}
-                </div>
-              ))
-            )}
+    <div className={`flex-none pb-3 ${CHAT_UNDER_SCROLL}`}>
+      <div className={CHAT_COLUMN}>
+        {queue && queue.length > 0 && (
+          <div className="mb-1.5">
+            <p className="m-0 mb-1 text-[11px] text-muted">
+              {held ? 'Held, because the last turn did not finish:' : 'Queued for when this turn finishes:'}
+            </p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {queue.map((q, i) => (
+                <QueuedRow key={q.id} tabId={tabId} entry={q} held={held} first={i === 0} />
+              ))}
+            </ul>
           </div>
         )}
-
-        {images.length > 0 && (
-          <ul className="m-0 flex list-none flex-wrap gap-1.5 px-2.5 pt-2.5">
-            {images.map((image, i) => {
-              const url = imageDataUrl(image)
-              return (
-                <li key={i} className="group/chip relative flex items-center gap-1.5 rounded-[7px] border border-line-2 bg-bg py-1 pl-1 pr-6">
-                  {url && <img src={url} alt="" className="size-7 rounded-[4px] object-cover" />}
-                  <span className="max-w-[140px] truncate text-[11px] text-text-3">{image.name ?? `Image ${i + 1}`}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${image.name ?? `image ${i + 1}`}`}
-                    onClick={() => setImages((cur) => cur.filter((_, k) => k !== i))}
-                    className={`absolute right-0.5 top-1/2 -translate-y-1/2 ${ICON_BTN} size-5`}
-                  >
-                    <X size={11} strokeWidth={1.75} />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-
-        <textarea
-          ref={inputRef}
-          rows={1}
-          value={text}
-          disabled={!!blocked}
-          placeholder={placeholder}
-          aria-describedby={status ? statusId : undefined}
-          aria-label="Message to the agent"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={menuOpen}
-          aria-controls={menuOpen ? listId : undefined}
-          aria-activedescendant={activeId}
-          spellCheck
-          onChange={(e) => {
-            setText(e.target.value)
-            setCaret(e.target.selectionStart)
-          }}
-          onKeyDown={onKeyDown}
-          onKeyUp={syncCaret}
-          onClick={syncCaret}
-          onPaste={(e) => {
-            const pasted = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
-            if (pasted.length === 0 || !canImages) return
+        <div
+          onDragOver={(e) => {
+            if (!canImages || !e.dataTransfer.types.includes('Files')) return
             e.preventDefault()
-            addFiles(pasted)
+            setDragging(true)
           }}
-          className="allow-select block max-h-[240px] w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
-        />
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+          }}
+          onDrop={(e) => {
+            if (!canImages || !e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setDragging(false)
+            addFiles(Array.from(e.dataTransfer.files))
+          }}
+          className={`relative rounded-[18px] border bg-panel transition-colors ${
+            dragging ? 'border-accent bg-accent/[0.06]' : blocked ? 'border-line' : 'border-line-strong focus-within:border-accent/50'
+          }`}
+        >
+          {menuOpen && (trigger?.type === 'slash' || mentionQuery !== null) && (
+            <div
+              id={listId}
+              role="listbox"
+              aria-label={trigger?.type === 'slash' ? 'Commands' : 'Files'}
+              className="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-[248px] overflow-y-auto rounded-card border border-line-strong bg-elev p-1 elev-menu"
+            >
+              {menuItems.length === 0 ? (
+                <div className="px-2 py-1.5 text-[11.5px] text-muted">
+                  {trigger?.type === 'slash'
+                    ? 'No command matches.'
+                    : mentionQuery === ''
+                      ? 'Type a file name to mention it.'
+                      : 'No file matches.'}
+                </div>
+              ) : (
+                menuItems.map((item, i) => (
+                  <div
+                    key={item.key}
+                    id={`${listId}-${i}`}
+                    role="option"
+                    aria-selected={i === at}
+                    ref={i === at ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+                    // mousedown, so the textarea keeps its focus and selection.
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      accept(item)
+                    }}
+                    onMouseEnter={() => setIndex(i)}
+                    className={`flex cursor-pointer items-baseline gap-2 rounded-chip px-2 py-1 ${i === at ? 'bg-accent/15' : ''}`}
+                  >
+                    {trigger?.type === 'mention' && <FileText size={12} strokeWidth={1.5} className="flex-none self-center text-muted" />}
+                    <span className="flex-none font-mono text-[11.5px] font-medium text-text">{item.primary}</span>
+                    {item.hint && <span className="flex-none font-mono text-[11px] text-faint">{item.hint}</span>}
+                    {item.secondary && <span className="min-w-0 truncate text-[11.5px] text-muted">{item.secondary}</span>}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
 
-        <div className="flex items-center gap-1 px-1.5 pb-1.5">
-          {canImages && (
-            <>
+          {images.length > 0 && (
+            <ul className="m-0 flex list-none flex-wrap gap-1.5 px-3 pt-3">
+              {images.map((image, i) => {
+                const url = imageDataUrl(image)
+                return (
+                  <li key={i} className="group/chip relative flex items-center gap-1.5 rounded-[7px] border border-line-2 bg-bg py-1 pl-1 pr-6">
+                    {url && <img src={url} alt="" className="size-7 rounded-[4px] object-cover" />}
+                    <span className="max-w-[140px] truncate text-[11px] text-text-3">{image.name ?? `Image ${i + 1}`}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${image.name ?? `image ${i + 1}`}`}
+                      onClick={() => setImages((cur) => cur.filter((_, k) => k !== i))}
+                      className={`absolute right-0.5 top-1/2 -translate-y-1/2 ${ICON_BTN} size-5`}
+                    >
+                      <X size={11} strokeWidth={1.75} />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={text}
+            disabled={!!blocked}
+            placeholder={placeholder}
+            aria-describedby={status ? statusId : undefined}
+            aria-label="Message to the agent"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? listId : undefined}
+            aria-activedescendant={activeId}
+            spellCheck
+            onChange={(e) => {
+              setText(e.target.value)
+              setCaret(e.target.selectionStart)
+            }}
+            onKeyDown={onKeyDown}
+            onKeyUp={syncCaret}
+            onClick={syncCaret}
+            onPaste={(e) => {
+              const pasted = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
+              if (pasted.length === 0 || !canImages) return
+              e.preventDefault()
+              addFiles(pasted)
+            }}
+            className="allow-select block max-h-[240px] w-full resize-none bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
+          />
+
+          <div className="flex items-center gap-1.5 pb-2 pl-2.5 pr-2">
+            {canImages && (
+              <>
+                <button
+                  type="button"
+                  disabled={!!blocked}
+                  onClick={() => fileRef.current?.click()}
+                  aria-label="Attach images"
+                  title="Attach images (or paste, or drop them here)"
+                  className={`flex size-7 flex-none items-center justify-center rounded-full text-muted hover:bg-hover hover:text-text disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted ${FOCUS}`}
+                >
+                  <ImagePlus size={15} strokeWidth={1.5} />
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    addFiles(Array.from(e.target.files ?? []))
+                    e.target.value = ''
+                  }}
+                />
+              </>
+            )}
+            <span className="ml-1 hidden min-w-0 truncate text-[10.5px] text-faint @[560px]:inline">
+              {shortcutLabel('Enter to send, Shift+Enter for a new line')}
+              {commands ? ', / for commands' : ''}, @ for files
+            </span>
+            <div className="flex-1" />
+            {running && canInterrupt && (
               <button
                 type="button"
-                disabled={!!blocked}
-                onClick={() => fileRef.current?.click()}
-                aria-label="Attach images"
-                title="Attach images (or paste, or drop them here)"
-                className={ICON_BTN}
+                onClick={() => fireAndForget(window.orbital.chatInterrupt(tabId))}
+                title="Stop the agent"
+                className={`flex h-7 items-center gap-1.5 rounded-full border border-line-2 px-3 text-[11.5px] font-semibold text-text-2 hover:border-red/40 hover:text-red-2 ${FOCUS}`}
               >
-                <ImagePlus size={14} strokeWidth={1.5} />
+                <Square size={9} strokeWidth={0} className="fill-current" />
+                Stop
               </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                multiple
-                hidden
-                onChange={(e) => {
-                  addFiles(Array.from(e.target.files ?? []))
-                  e.target.value = ''
-                }}
-              />
-            </>
-          )}
-          <span className="ml-1 hidden min-w-0 truncate text-[10.5px] text-faint @[560px]:inline">
-            {shortcutLabel('Enter to send, Shift+Enter for a new line')}
-            {commands ? ', / for commands' : ''}, @ for files
-          </span>
-          <div className="flex-1" />
-          {running && canInterrupt && (
+            )}
             <button
               type="button"
-              onClick={() => fireAndForget(window.orbital.chatInterrupt(tabId))}
-              title="Stop the agent"
-              className={`flex h-6 items-center gap-1.5 rounded-[6px] border border-line-2 px-2 text-[11.5px] font-semibold text-text-2 hover:border-red/40 hover:text-red-2 ${FOCUS}`}
+              disabled={!sendable}
+              onClick={submit}
+              aria-label={busy ? 'Queue message' : 'Send message'}
+              title={busy ? 'Queue for when this turn finishes (Enter)' : 'Send (Enter)'}
+              // A round button, as in the desktop app. While a turn runs it queues, and says so in words.
+              className={`flex h-7 flex-none items-center justify-center gap-1 rounded-full text-[11.5px] font-bold disabled:cursor-not-allowed ${
+                busy ? 'pl-2 pr-2.5' : 'w-7'
+              } ${sendable ? 'bg-accent text-on-accent hover:bg-accent-hover' : 'bg-soft text-faint'} ${FOCUS}`}
             >
-              <Square size={9} strokeWidth={0} className="fill-current" />
-              Stop
+              {busy ? <ListPlus size={13} strokeWidth={2} /> : <ArrowUp size={15} strokeWidth={2.25} />}
+              {busy && 'Queue'}
             </button>
-          )}
-          <button
-            type="button"
-            disabled={!sendable}
-            onClick={submit}
-            aria-label={busy ? 'Queue message' : 'Send message'}
-            title={busy ? 'Queue for when this turn finishes (Enter)' : 'Send (Enter)'}
-            className={`flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-bold disabled:cursor-not-allowed ${
-              sendable ? 'bg-accent text-on-accent hover:bg-accent-hover' : 'bg-soft text-faint'
-            } ${FOCUS}`}
-          >
-            {busy ? <ListPlus size={13} strokeWidth={2} /> : <ArrowUp size={13} strokeWidth={2.25} />}
-            {busy ? 'Queue' : 'Send'}
-          </button>
+          </div>
         </div>
+        {status && (
+          <p id={statusId} role="status" className={`m-0 mt-1.5 px-4 text-[11px] ${!blocked && !notice && sendError ? 'text-red-2' : 'text-muted'}`}>
+            {status}
+          </p>
+        )}
       </div>
-      {status && (
-        <p id={statusId} role="status" className={`m-0 mt-1 px-1 text-[11px] ${!blocked && !notice && sendError ? 'text-red-2' : 'text-muted'}`}>
-          {status}
-        </p>
-      )}
     </div>
   )
 }

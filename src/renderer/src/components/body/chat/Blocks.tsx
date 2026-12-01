@@ -10,14 +10,12 @@ import { FOCUS, ICON_BTN, ImageStrip } from './ui'
 /**
  * What each kind of block looks like in the conversation.
  *
- * Who is speaking is said by POSITION, not by bubbles or avatars: what the
- * user wrote sits out at the pane's edge on a tinted band, and everything the
- * agent did hangs indented under it. A prompt is the heading of the work that
- * follows it, which is how a turn reads when you scan back for one.
+ * Who is speaking is said by SIDE, with no avatars or name labels: what the
+ * user wrote is a filled bubble against the right edge, and everything the
+ * agent did (prose, its work, plans, artifacts, notices) runs the full width
+ * from the left with no bubble around it. Scanning back for a turn, the
+ * bubbles on the right are the landmarks.
  */
-
-/** Everything the agent produced starts at this inset, level with the ledger's text. */
-const AGENT_INSET = 'pl-[26px]'
 
 function clock(ms: number | undefined): string | null {
   if (!ms) return null
@@ -33,29 +31,33 @@ const UserMessage = memo(function UserMessage({ item }: { item: ItemOf<'user'> }
   const long = lines.length > PROMPT_CLIP_LINES || item.text.length > 1600
   const shown = !long || all ? item.text : lines.slice(0, PROMPT_CLIP_LINES).join('\n').slice(0, 1600)
   const time = clock(item.createdAt)
+  const hasImages = !!item.images && item.images.length > 0
   return (
-    <div data-item-id={item.id} className="relative rounded-btn border border-line-2 bg-panel-2 py-2 pl-3.5 pr-3">
-      <span aria-hidden className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-accent" />
+    // The extra space above sets a new turn apart from the reply before it.
+    <div data-item-id={item.id} className="group/user flex flex-col items-end gap-1.5 [&:not(:first-child)]:mt-2.5">
       <span className="sr-only">You: </span>
-      <div className="flex items-start gap-3">
-        <div className="allow-select min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-[1.55] text-text">
-          {shown}
-          {long && !all && '…'}
-        </div>
-        {time && <time className="flex-none pt-[3px] font-mono text-[10px] text-faint">{time}</time>}
-      </div>
-      {long && (
-        <button
-          type="button"
-          onClick={() => setAll((v) => !v)}
-          className={`mt-1 rounded text-[11px] font-medium text-muted hover:text-text ${FOCUS}`}
-        >
-          {all ? 'Show less' : `Show all ${lines.length} lines`}
-        </button>
-      )}
-      {item.images && item.images.length > 0 && (
-        <div className="mt-2">
-          <ImageStrip images={item.images} size={56} />
+      {hasImages && <ImageStrip images={item.images!} size={88} align="end" />}
+      {(item.text !== '' || !hasImages) && (
+        <div className="relative max-w-[86%] rounded-[16px] border border-line bg-panel-2 px-3.5 py-2 @[560px]:max-w-[78%]">
+          {/* Out in the margin the bubble leaves free, and only when asked for: a column of times is noise. */}
+          {time && (
+            <time className="pointer-events-none absolute bottom-[10px] right-full mr-2 whitespace-nowrap font-mono text-[10px] text-faint opacity-0 transition-opacity group-hover/user:opacity-100">
+              {time}
+            </time>
+          )}
+          <div className="allow-select whitespace-pre-wrap break-words text-[13px] leading-[1.55] text-text">
+            {shown}
+            {long && !all && '…'}
+          </div>
+          {long && (
+            <button
+              type="button"
+              onClick={() => setAll((v) => !v)}
+              className={`mt-1 rounded text-[11px] font-medium text-muted hover:text-text ${FOCUS}`}
+            >
+              {all ? 'Show less' : `Show all ${lines.length} lines`}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -70,7 +72,7 @@ const AssistantMessage = memo(function AssistantMessage({ item, tabId }: { item:
     setTimeout(() => setCopied(false), 1200)
   }
   return (
-    <div data-item-id={item.id} className={`group/msg relative ${AGENT_INSET}`}>
+    <div data-item-id={item.id} className="group/msg relative">
       <span className="sr-only">Agent: </span>
       <ChatMarkdown markdown={item.markdown} tabId={tabId} streaming={!item.final} />
       {item.final && item.markdown.trim() && (
@@ -115,7 +117,7 @@ const PlanView = memo(function PlanView({ item, superseded }: { item: PlanItem; 
   // An earlier version of a plan that has since been replaced: a line of history, openable.
   if (superseded && !open) {
     return (
-      <div data-item-id={item.id} className={AGENT_INSET}>
+      <div data-item-id={item.id}>
         <button
           type="button"
           aria-expanded={false}
@@ -132,8 +134,8 @@ const PlanView = memo(function PlanView({ item, superseded }: { item: PlanItem; 
   }
 
   return (
-    <div data-item-id={item.id} className={AGENT_INSET}>
-      <div className={`rounded-btn border border-line-2 bg-panel px-3 pb-2 pt-1.5 ${superseded ? 'opacity-70' : ''}`}>
+    <div data-item-id={item.id}>
+      <div className={`rounded-card border border-line-2 bg-panel px-3 pb-2 pt-1.5 ${superseded ? 'opacity-70' : ''}`}>
         <div className="flex items-center gap-2">
           <ListTodo size={13} strokeWidth={1.5} className="flex-none text-muted" />
           <span className="text-[11.5px] font-semibold text-text-3">{superseded ? 'Earlier plan' : 'Plan'}</span>
@@ -180,10 +182,11 @@ const NOTICE = {
 const NoticeRow = memo(function NoticeRow({ item }: { item: ItemOf<'notice'> }): JSX.Element {
   const { Icon, cls, box } = NOTICE[item.level]
   return (
-    <div data-item-id={item.id} className={AGENT_INSET}>
+    <div data-item-id={item.id}>
       <div
         role={item.level === 'error' ? 'alert' : undefined}
-        className={`flex items-start gap-2 text-[12px] leading-[1.5] ${cls} ${box ? `rounded-[7px] border px-2.5 py-1.5 ${box}` : ''}`}
+        // A warning is as wide as what it says, not a band across the pane.
+        className={`flex w-fit max-w-full items-start gap-2 text-[12px] leading-[1.5] ${cls} ${box ? `rounded-btn border px-2.5 py-1.5 ${box}` : ''}`}
       >
         <Icon size={13} strokeWidth={1.5} className="mt-[2.5px] flex-none" />
         <span className="allow-select min-w-0 whitespace-pre-wrap break-words">{item.text}</span>
@@ -214,7 +217,7 @@ export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): 
       return <PlanView key={block.key} item={block.item} superseded={block.superseded} />
     case 'artifact':
       return (
-        <div key={block.key} data-item-id={block.item.id} className={AGENT_INSET}>
+        <div key={block.key} data-item-id={block.item.id}>
           <ArtifactCard tabId={ctx.tabId} item={block.item} canPublish={ctx.canPublish} onOpenBeside={ctx.onOpenBeside} />
         </div>
       )

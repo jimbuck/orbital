@@ -22,8 +22,9 @@ import { openFileRef } from './tabContext'
 import { FOCUS, ForcedOpenContext, ImageStrip } from './ui'
 
 /**
- * The agent's work between two pieces of prose, as a ledger: one line per tool
- * call or thinking block, glyphs on a shared hairline down the gutter.
+ * The agent's work between two pieces of prose, as a ledger: one quiet line
+ * per tool call or thinking block, each as wide as what it says, with its
+ * caret right after the words rather than across the pane from them.
  *
  * The rule the rows follow is the cockpit's: nominal is quiet. A call that
  * worked gets no tick and no colour, because forty green ticks say nothing; a
@@ -182,7 +183,22 @@ function StatusMark({ status }: { status: ToolItem['status'] }): JSX.Element | n
   return null
 }
 
-const ROW = `group flex min-h-[24px] w-full items-center gap-2 rounded-[5px] pr-1.5 text-left hover:bg-hover ${FOCUS}`
+/**
+ * A row's hover wash reaches a little past the column's left edge, which puts
+ * its glyph (13px in an 18px box) flush with the prose above and below it.
+ */
+const ROW_BASE = `group -ml-[6px] flex min-h-[24px] w-fit max-w-[calc(100%+6px)] items-center gap-2 rounded-[6px] pl-1 pr-1.5 text-left transition-opacity hover:bg-hover ${FOCUS}`
+/**
+ * Settled steps recede so the prose carries the reply: faded as a whole (so
+ * error and diff colours fade with them), back to full on hover, focus or open.
+ * A step still running stays at full strength.
+ */
+const rowClass = (live = false): string =>
+  live ? ROW_BASE : `${ROW_BASE} opacity-55 hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100`
+const ROW = rowClass()
+/** What a row opens to hangs off a hairline under its glyph, level with its label. */
+const OPENED = 'ml-[6.5px] border-l border-line-strong pb-1 pl-[17px] pt-0.5'
+const NODE = 'flex size-[18px] flex-none items-center justify-center'
 
 function Caret({ open }: { open: boolean }): JSX.Element {
   return (
@@ -224,15 +240,17 @@ export const ToolCard = memo(function ToolCard({
 
   return (
     <div data-item-id={item.id}>
-      <button type="button" aria-expanded={open} onClick={() => setChosen(!open)} className={ROW}>
-        <span className={`chat-ledger-node flex size-[18px] flex-none items-center justify-center ${tint}`}>
+      <button type="button" aria-expanded={open} onClick={() => setChosen(!open)}
+        className={rowClass(item.status === 'running' || item.status === 'pending')}
+      >
+        <span className={`${NODE} ${tint}`}>
           <Icon size={13} strokeWidth={1.5} />
         </span>
-        <span className="flex-none text-[11.5px] font-semibold text-text-3">
-          {server && <span className="font-medium text-faint">{server} / </span>}
+        <span className="flex-none text-[12px] font-medium text-text-3">
+          {server && <span className="font-normal text-faint">{server} / </span>}
           {name}
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-text-2">{item.title}</span>
+        <span className="min-w-0 truncate font-mono text-[11.5px] text-muted group-hover:text-text-3">{item.title}</span>
         {nested.length > 0 && !open && (
           <span className="flex-none font-mono text-[10.5px] text-faint">
             {nested.length} {nested.length === 1 ? 'step' : 'steps'}
@@ -247,7 +265,7 @@ export const ToolCard = memo(function ToolCard({
         <Caret open={open} />
       </button>
       {open && (
-        <div className="pb-1.5 pl-[26px] pt-0.5">
+        <div className={`mb-1 ${OPENED}`}>
           {nested.length > 0 && <div className="mb-1.5 flex flex-col gap-2">{nested.map(renderBlock)}</div>}
           <ToolDetail item={item} tabId={tabId} />
         </div>
@@ -263,18 +281,20 @@ export const ThinkingRow = memo(function ThinkingRow({ item }: { item: ThinkingI
   const preview = useMemo(() => item.text.trim().split('\n').pop()?.slice(0, 200) ?? '', [item.text])
   return (
     <div data-item-id={item.id}>
-      <button type="button" aria-expanded={open} onClick={() => setChosen(!open)} className={ROW}>
-        <span className={`chat-ledger-node flex size-[18px] flex-none items-center justify-center ${item.final ? 'text-faint' : 'text-working'}`}>
+      <button type="button" aria-expanded={open} onClick={() => setChosen(!open)} className={rowClass(!item.final)}>
+        <span className={`${NODE} ${item.final ? 'text-faint' : 'text-working'}`}>
           <Brain size={13} strokeWidth={1.5} />
         </span>
-        <span className="flex-none text-[11.5px] font-semibold text-text-3">{item.final ? 'Thought' : 'Thinking'}</span>
+        <span className={`flex-none text-[12px] font-medium ${item.final ? 'text-muted group-hover:text-text-3' : 'text-text-3'}`}>
+          {item.final ? 'Thought' : 'Thinking'}
+        </span>
         {/* While it streams, the newest line shows what the agent is on; settled, the row says only that it thought. */}
-        <span className="min-w-0 flex-1 truncate text-[11.5px] italic text-faint">{!open && !item.final ? preview : ''}</span>
+        {!open && !item.final && preview && <span className="min-w-0 truncate text-[11.5px] italic text-faint">{preview}</span>}
         {!item.final && <Spinner className="text-[10px] text-working" />}
         <Caret open={open} />
       </button>
       {open && (
-        <div className="allow-select whitespace-pre-wrap break-words pb-1.5 pl-[26px] pt-0.5 text-[12px] leading-[1.6] text-text-3">
+        <div className={`allow-select mb-1 whitespace-pre-wrap break-words text-[12px] leading-[1.6] text-muted ${OPENED}`}>
           {item.text}
         </div>
       )}
@@ -311,14 +331,14 @@ export const WorkLedger = memo(function WorkLedger({
   const folded = foldable && !expanded && !forced
 
   return (
-    <div className="chat-ledger">
+    <div>
       {foldable && (
         <button type="button" aria-expanded={!folded} onClick={() => setExpanded(folded)} className={ROW}>
-          <span className="chat-ledger-node flex size-[18px] flex-none items-center justify-center text-muted">
+          <span className={`${NODE} text-muted`}>
             <Wrench size={13} strokeWidth={1.5} />
           </span>
-          <span className="flex-none text-[11.5px] font-semibold text-text-3">{summary.total} steps</span>
-          <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted">{summary.parts.join(', ')}</span>
+          <span className="flex-none text-[12px] font-medium text-text-3">{summary.total} steps</span>
+          <span className="min-w-0 truncate text-[11.5px] text-muted">{summary.parts.join(', ')}</span>
           {summary.failed > 0 && <span className="flex-none text-[10.5px] font-semibold text-red-2">{summary.failed} failed</span>}
           <Caret open={!folded} />
         </button>

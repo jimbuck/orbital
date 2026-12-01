@@ -21,6 +21,7 @@ import {
   streamingEvents
 } from './fixtures'
 import { __resetMarkdownCache } from './markdown'
+import { KEY_GRACE_MS } from './RequestCards'
 import { ViewSwitchPrompt, useViewSwitch } from './viewSwitch'
 
 /**
@@ -297,12 +298,29 @@ describe('requests', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('request expired'))
   })
 
-  it('collects an answer per question: one choice, several, or the user’s own words', async () => {
+  it('asks several questions one at a time, and sends every answer together at the end', async () => {
     await mount({ requests: [questionRequest] })
-    const send = screen.getByRole('button', { name: 'Send answers' }) as HTMLButtonElement
-    expect(send.disabled).toBe(true)
+    const card = screen.getByRole('region', { name: 'The agent has 2 questions' })
+    // Only the first question is on screen, and it can be neither skipped nor sent.
+    expect(within(card).getByText('Which tabs should report status from the driver?')).toBeTruthy()
+    expect(within(card).queryByText('Which checks should run before I finish?')).toBeNull()
+    expect(within(card).queryByRole('button', { name: 'Send answers' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Question 1: Scope' }).getAttribute('aria-current')).toBe('step')
+    expect((within(card).getByRole('button', { name: 'Question 2: Checks' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(card).getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true)
+    const next = within(card).getByRole('button', { name: 'Next' }) as HTMLButtonElement
+    expect(next.disabled).toBe(true)
 
+    // Chosen without the mouse (as the arrow keys do in a radio group): the step stays put.
     fireEvent.click(screen.getByRole('radio', { name: /Chat tabs only/ }))
+    expect(within(card).getByText('Which tabs should report status from the driver?')).toBeTruthy()
+    expect(next.disabled).toBe(false)
+    fireEvent.click(next)
+
+    expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
+    expect(within(card).queryByRole('radio', { name: /Chat tabs only/ })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Question 1: Scope, answered' })).toBeTruthy()
+    const send = within(card).getByRole('button', { name: 'Send answers' }) as HTMLButtonElement
     expect(send.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Unit tests' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lint' }))
@@ -310,6 +328,7 @@ describe('requests', () => {
       target: { value: 'A build' }
     })
     expect(send.disabled).toBe(false)
+    expect(chatRespond).not.toHaveBeenCalled()
     fireEvent.click(send)
     expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
       kind: 'question',
@@ -320,8 +339,77 @@ describe('requests', () => {
     })
   })
 
+  it('moves on when a single choice is clicked, and goes back to an answered step', async () => {
+    await mount({ requests: [questionRequest] })
+    const card = screen.getByRole('region', { name: 'The agent has 2 questions' })
+    const pick = screen.getByRole('radio', { name: /Every agent tab/ })
+    fireEvent.mouseDown(pick)
+    fireEvent.click(pick)
+    expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
+    // The card keeps the keyboard when the control that had it goes with its step.
+    expect(document.activeElement).toBe(card)
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Question 1: Scope, answered' }))
+    expect((screen.getByRole('radio', { name: /Every agent tab/ }) as HTMLInputElement).checked).toBe(true)
+
+    // Typing an answer of your own never moves on by itself; Enter does.
+    const own = screen.getByLabelText('Your own answer to: Which tabs should report status from the driver?')
+    fireEvent.change(own, { target: { value: 'Only Codex tabs' } })
+    expect(within(card).getByText('Which tabs should report status from the driver?')).toBeTruthy()
+    fireEvent.keyDown(own, { key: 'Enter' })
+    expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Typecheck' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Send answers' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
+      kind: 'question',
+      answers: {
+        'Which tabs should report status from the driver?': 'Only Codex tabs',
+        'Which checks should run before I finish?': 'Typecheck'
+      }
+    })
+  })
+
+  it('answers from the keyboard, but not with keys typed as the request arrived', async () => {
+    await mount({ requests: [questionRequest] })
+    const card = screen.getByRole('region', { name: 'The agent has 2 questions' })
+    // The tail of a sentence meant for the composer.
+    fireEvent.keyDown(card, { key: '1' })
+    fireEvent.keyDown(card, { key: 'Enter' })
+    expect((screen.getByRole('radio', { name: /Chat tabs only/ }) as HTMLInputElement).checked).toBe(false)
+    expect(within(card).getByText('Which tabs should report status from the driver?')).toBeTruthy()
+
+    await new Promise((r) => setTimeout(r, KEY_GRACE_MS + 60))
+    fireEvent.keyDown(card, { key: '2' })
+    expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
+    fireEvent.keyDown(card, { key: 'Enter' })
+    expect(chatRespond).not.toHaveBeenCalled()
+    fireEvent.keyDown(card, { key: '1' })
+    fireEvent.keyDown(card, { key: '3' })
+    expect((screen.getByRole('checkbox', { name: 'Unit tests' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Lint' }) as HTMLInputElement).checked).toBe(true)
+    // One past the last option is "Something else": its number goes to the field, and digits typed there are text.
+    fireEvent.keyDown(card, { key: '4' })
+    const own = screen.getByLabelText('Your own answer to: Which checks should run before I finish?')
+    expect(document.activeElement).toBe(own)
+    fireEvent.keyDown(own, { key: '2' })
+    expect((screen.getByRole('checkbox', { name: 'Typecheck' }) as HTMLInputElement).checked).toBe(false)
+
+    fireEvent.keyDown(card, { key: 'Enter' })
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
+      kind: 'question',
+      answers: {
+        'Which tabs should report status from the driver?': 'Every agent tab',
+        'Which checks should run before I finish?': 'Unit tests, Lint'
+      }
+    })
+  })
+
   it('lets a typed answer replace a single choice', async () => {
     await mount({ requests: [{ ...questionRequest, questions: [questionRequest.questions[0]] }] })
+    // One question is one step: no stepper, no Back or Next.
+    expect(screen.queryByRole('navigation', { name: 'Questions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: /Every agent tab/ }))
     fireEvent.change(screen.getByLabelText(/Your own answer to/), { target: { value: 'Only Codex tabs' } })
     expect((screen.getByRole('radio', { name: /Every agent tab/ }) as HTMLInputElement).checked).toBe(false)

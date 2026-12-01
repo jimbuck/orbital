@@ -1,11 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import { Check } from 'lucide-react'
 import type { ChatAnswer, ChatRequest, PermissionRequest, PlanApprovalRequest, QuestionRequest } from '@shared/chat'
 import { useChat } from '@renderer/lib/chatStore'
 import { Spinner, StatusDot } from '@renderer/lib/status'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ToolDetail, toolLabel } from './ToolCard'
 import type { ToolItem } from './rows'
-import { BTN_DANGER, BTN_PRIMARY, BTN_QUIET, FOCUS } from './ui'
+import { BTN_DANGER, BTN_PRIMARY, BTN_QUIET, CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS } from './ui'
 
 /**
  * What the agent is waiting on the user for: permission to run a tool, an
@@ -19,6 +20,8 @@ import { BTN_DANGER, BTN_PRIMARY, BTN_QUIET, FOCUS } from './ui'
  * Keyboard: when a request arrives the card itself takes focus, not a button.
  * A request can land mid-keystroke, and an Enter meant for the composer must
  * never be the thing that approves a command. Tab then walks the controls.
+ * The question card's own shortcuts (digits, Enter) keep to the same rule: see
+ * `KEY_GRACE_MS`.
  */
 
 const INPUT = `allow-select w-full rounded-[7px] border border-line-2 bg-bg px-2.5 py-1.5 text-[12.5px] text-text-2 placeholder:text-faint focus:border-accent/50 ${FOCUS}`
@@ -28,7 +31,9 @@ function Shell({
   count,
   children,
   footer,
-  error
+  error,
+  refocusKey,
+  onKeyDown
 }: {
   title: string
   /** "2 of 3" when more than one request is waiting. */
@@ -36,6 +41,9 @@ function Shell({
   children: ReactNode
   footer: ReactNode
   error: string | null
+  /** When this changes the card takes focus back: the control that had it may be gone (a wizard's step). */
+  refocusKey?: number
+  onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void
 }): JSX.Element {
   const ref = useRef<HTMLElement>(null)
   const headingId = useId()
@@ -50,28 +58,44 @@ function Shell({
     if (!focused || focused === document.body || inChat) el.focus()
   }, [])
 
+  const lastKey = useRef(refocusKey)
+  useEffect(() => {
+    if (lastKey.current === refocusKey) return
+    lastKey.current = refocusKey
+    const el = ref.current
+    const focused = document.activeElement
+    // Only focus that was in the card, or that went nowhere when its control unmounted.
+    if (el && (!focused || focused === document.body || el.contains(focused))) el.focus()
+  }, [refocusKey])
+
   return (
-    <section
-      ref={ref}
-      tabIndex={-1}
-      aria-labelledby={headingId}
-      className="mx-3 mb-2 flex max-h-[min(58vh,560px)] max-w-[896px] flex-col rounded-card border border-amber/40 bg-panel outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
-    >
-      <header className="flex flex-none items-center gap-2 px-3 pb-1.5 pt-2.5">
-        <StatusDot status="needs_attention" />
-        <h3 id={headingId} className="m-0 min-w-0 flex-1 truncate text-[12.5px] font-semibold text-text">
-          {title}
-        </h3>
-        {count && <span className="flex-none font-mono text-[10.5px] text-faint">{count}</span>}
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-1">{children}</div>
-      {error && (
-        <p role="alert" className="m-0 px-3 pt-1 text-[11.5px] text-red-2">
-          {error}
-        </p>
-      )}
-      <footer className="flex flex-none flex-wrap items-center gap-2 px-3 pb-2.5 pt-2">{footer}</footer>
-    </section>
+    // Held to the transcript's measure, like the composer under it.
+    <div className={`mb-2 flex-none ${CHAT_UNDER_SCROLL}`}>
+      <div className={CHAT_COLUMN}>
+        <section
+          ref={ref}
+          tabIndex={-1}
+          aria-labelledby={headingId}
+          onKeyDown={onKeyDown}
+          className="flex max-h-[min(58vh,560px)] flex-col rounded-[14px] border border-amber/40 bg-panel outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
+        >
+          <header className="flex flex-none items-center gap-2 px-3.5 pb-1.5 pt-2.5">
+            <StatusDot status="needs_attention" />
+            <h3 id={headingId} className="m-0 min-w-0 flex-1 truncate text-[12.5px] font-semibold text-text">
+              {title}
+            </h3>
+            {count && <span className="flex-none font-mono text-[10.5px] text-faint">{count}</span>}
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-1">{children}</div>
+          {error && (
+            <p role="alert" className="m-0 px-3.5 pt-1 text-[11.5px] text-red-2">
+              {error}
+            </p>
+          )}
+          <footer className="flex flex-none flex-wrap items-center gap-2 px-3.5 pb-2.5 pt-2">{footer}</footer>
+        </section>
+      </div>
+    </div>
   )
 }
 
@@ -177,13 +201,62 @@ function answerFor(q: QuestionRequest['questions'][number], s: QuestionState): s
   return other || s.chosen[0] || ''
 }
 
+/**
+ * How long the question card ignores its own shortcuts after it appears, and
+ * after each key it ignored. A request can land while the user is typing to the
+ * agent, and the rest of that sentence (a "2", an Enter) must not answer it:
+ * the keys start to count once the typing has stopped.
+ */
+export const KEY_GRACE_MS = 400
+
+const OPTION_ROW = `flex cursor-pointer items-start gap-2.5 rounded-[9px] border border-line-2 px-2.5 py-1.5 hover:bg-hover has-[:checked]:border-accent/55 has-[:checked]:bg-accent/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/60`
+
+/** The digit that picks an option, shown at the end of its row. Not part of the option's name. */
+function KeyHint({ n }: { n: number }): JSX.Element | null {
+  if (n > 9) return null
+  return (
+    <kbd aria-hidden className="ml-auto mt-[2px] flex-none rounded-[4px] border border-line-2 px-1 font-mono text-[10px] leading-[14px] text-faint">
+      {n}
+    </kbd>
+  )
+}
+
+/**
+ * One question, or several as a wizard.
+ *
+ * Several questions are shown ONE AT A TIME: a strip of steps (each question's
+ * `header`), the current question under it, Back and Next. A long form to
+ * scroll is what this replaces. A step that has its answer is ticked and can be
+ * gone back to; picking an option of a single-choice question with the mouse
+ * moves on by itself. Nothing is sent until the user sends it: the answers
+ * still go to the agent all at once.
+ *
+ * Keys, with focus anywhere in the card but a text field: 1-9 pick the option
+ * with that number (the one after the last is "Something else"), Enter moves on
+ * once the step is answered and sends from the last one. Arrow keys in a radio
+ * group choose without moving on, since that is how the group is browsed.
+ */
 export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<QuestionRequest>): JSX.Element {
   const group = useId()
+  const total = req.questions.length
+  const wizard = total > 1
   const [state, setState] = useState<QuestionState[]>(() => req.questions.map(() => ({ chosen: [], other: '', otherOn: false })))
+  const [step, setStep] = useState(0)
   const patch = (i: number, next: Partial<QuestionState>): void =>
     setState((all) => all.map((s, k) => (k === i ? { ...s, ...next } : s)))
   const answers = req.questions.map((q, i) => answerFor(q, state[i]))
-  const complete = answers.every((a) => a !== '')
+  const firstOpen = answers.findIndex((a) => a === '')
+  const complete = firstOpen === -1
+  const last = step === total - 1
+  const answered = answers[step] !== ''
+
+  const otherRef = useRef<HTMLInputElement>(null)
+  /** The click now arriving came from the mouse, not from the arrow keys walking a radio group. */
+  const byMouse = useRef(false)
+  const quietUntil = useRef(0)
+  useEffect(() => {
+    quietUntil.current = performance.now() + KEY_GRACE_MS
+  }, [])
 
   const submit = (): void => {
     if (!complete || busy) return
@@ -194,93 +267,204 @@ export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<Qu
     onAnswer({ kind: 'question', answers: out })
   }
 
-  const optionRow = `flex cursor-pointer items-start gap-2.5 rounded-[7px] border border-line-2 px-2.5 py-1.5 hover:bg-hover has-[:checked]:border-accent/55 has-[:checked]:bg-accent/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/60`
+  /** Enter, and the Next button: on from an answered step, and out from the last one. */
+  const forward = (): void => {
+    if (busy || !answered) return
+    if (!last) setStep(step + 1)
+    else if (complete) submit()
+    // The last step, with an earlier answer since taken back: go to that one.
+    else setStep(firstOpen)
+  }
+
+  const choose = (i: number, label: string, moveOn: boolean): void => {
+    const q = req.questions[i]
+    const s = state[i]
+    if (q.multiSelect) {
+      patch(i, { chosen: s.chosen.includes(label) ? s.chosen.filter((c) => c !== label) : [...s.chosen, label] })
+      return
+    }
+    patch(i, { chosen: [label], otherOn: false })
+    if (moveOn && i < total - 1) setStep(i + 1)
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    byMouse.current = false
+    if (busy || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+    const target = e.target
+    // A text field has the keys to itself (its own Enter is handled where it is).
+    if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'text')) return
+    const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : 0
+    if (!digit && e.key !== 'Enter') return
+    const now = performance.now()
+    if (now < quietUntil.current) {
+      quietUntil.current = now + KEY_GRACE_MS
+      return
+    }
+    if (e.key === 'Enter') {
+      // On a button, Enter is that button's.
+      if (target instanceof HTMLButtonElement) return
+      e.preventDefault()
+      forward()
+      return
+    }
+    const options = req.questions[step].options
+    if (digit <= options.length) {
+      e.preventDefault()
+      choose(step, options[digit - 1].label, true)
+    } else if (digit === options.length + 1) {
+      e.preventDefault()
+      otherRef.current?.focus()
+    }
+  }
+
+  const q = req.questions[step]
+  const s = state[step]
+  const type = q.multiSelect ? 'checkbox' : 'radio'
 
   return (
     <Shell
-      title={req.questions.length === 1 ? 'The agent has a question' : `The agent has ${req.questions.length} questions`}
+      title={total === 1 ? 'The agent has a question' : `The agent has ${total} questions`}
       count={count}
       error={error}
+      refocusKey={step}
+      onKeyDown={onKeyDown}
       footer={
         <>
-          <button type="button" disabled={!complete || busy} onClick={submit} className={BTN_PRIMARY}>
-            {busy && <Spinner className="text-[11px]" />}
-            {req.questions.length === 1 ? 'Send answer' : 'Send answers'}
-          </button>
-          {!complete && <span className="text-[11px] text-faint">Answer {req.questions.length === 1 ? 'it' : 'each one'} to continue.</span>}
+          {wizard && (
+            <button type="button" disabled={busy || step === 0} onClick={() => setStep(step - 1)} className={BTN_QUIET}>
+              Back
+            </button>
+          )}
+          {wizard && !last && (
+            <button type="button" disabled={busy || !answered} onClick={forward} className={complete ? BTN_QUIET : BTN_PRIMARY}>
+              Next
+            </button>
+          )}
+          {/* Offered early once every step has its answer: going back to change one should not cost a walk to the end. */}
+          {(!wizard || last || complete) && (
+            <button type="button" disabled={!complete || busy} onClick={submit} className={BTN_PRIMARY}>
+              {busy && <Spinner className="text-[11px]" />}
+              {total === 1 ? 'Send answer' : 'Send answers'}
+            </button>
+          )}
+          {!complete && (!wizard || last) && (
+            <span className="text-[11px] text-faint">Answer {total === 1 ? 'it' : 'each one'} to continue.</span>
+          )}
         </>
       }
     >
-      <div className="flex flex-col gap-3">
-        {req.questions.map((q, i) => {
-          const s = state[i]
-          const type = q.multiSelect ? 'checkbox' : 'radio'
-          return (
-            <fieldset key={i} className="m-0 min-w-0 border-0 p-0">
-              <legend className="mb-1.5 p-0 text-[12.5px] leading-[1.45] text-text">
-                {q.header && (
-                  <span className="mr-2 rounded-chip bg-soft px-1.5 py-[1px] text-[10.5px] font-semibold text-text-3">{q.header}</span>
-                )}
-                <span className="allow-select">{q.question}</span>
-                {q.multiSelect && <span className="ml-2 text-[11px] text-faint">Choose any</span>}
-              </legend>
-              <div className="flex flex-col gap-1">
-                {q.options.map((o) => {
-                  const checked = s.chosen.includes(o.label)
-                  return (
-                    <label key={o.label} className={optionRow}>
-                      <input
-                        type={type}
-                        name={`${group}-${i}`}
-                        checked={checked}
-                        disabled={busy}
-                        onChange={() =>
-                          q.multiSelect
-                            ? patch(i, { chosen: checked ? s.chosen.filter((c) => c !== o.label) : [...s.chosen, o.label] })
-                            : patch(i, { chosen: [o.label], otherOn: false })
-                        }
-                        className="mt-[3px] flex-none accent-[var(--color-accent)] outline-none"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-[12.5px] font-medium text-text-2">{o.label}</span>
-                        {o.description && <span className="block text-[11.5px] leading-snug text-muted">{o.description}</span>}
-                      </span>
-                    </label>
-                  )
-                })}
-                <label className={optionRow}>
-                  <input
-                    type={type}
-                    name={`${group}-${i}`}
-                    checked={s.otherOn}
-                    disabled={busy}
-                    onChange={() => (q.multiSelect ? patch(i, { otherOn: !s.otherOn }) : patch(i, { otherOn: true, chosen: [] }))}
-                    aria-label="Something else"
-                    className="mt-[5px] flex-none accent-[var(--color-accent)] outline-none"
-                  />
-                  <input
-                    value={s.other}
-                    disabled={busy}
-                    onChange={(e) =>
-                      // Typing here IS choosing it.
-                      patch(i, q.multiSelect ? { other: e.target.value, otherOn: true } : { other: e.target.value, otherOn: true, chosen: [] })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        submit()
-                      }
-                    }}
-                    placeholder="Something else…"
-                    aria-label={`Your own answer to: ${q.question}`}
-                    className="allow-select min-w-0 flex-1 bg-transparent py-[1px] text-[12.5px] text-text-2 outline-none placeholder:text-faint"
-                  />
-                </label>
-              </div>
-            </fieldset>
-          )
-        })}
-      </div>
+      {wizard && (
+        <nav aria-label="Questions" className="mb-2.5 flex items-center gap-2">
+          <ol className="m-0 flex min-w-0 flex-1 list-none flex-wrap items-center gap-1 p-0">
+            {req.questions.map((each, i) => {
+              const done = answers[i] !== ''
+              const current = i === step
+              // A step can be gone to once it has an answer, or when it is the next one that needs one.
+              const reachable = done || current || i === firstOpen
+              return (
+                <li key={i} className="flex min-w-0">
+                  <button
+                    type="button"
+                    disabled={busy || !reachable}
+                    aria-current={current ? 'step' : undefined}
+                    aria-label={`Question ${i + 1}${each.header ? `: ${each.header}` : ''}${done ? ', answered' : ''}`}
+                    onClick={() => setStep(i)}
+                    className={`flex h-6 min-w-0 items-center gap-1.5 rounded-full border pl-[3px] text-[11.5px] font-semibold disabled:cursor-default ${
+                      each.header ? 'pr-2.5' : 'pr-[3px]'
+                    } ${
+                      current
+                        ? 'border-accent/55 bg-accent/10 text-text'
+                        : done
+                          ? 'border-transparent text-text-3 hover:bg-hover hover:text-text'
+                          : 'border-transparent text-faint enabled:hover:bg-hover enabled:hover:text-text-3'
+                    } ${FOCUS}`}
+                  >
+                    <span
+                      className={`flex size-[16px] flex-none items-center justify-center rounded-full font-mono text-[10px] ${
+                        done ? 'bg-green/15 text-green' : current ? 'bg-accent text-on-accent' : 'border border-line-strong'
+                      }`}
+                    >
+                      {done ? <Check size={10} strokeWidth={3} /> : i + 1}
+                    </span>
+                    {each.header && <span className="truncate">{each.header}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+          <span className="flex-none font-mono text-[10.5px] text-faint">
+            {step + 1} of {total}
+          </span>
+        </nav>
+      )}
+      {/* Keyed by step: each question gets its own controls, not the last one's with new labels. */}
+      <fieldset key={step} className="m-0 min-w-0 border-0 p-0">
+        <legend className="mb-1.5 p-0 text-[12.5px] leading-[1.45] text-text">
+          {!wizard && q.header && (
+            <span className="mr-2 rounded-chip bg-soft px-1.5 py-[1px] text-[10.5px] font-semibold text-text-3">{q.header}</span>
+          )}
+          <span className="allow-select">{q.question}</span>
+          {q.multiSelect && <span className="ml-2 text-[11px] text-faint">Choose any</span>}
+        </legend>
+        <div className="flex flex-col gap-1">
+          {q.options.map((o, k) => {
+            const checked = s.chosen.includes(o.label)
+            return (
+              <label key={o.label} className={OPTION_ROW} onMouseDown={() => (byMouse.current = true)}>
+                <input
+                  type={type}
+                  name={`${group}-${step}`}
+                  checked={checked}
+                  disabled={busy}
+                  onChange={() => choose(step, o.label, false)}
+                  onClick={() => {
+                    // A real click moves on, also on the option already chosen (no change fires for that one).
+                    if (!byMouse.current) return
+                    byMouse.current = false
+                    if (!q.multiSelect) choose(step, o.label, true)
+                  }}
+                  className="mt-[3px] flex-none accent-[var(--color-accent)] outline-none"
+                />
+                <span className="min-w-0">
+                  <span className="block text-[12.5px] font-medium text-text-2">{o.label}</span>
+                  {o.description && <span className="block text-[11.5px] leading-snug text-muted">{o.description}</span>}
+                </span>
+                <KeyHint n={k + 1} />
+              </label>
+            )
+          })}
+          <label className={OPTION_ROW}>
+            <input
+              type={type}
+              name={`${group}-${step}`}
+              checked={s.otherOn}
+              disabled={busy}
+              onChange={() => (q.multiSelect ? patch(step, { otherOn: !s.otherOn }) : patch(step, { otherOn: true, chosen: [] }))}
+              aria-label="Something else"
+              className="mt-[5px] flex-none accent-[var(--color-accent)] outline-none"
+            />
+            <input
+              ref={otherRef}
+              value={s.other}
+              disabled={busy}
+              onChange={(e) =>
+                // Typing here IS choosing it. (It never moves the wizard on: that is Enter's job.)
+                patch(step, q.multiSelect ? { other: e.target.value, otherOn: true } : { other: e.target.value, otherOn: true, chosen: [] })
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  forward()
+                }
+              }}
+              placeholder="Something else…"
+              aria-label={`Your own answer to: ${q.question}`}
+              className="allow-select min-w-0 flex-1 bg-transparent py-[1px] text-[12.5px] text-text-2 outline-none placeholder:text-faint"
+            />
+            <KeyHint n={q.options.length + 1} />
+          </label>
+        </div>
+      </fieldset>
     </Shell>
   )
 }

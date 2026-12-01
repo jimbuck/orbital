@@ -1,7 +1,7 @@
 /**
  * Styles the chat needs that utilities cannot express: the typography of
- * injected markdown (there are no elements to hang classes on), the
- * `::highlight()` pseudo-elements find paints with, and the ledger's thread.
+ * injected markdown (there are no elements to hang classes on) and the
+ * `::highlight()` pseudo-elements find paints with.
  *
  * Registered once, at runtime, the way lib/theme installs the theme sheet.
  * Every colour is a theme token, so all of it follows the theme and the
@@ -160,21 +160,6 @@ const CSS_TEXT = `
   100% { background-color: transparent; }
 }
 .chat-row-flash { animation: chatRowFlash 1.2s ease-out; }
-
-/* ---- The work ledger's thread -------------------------------------------- */
-/* One hairline down the gutter that every row's glyph sits on, like the rail
-   of the commit graph: the agent's steps read as one run, not a stack of cards. */
-.chat-ledger { position: relative; }
-.chat-ledger::before {
-  content: '';
-  position: absolute;
-  left: 8.5px;
-  top: 12px;
-  bottom: 12px;
-  width: 1px;
-  background: var(--color-line-strong);
-}
-.chat-ledger-node { position: relative; z-index: 1; background: var(--color-pane); }
 `
 
 const STYLE_ID = 'orbital-chat-styles'

@@ -15,7 +15,7 @@ import { useChat, type ChatTurn } from '@renderer/lib/chatStore'
 import { Spinner } from '@renderer/lib/status'
 import { renderBlock, type BlockContext } from './Blocks'
 import { blockItemIds, buildBlocks, reconcile, type Block } from './rows'
-import { FOCUS, ForcedOpenContext } from './ui'
+import { CHAT_COLUMN, CHAT_SCROLL_GUTTER, FOCUS, ForcedOpenContext } from './ui'
 
 /**
  * The scrolling transcript.
@@ -90,7 +90,7 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
   if (!turn) return null
   if (turn.state === 'running') {
     return (
-      <div className="flex min-h-[24px] items-center gap-2 pl-[4px] text-[11.5px]">
+      <div className="flex min-h-[24px] items-center gap-2 pl-[2px] text-[11.5px]">
         {waiting ? (
           <>
             <span className="relative mx-[1px] inline-block size-[8px] flex-none rounded-full bg-amber" />
@@ -108,7 +108,7 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
   }
   if (turn.state === 'error') {
     return (
-      <div role="alert" className="ml-[26px] rounded-[7px] border border-red/25 bg-red/[0.07] px-2.5 py-1.5 text-[12px] leading-[1.5] text-red-2">
+      <div role="alert" className="w-fit max-w-full rounded-btn border border-red/25 bg-red/[0.07] px-2.5 py-1.5 text-[12px] leading-[1.5] text-red-2">
         <span className="font-semibold">The turn failed.</span> <span className="allow-select">{turn.error ?? 'No reason was given.'}</span>
       </div>
     )
@@ -124,7 +124,7 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
   // A turn that ended cleanly with nothing known about it needs no epitaph.
   if (turn.state === 'done' && parts.length === 0) return null
   return (
-    <div className="flex min-h-[20px] items-center gap-2 pl-[26px] font-mono text-[10.5px] text-faint">
+    <div className="flex min-h-[20px] items-center gap-2 font-mono text-[10.5px] text-faint">
       <span className={turn.state === 'interrupted' ? 'font-sans text-[11.5px] font-semibold text-amber-2' : ''}>
         {turn.state === 'interrupted' ? 'Stopped' : 'Done'}
       </span>
@@ -326,9 +326,9 @@ export const Conversation = forwardRef<
         onKeyDown={(e) => {
           if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') letGo()
         }}
-        className="h-full overflow-y-auto overflow-x-hidden outline-none [overflow-anchor:none]"
+        className={`h-full overflow-y-auto overflow-x-hidden outline-none [overflow-anchor:none] ${CHAT_SCROLL_GUTTER}`}
       >
-        <div ref={contentRef} className="flex max-w-[920px] flex-col gap-2.5 px-4 pb-5 pt-4">
+        <div ref={contentRef} className={`flex flex-col gap-3 pb-6 pt-4 ${CHAT_COLUMN}`}>
           {blocks.length === 0 && !running ? (
             empty
           ) : (

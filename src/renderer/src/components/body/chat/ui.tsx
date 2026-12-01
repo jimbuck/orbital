@@ -6,6 +6,21 @@ import type { ChatImage } from '@shared/chat'
 
 export const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
+/**
+ * The measure the transcript, the request dock and the composer share, so
+ * their edges line up: the pane's whole width inside a gutter that grows with
+ * it. The cap only bites on a very wide monitor, where a line of prose would
+ * otherwise run too long to follow back.
+ */
+export const CHAT_COLUMN = 'mx-auto w-full max-w-[1600px] px-2 @[760px]:px-4 @[1180px]:px-6'
+/**
+ * The transcript keeps room for its scrollbar on both sides whether or not it
+ * is showing (`scrollbar-gutter: stable both-edges`), so nothing shifts when a
+ * reply first overflows. What sits under it gives up the same 8px a side.
+ */
+export const CHAT_SCROLL_GUTTER = '[scrollbar-gutter:stable_both-edges]'
+export const CHAT_UNDER_SCROLL = 'px-2'
+
 export const ICON_BTN = `flex size-6 flex-none items-center justify-center rounded-[6px] text-muted hover:bg-hover hover:text-text disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted ${FOCUS}`
 
 /** A card's main action. */
@@ -171,7 +186,16 @@ export function imageDataUrl(image: ChatImage): string | null {
  * Used for what a tool returned (a screenshot, an image file it read) and for
  * what the user attached to a message.
  */
-export function ImageStrip({ images, size = 64 }: { images: ChatImage[]; size?: number }): JSX.Element | null {
+export function ImageStrip({
+  images,
+  size = 64,
+  align = 'start'
+}: {
+  images: ChatImage[]
+  size?: number
+  /** Which edge the thumbnails gather at: `end` for what the user attached, which sits with their message. */
+  align?: 'start' | 'end'
+}): JSX.Element | null {
   const [shown, setShown] = useState<number | null>(null)
   const urls = images.map(imageDataUrl)
   const shownUrl = shown !== null ? urls[shown] : null
@@ -190,7 +214,7 @@ export function ImageStrip({ images, size = 64 }: { images: ChatImage[]; size?: 
 
   if (!urls.some(Boolean)) return null
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className={`flex flex-wrap gap-1.5 ${align === 'end' ? 'justify-end' : ''}`}>
       {urls.map((url, i) =>
         url ? (
           <button
@@ -198,7 +222,7 @@ export function ImageStrip({ images, size = 64 }: { images: ChatImage[]; size?: 
             type="button"
             onClick={() => setShown(i)}
             aria-label={`View image${images[i].name ? ` ${images[i].name}` : ` ${i + 1}`}`}
-            className={`overflow-hidden rounded-[6px] border border-line-2 bg-bg hover:border-line-strong ${FOCUS}`}
+            className={`overflow-hidden rounded-[8px] border border-line-2 bg-bg hover:border-line-strong ${FOCUS}`}
           >
             <img src={url} alt={images[i].name ?? ''} style={{ height: size }} className="block w-auto max-w-[220px] object-cover" />
           </button>
