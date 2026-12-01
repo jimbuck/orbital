@@ -9,6 +9,7 @@
  */
 
 import type { ThemeId } from './themes'
+import type { AgentStart } from './agent-start'
 
 /* ============================================================================
  * Domain enums
@@ -967,6 +968,8 @@ export interface CreateWorktreeOptions {
   worktree?: boolean
   /** base ref the new branch/worktree forks from (defaults to HEAD). */
   baseRef?: string
+  /** Start an agent in the new Worktree once it exists. */
+  agent?: AgentStart
 }
 
 export interface RemoveWorktreeOptions {

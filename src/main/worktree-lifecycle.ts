@@ -17,7 +17,9 @@ import { scheduleProjectPointers } from './services/project-pointers'
 import { logger } from './services/logger'
 import { getSettings } from './services/settings'
 import { prefixedBranch } from '@shared/worktree-branch'
-import { killWorktreeTerminals, releaseTabRuntime } from './tabs'
+import { createTabInWorktree, killWorktreeTerminals, releaseTabRuntime } from './tabs'
+import { agentTabConfig } from './agent-tab'
+import type { AgentStart } from '@shared/agent-start'
 import { forgetTabs } from './status'
 
 /**
@@ -44,6 +46,8 @@ export interface CreateWorktreeInput {
   baseRef?: string
   /** The task this Worktree is started from. */
   taskId?: string
+  /** Start an agent in the new Worktree's first pane, optionally with a prompt. */
+  agent?: AgentStart
 }
 
 /**
@@ -64,6 +68,9 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<Worktr
   if (task && task.projectId !== repo.projectId) {
     throw new Error(`task #${task.seq} is not in the project of repo ${repo.name}`)
   }
+  // Resolved before the checkout exists: an agent that can't be started
+  // refuses the whole request instead of leaving an empty Worktree behind.
+  const agentConfig = input.agent ? agentTabConfig(repo.id, input.agent) : undefined
 
   const name = input.name?.trim() || task?.title
   // A branch that was asked for by name is used as asked. One nobody named is
@@ -91,6 +98,19 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<Worktr
   }
   runtime.gitWatcher.watch(created.path)
   beginWorktreeSetup(created, repo.repoPath)
+  if (agentConfig) {
+    // The env files are in by now (createLinkedWorktree syncs them before it
+    // returns), so the agent starts with the repo's config. A failure here
+    // leaves the Worktree as it is: it exists, and the agent can be opened by hand.
+    try {
+      createTabInWorktree(created.id, null, 'agent', agentConfig)
+    } catch (err) {
+      logger.error('could not start the agent in a new worktree', {
+        worktree: created.name,
+        message: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
   announce()
   return tables.worktrees.get(created.id) ?? created
 }

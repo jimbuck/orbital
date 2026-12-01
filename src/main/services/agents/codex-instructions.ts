@@ -57,8 +57,10 @@ variable is NOT set, ignore this section — the CLI has no cockpit to reach.
   to this repo, and task commands to this project, unless you pass \`--repo <name|id>\`,
   which is the explicit opt-in to read or write a sibling's tasks and worktrees.
 - Work that spans repos is planned in the project session, then handed out:
-  \`orbital worktree new --repo <r> --task <n>\`, then
-  \`orbital tab new agent --repo <r> --worktree <name> --prompt "<what to do>"\`.
+  \`orbital worktree new --repo <r> --task <n> --agent\` opens a worktree with an
+  agent already on the task (\`--prompt "<what to do>"\` to say it yourself);
+  \`orbital tab new agent --repo <r> --worktree <name> --prompt "<what to do>"\`
+  starts one in a worktree that already exists.
 - \`orbital server add <port>\` when you start a dev server, \`orbital server remove <port>\`
   when you stop it, so the human can open it in one click.
 

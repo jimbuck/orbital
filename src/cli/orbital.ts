@@ -32,6 +32,7 @@ Usage:
   orbital repos
   orbital worktrees [--repo <name|id>]
   orbital worktree new [--worktree <branch>] [--existing-branch <branch>] [--base <ref>] [--task <number>] [--repo <name|id>] [name]
+                       [--agent] [--profile <name>] [--prompt "<text>"]
   orbital worktree sync
   orbital tab new <terminal|browser|editor|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
   orbital tab new agent [profile] --prompt "<text>" [--repo <name|id>] [--worktree <name|branch>]
@@ -40,6 +41,7 @@ Usage:
   orbital task show <number|id> [--repo <name|id>]
   orbital task update <number|id> [--status <draft|todo|in-progress|ready-for-review|done>] [--title <text>] [--description <text>] [--tags <a,b,c>] [--repo <name|id> | --no-repo]
   orbital task start <number|id> [--worktree <branch>] [--base <ref>] [--repo <name|id>] [name]
+                     [--agent] [--profile <name>] [--prompt "<text>"]
   orbital task done <number|id> [--repo <name|id>]
   orbital task archive <number|id> [--repo <name|id>]      (alias: task delete)
   orbital task unarchive <number|id> [--repo <name|id>]
@@ -68,6 +70,13 @@ Options:
                the whole project's from the project session.
   --worktree   on \`tab new\`: open the tab in that worktree (name, branch or id) instead.
   --prompt     on \`tab new agent\`: start the agent with this prompt (first launch only).
+               On \`worktree new\` / \`task start\`: start an agent in the new worktree
+               with this prompt.
+  --agent      on \`worktree new\` / \`task start\`: start an agent in the new worktree,
+               in one step. From a task it opens on the task (title, description,
+               how to hand it back) unless --prompt says otherwise.
+  --profile    on \`worktree new\` / \`task start\`: which configured agent to start
+               (implies --agent). Without it the repo's default runs.
   --rail       on \`folder\` commands: work with the rail's own folders, the ones that
                hold projects, instead of the folders among this project's repos. The
                rows \`folder move\` takes are then projects.
@@ -98,6 +107,9 @@ Examples:
   orbital task list --all-repos
   orbital task start 12
   orbital task start 14 --repo api
+  orbital task start 12 --agent
+  orbital worktree new "Health check" --prompt "Add the /health endpoint, then run the tests"
+  orbital worktree new --repo api --task 14 --profile "Claude (work)"
   orbital task done 12
   orbital task archive 12
   orbital server add 5173
@@ -138,7 +150,7 @@ interface ParsedArgs {
  * Flags that never take a value, so the token after one stays a positional:
  * `task add --no-repo "Title"` must not read "Title" as the flag's value.
  */
-const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top'])
+const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent'])
 
 /**
  * Split tokens into positionals and `--flag value` / `--flag=value` pairs.
@@ -233,6 +245,14 @@ function worktreeNewRequest(tokens: string[], taskId?: string): ControlRequest {
   const task = taskId ?? flags.task
   if (task) args.task = task
   if (positionals[0]) args.name = positionals[0]
+  // Start an agent in it: `--agent` alone, or implied by naming its profile
+  // or its prompt. Each of those flags present without a value is a mistake.
+  if ('agent' in flags) args.agent = true
+  for (const name of ['profile', 'prompt'] as const) {
+    if (!(name in flags)) continue
+    if (!flags[name]) usageError()
+    args[name] = flags[name]
+  }
   withRepo(args, flags)
   return request('worktree-new', args)
 }
@@ -669,9 +689,11 @@ function confirmation(req: ControlRequest, data: unknown): string {
       const name = d.name ?? req.args.name
       const branch = d.branch ?? req.args.worktree
       const task = (d.task ?? null) as { seq?: number } | null
+      const agent = (d.agent ?? null) as { prompted?: boolean } | null
       return (
         `worktree created${inn}${name ? `: ${String(name)}` : ''}${branch ? ` (${String(branch)})` : ''}` +
-        (task ? ` — task #${task.seq} started here` : '')
+        (task ? ` — task #${task.seq} started here` : '') +
+        (agent ? `, agent started${agent.prompted ? ' on its prompt' : ''}` : '')
       )
     }
     case 'worktree-sync': {

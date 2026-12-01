@@ -249,6 +249,37 @@ describe('NewWorktree — a task with no repo', () => {
     expect(createWorktree.mock.calls[0][1].taskId).toBe('t1')
   })
 
+  it("starts the repo's agent on the task by default, with the prompt editable", async () => {
+    seedProject()
+    useStore.setState({ modalData: { task: { ...untagged, repoId: 'api' } } } as unknown as Parameters<
+      typeof useStore.setState
+    >[0])
+    render(<NewWorktree />)
+    await waitFor(() => expect(listBranches).toHaveBeenCalledWith('api'))
+    expect((screen.getByRole('checkbox', { name: /Start an agent/ }) as HTMLInputElement).checked).toBe(true)
+    const prompt = screen.getByLabelText('Agent prompt') as HTMLTextAreaElement
+    expect(prompt.value).toMatch(/^Work on task #397: One lint config/)
+
+    fireEvent.change(prompt, { target: { value: 'Just the eslint part' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Worktree' }))
+    await waitFor(() => expect(createWorktree).toHaveBeenCalledTimes(1))
+    expect(createWorktree.mock.calls[0][1].agent).toEqual({ prompt: 'Just the eslint part' })
+  })
+
+  it('sends no agent when the box is unticked', async () => {
+    seedProject()
+    useStore.setState({ modalData: { task: { ...untagged, repoId: 'api' } } } as unknown as Parameters<
+      typeof useStore.setState
+    >[0])
+    render(<NewWorktree />)
+    await waitFor(() => expect(listBranches).toHaveBeenCalledWith('api'))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Start an agent/ }))
+    expect(screen.queryByLabelText('Agent prompt')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Worktree' }))
+    await waitFor(() => expect(createWorktree).toHaveBeenCalledTimes(1))
+    expect(createWorktree.mock.calls[0][1].agent).toBeUndefined()
+  })
+
   it("goes straight to the task's repo when it has one", async () => {
     seedProject()
     useStore.setState({ modalData: { task: { ...untagged, repoId: 'api' } } } as unknown as Parameters<

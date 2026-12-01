@@ -1,8 +1,6 @@
 import {
   normalizeStatus,
   normalizeTaskStatus,
-  findAgentConfig,
-  resolveAgentRef,
   type TabType,
   type TabConfig,
   type TaskStatus,
@@ -14,13 +12,13 @@ import {
   type ControlRequest,
   type ControlResponse
 } from '@shared/types'
+import { taskAgentPrompt } from '@shared/agent-start'
 import { runtime, tables } from '../runtime'
-import { getSettings } from '../services/settings'
 import { logger } from '../services/logger'
 import { updater } from '../services/updater'
 import { recordAgentSession } from '../services/agents/launch'
-import { getProvider } from '../services/agents/provider'
 import { loadProjectMap } from '../services/project-map'
+import { agentTabConfig } from '../agent-tab'
 import { createTabInWorktree } from '../tabs'
 import { createWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from './folders'
@@ -246,14 +244,22 @@ const handlers: Record<ControlCommand, Handler> = {
     if (!repoId) return { ok: false, error: noRepoError(req) }
     const repo = tables.repos.get(repoId)
     if (!repo) return { ok: false, error: 'repo not found' }
+    // `--agent`, `--profile` or `--prompt` start an agent in the new worktree.
+    // Started from a task with no prompt of its own, it opens on the task.
+    const profile = req.args.profile !== undefined ? String(req.args.profile).trim() : ''
+    const given = req.args.prompt !== undefined ? String(req.args.prompt).trim() : ''
+    const wantsAgent = flag(req.args.agent) || !!profile || !!given
+    const prompt = given || (task ? taskAgentPrompt(task) : '')
     const worktree = await createWorktree({
       repoId: repo.id,
       branch: req.args.worktree !== undefined ? String(req.args.worktree) : undefined,
       existingBranch: req.args.existingBranch ? String(req.args.existingBranch) : undefined,
       name: req.args.name ? String(req.args.name) : undefined,
       baseRef: req.args.base ? String(req.args.base) : undefined,
-      taskId: task?.id
+      taskId: task?.id,
+      agent: wantsAgent ? { agent: profile || undefined, prompt: prompt || undefined } : undefined
     })
+    const agentTab = worktree.panes.flatMap((p) => p.tabs).find((t) => t.type === 'agent')
     return {
       ok: true,
       data: {
@@ -262,7 +268,8 @@ const handlers: Record<ControlCommand, Handler> = {
         branch: worktree.branch,
         path: worktree.path,
         task: task ? { seq: task.seq, title: task.title } : null,
-        repo: repo.name
+        repo: repo.name,
+        agent: agentTab ? { tabId: agentTab.id, prompted: !!prompt } : null
       }
     }
   },
@@ -292,30 +299,9 @@ const handlers: Record<ControlCommand, Handler> = {
       return { worktree: wt?.name, repo: wt?.repoId ? tables.repos.get(wt.repoId)?.name : undefined }
     }
     if (type === 'agent') {
-      // The argument names a configured profile — its id, its name (as typed
-      // in Settings, case-insensitively), or a provider id. Without one the
-      // target repo's default runs.
-      const agents = getSettings().agents
-      let agentId: string | undefined
-      if (arg) {
-        const agent =
-          findAgentConfig(agents, arg) ?? agents.find((a) => a.name.toLowerCase() === arg.toLowerCase())
-        if (!agent) {
-          return { ok: false, error: `no agent '${arg}' is configured (try: ${agents.map((a) => a.name).join(', ')})` }
-        }
-        agentId = agent.id
-      }
-      if (prompt) {
-        const wt = tables.worktrees.get(worktreeId)
-        const repo = wt?.repoId ? tables.repos.get(wt.repoId) : undefined
-        const provider = getProvider(resolveAgentRef(agents, agentId, undefined, repo?.defaultAgentId ?? 'claude')?.provider)
-        if (!provider.acceptsPrompt) {
-          return { ok: false, error: `${provider.displayName} cannot be started with a prompt; open it without --prompt` }
-        }
-      }
-      const config: TabConfig = {}
-      if (agentId) config.agentId = agentId
-      if (prompt) config.agentPrompt = prompt
+      // The argument names a configured profile; without one the target
+      // repo's default runs.
+      const config = agentTabConfig(tables.worktrees.get(worktreeId)?.repoId ?? null, { agent: arg, prompt })
       const tab = createTabInWorktree(worktreeId, null, type, config)
       runtime.broadcastState()
       return { ok: true, data: { id: tab.id, type: tab.type, ...where() } }

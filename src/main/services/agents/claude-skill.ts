@@ -165,6 +165,8 @@ orbital worktree new --existing-branch origin/pr-42 # check an existing branch o
 orbital worktree new --worktree feat/x --base main  # fork the new branch from a ref other than HEAD
 orbital task start 12                               # worktree from task #12, branch named after it, task linked
 orbital task start 14 --repo api                    # a task filed under no repo needs --repo
+orbital task start 12 --agent                       # ...and start an agent in it, opening on the task
+orbital worktree new "Health check" --prompt "Add /health, then run the tests"   # new worktree + agent, one step
 orbital worktree sync                               # copy the root checkout's env files into this worktree again
 \`\`\`
 
@@ -175,6 +177,12 @@ checkout's copies have changed, \`orbital worktree sync\` copies them again
 cockpit's play button: it creates the worktree in the task's repo, links the
 task to it, and moves the task to \`in-progress\`. A task filed under no repo
 needs \`--repo\` to say where; starting it files it under that repo.
+
+\`--agent\`, \`--profile <name>\` or \`--prompt "<text>"\` on \`worktree new\` or
+\`task start\` also starts an agent in the new worktree, so handing off a piece of
+work is one command. From a task with no \`--prompt\`, the agent opens on the task
+(title, description, and how to hand it back). Without \`--profile\` the repo's
+default agent runs.
 
 ## Other repos
 
@@ -201,8 +209,8 @@ root folder when it has no home) is where to plan work that spans them. From the
 
 \`\`\`sh
 orbital project                                                    # pick the repos the work touches
-orbital worktree new --repo api --task 12 --worktree feat/health   # api's part, on its own branch, linked to task #12
-orbital tab new agent --repo api --worktree feat/health --prompt "Do task #12, then run the tests"
+orbital worktree new --repo api --task 12 --agent                  # api's part: its own worktree, linked to task #12, an agent on it
+orbital tab new agent --repo api --worktree feat/health --prompt "Do task #12, then run the tests"   # an agent in a worktree that exists
 orbital task add "Use the new endpoint" --repo web                 # file what is not started yet
 orbital task add "Agree the API shape"                             # no --repo: work for the whole project
 \`\`\`

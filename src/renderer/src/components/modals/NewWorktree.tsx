@@ -13,6 +13,7 @@ import {
 } from '@renderer/lib/taskScope'
 import type { Repo, Task, BranchInfo } from '@shared/types'
 import { branchSlug, prefixedBranch } from '@shared/worktree-branch'
+import { taskAgentPrompt } from '@shared/agent-start'
 import { useSetting } from '@renderer/lib/settings'
 import { ModalShell, primaryBtn, ghostBtn, inputBase, fieldLabel } from './ModalRoot'
 import { SegmentedControl, type SegmentedOption } from '../SegmentedControl'
@@ -93,6 +94,12 @@ export default function NewWorktree(): React.JSX.Element {
   const [existingBranch, setExistingBranch] = useState('')
   const [baseRef, setBaseRef] = useState('') // '' => HEAD
   const [linkedTaskId, setLinkedTaskId] = useState(prefill?.id ?? '')
+  // Start the repo's agent in it straight away. On by default from a task's
+  // play button: starting a task means putting someone to work on it.
+  const [startAgent, setStartAgent] = useState(!!prefill)
+  // The agent's opening prompt follows the linked task until it is hand-edited.
+  const [prompt, setPrompt] = useState(prefill ? taskAgentPrompt(prefill) : '')
+  const [promptTouched, setPromptTouched] = useState(false)
   const [info, setInfo] = useState<BranchInfo>({ branches: [], remotes: [], head: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -148,6 +155,7 @@ export default function NewWorktree(): React.JSX.Element {
     setLinkedTaskId(taskId)
     const task = [...linkable.tagged, ...linkable.untagged].find((t) => t.id === taskId)
     if (task && !name.trim()) onName(task.title)
+    if (!promptTouched) setPrompt(task ? taskAgentPrompt(task) : '')
   }
 
   // Picking a branch defaults the name from it (sans remote prefix) when empty.
@@ -175,7 +183,8 @@ export default function NewWorktree(): React.JSX.Element {
         name: name.trim() || (mode === 'new' ? trimmedBranch : trimmedBranch.replace(/^[^/]+\//, '')),
         worktree: true,
         baseRef: mode === 'new' ? baseRef || undefined : undefined,
-        taskId: linkedTaskId || undefined
+        taskId: linkedTaskId || undefined,
+        agent: startAgent ? { prompt: prompt.trim() || undefined } : undefined
       })
       setActiveWorktree(worktree.id)
       closeModal()
@@ -369,6 +378,30 @@ export default function NewWorktree(): React.JSX.Element {
                 ))}
             </Select>
           </>
+        )}
+
+        <label className="mt-4 flex cursor-pointer items-center gap-2 text-[12px] text-text-2">
+          <input
+            type="checkbox"
+            checked={startAgent}
+            onChange={(e) => setStartAgent(e.target.checked)}
+            className="size-3 accent-accent"
+          />
+          Start an agent in it <span className="text-faint">· the repo's default agent</span>
+        </label>
+        {startAgent && (
+          <textarea
+            id="nf-prompt"
+            aria-label="Agent prompt"
+            value={prompt}
+            rows={4}
+            onChange={(e) => {
+              setPrompt(e.target.value)
+              setPromptTouched(true)
+            }}
+            placeholder="What should it work on? Leave empty to start it on a blank prompt."
+            className={`mt-1.5 min-h-[88px] resize-y leading-snug ${inputBase}`}
+          />
         )}
 
         <div className="mt-4 flex items-center gap-2.5 rounded-btn border border-green/20 bg-green/[0.06] px-3 py-2.5">

@@ -36,7 +36,14 @@ const createTabInWorktree = vi.fn((worktreeId: string, _pane: string | null, typ
   config
 }))
 vi.mock('../tabs', () => ({ createTabInWorktree }))
-vi.mock('../worktree-lifecycle', () => ({}))
+const createWorktree = vi.fn(async (input: { repoId: string; agent?: unknown }) => ({
+  id: 'wt-new',
+  name: 'new',
+  branch: 'feature/new',
+  path: 'C:/wt-new',
+  panes: input.agent ? [{ tabs: [{ id: 'tab-agent', type: 'agent' }] }] : [{ tabs: [] }]
+}))
+vi.mock('../worktree-lifecycle', () => ({ createWorktree }))
 vi.mock('../status', () => ({}))
 
 const { handleControl } = await import('./dispatch')
@@ -303,6 +310,29 @@ describe('projects', () => {
       const res = await handleControl({ cmd: 'worktree-new', worktreeId: folder.id, args: { task: String(t.seq) } })
       expect(res.ok).toBe(false)
       expect(res.error).toContain(`task #${t.seq} has no repo, so say where to start it: pass --repo <name|id>`)
+    })
+
+    it('worktree new starts an agent only when asked, and from a task opens it on the task', async () => {
+      const { api, apiLinked } = platform()
+      createWorktree.mockClear()
+      const t = await add(apiLinked.id, { title: 'Add /health', description: 'Return 200 and the version.' })
+
+      const plain = await handleControl({ cmd: 'worktree-new', worktreeId: apiLinked.id, args: { task: String(t.seq) } })
+      expect(plain).toMatchObject({ ok: true, data: { agent: null } })
+      expect(createWorktree.mock.calls[0][0].agent).toBeUndefined()
+
+      const onTask = await handleControl({ cmd: 'worktree-new', worktreeId: apiLinked.id, args: { task: String(t.seq), agent: true } })
+      expect(onTask).toMatchObject({ ok: true, data: { agent: { tabId: 'tab-agent', prompted: true } } })
+      expect(createWorktree.mock.calls[1][0]).toMatchObject({ repoId: api.id, taskId: t.id })
+      const prompt = (createWorktree.mock.calls[1][0].agent as { prompt: string }).prompt
+      expect(prompt).toContain(`Work on task #${t.seq}: Add /health`)
+      expect(prompt).toContain('Return 200 and the version.')
+
+      // An explicit prompt wins over the task's, and --profile alone implies --agent.
+      await handleControl({ cmd: 'worktree-new', worktreeId: apiLinked.id, args: { task: String(t.seq), prompt: 'Only the route' } })
+      expect(createWorktree.mock.calls[2][0].agent).toEqual({ agent: undefined, prompt: 'Only the route' })
+      await handleControl({ cmd: 'worktree-new', worktreeId: apiLinked.id, args: { profile: 'Claude', repo: 'api' } })
+      expect(createWorktree.mock.calls[3][0].agent).toEqual({ agent: 'Claude', prompt: undefined })
     })
 
     it('worktree new without a task still needs a repo in the folder session', async () => {

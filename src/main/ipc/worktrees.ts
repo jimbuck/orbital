@@ -15,7 +15,8 @@ export function register(): void {
       existingBranch: opts.existingBranch,
       name: opts.name,
       baseRef: opts.baseRef,
-      taskId: opts.taskId
+      taskId: opts.taskId,
+      agent: opts.agent
     })
   )
 
