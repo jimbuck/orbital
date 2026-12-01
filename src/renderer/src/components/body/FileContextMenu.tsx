@@ -18,11 +18,11 @@ import { ContextMenu, MenuConfirm, MenuItem, MenuPrompt, type MenuPos } from '..
 import { fileManagerName } from '@renderer/lib/platform'
 
 /**
- * What a completed operation did, handed back to the editor tab so it can
- * refresh the tree AND keep the open file honest — a renamed file has to be
+ * What a completed operation did, handed back to the files panel so it can
+ * refresh the tree AND keep the open file tabs honest — a renamed file has to be
  * followed to its new path, a deleted one has to stop being displayed as if it
- * were still there. The menu deliberately doesn't reach into the editor's
- * selection state itself; it reports, the owner reacts.
+ * were still there. The menu deliberately doesn't reach into the tabs
+ * itself; it reports, the owner reacts.
  */
 export type FileMutation =
   | { kind: 'created'; path: string; type: 'file' | 'dir' }
@@ -66,7 +66,7 @@ function parentDirOf(node: FileNode): string {
 }
 
 /**
- * Right-click context menu for a row in the editor's file tree: the file
+ * Right-click context menu for a row in the files panel's tree: the file
  * operations people expect from a tree (new file/folder, rename, delete to the
  * recycle bin, copy path, hand off to the OS) plus per-file git actions when
  * the row has changes.
@@ -99,7 +99,7 @@ export default function FileContextMenu({
   node: FileNode
   pos: MenuPos
   /**
-   * Paths of the files open in the editor with edits not yet saved. The delete
+   * Paths of the files open in tabs with edits not yet saved. The delete
    * confirm says so when the row is one of them, or a folder containing any —
    * binning it keeps only what was last saved.
    */

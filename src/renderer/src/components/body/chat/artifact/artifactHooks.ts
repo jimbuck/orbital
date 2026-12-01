@@ -4,7 +4,7 @@ import { useAccentColor } from '@renderer/lib/accent'
 import { useTheme } from '@renderer/lib/theme'
 import { cleanIpcError } from '@renderer/lib/ipcError'
 import { fireAndForget } from '@renderer/lib/bridge'
-import { openFileInEditor, openTab } from '@renderer/lib/openTab'
+import { openFile, openTab } from '@renderer/lib/openTab'
 import { artifactTheme, type ArtifactTheme } from './artifactDocument'
 import { isWebUrl, type ArtifactItem } from './artifactModel'
 
@@ -45,9 +45,9 @@ export function openWebUrl(url: string, place: TabPlace | null, external: boolea
   else fireAndForget(openTab(place.worktreeId, 'browser', { url }, place.paneId))
 }
 
-/** Show a Worktree file in the editor, beside the conversation. */
+/** Show a Worktree file in a file tab, beside the conversation. */
 export function openOrigin(path: string, place: TabPlace): void {
-  openFileInEditor(place.worktreeId, path, { avoidPaneId: place.paneId })
+  void openFile(place.worktreeId, path, { avoidPaneId: place.paneId })
 }
 
 /* ---- Copy ------------------------------------------------------------------- */

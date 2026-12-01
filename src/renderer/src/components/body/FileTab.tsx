@@ -33,7 +33,7 @@ import { ImageView, Preview, previewKind } from './FilePreview'
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
 /**
- * The open requests (store.editorOpen) a file tab has already acted on.
+ * The open requests (store.fileOpen) a file tab has already acted on.
  *
  * The store keeps the last request for good, so a tab has to know which ones
  * it has dealt with — and that memory has to outlive the component: a tab that
@@ -58,7 +58,7 @@ const answeredRequests = new WeakSet<object>()
  */
 export default function FileTab({ tab, active }: { tab: Tab; active: boolean }): JSX.Element {
   // The tab's own worktree, never the globally active one: every read here is
-  // against the repo whose file the tab shows (see EditorTab for the history).
+  // against the repo whose file the tab shows. The worktree switcher changes the active one underneath a mounted tab.
   const worktreeId = tab.worktreeId
   const filePath = tab.config.filePath ?? ''
   const diffStaged = !!tab.config.diffStaged
@@ -97,13 +97,13 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
 
   // Something outside the tab asked it to show its file a particular way:
   // the git panel (a diff), the palette (the file), a search hit (a line).
-  const editorOpen = useStore((s) => s.editorOpen)
+  const fileOpen = useStore((s) => s.fileOpen)
   useEffect(() => {
-    if (!editorOpen || editorOpen.tabId !== tab.id || answeredRequests.has(editorOpen)) return
-    answeredRequests.add(editorOpen)
-    const ask = editorOpen
+    if (!fileOpen || fileOpen.tabId !== tab.id || answeredRequests.has(fileOpen)) return
+    answeredRequests.add(fileOpen)
+    const ask = fileOpen
     setState((s) => request(s, ask))
-  }, [editorOpen, tab.id])
+  }, [fileOpen, tab.id])
 
   // Unsaved edits, as the rest of the app sees them.
   const dirty = isDirty(file)

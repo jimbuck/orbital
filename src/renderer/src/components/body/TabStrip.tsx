@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import {
   Terminal,
   Globe,
-  FileText,
   Plus,
   X,
   CopyX,
@@ -59,7 +58,6 @@ function TypeIcon({
     return <Icon size={14} strokeWidth={1.5} className={tint} />
   }
   if (type === 'browser') return <Globe {...props} />
-  if (type === 'editor') return <FileText {...props} />
   if (type === 'search') return <TextSearch {...props} />
   if (type === 'agent') {
     if (provider === 'codex') return <CodexIcon {...props} />
@@ -73,7 +71,6 @@ function TypeIcon({
 const ADD_OPTIONS: { type: TabType; label: string; config?: TabConfig; provider?: string }[] = [
   { type: 'terminal', label: 'Terminal' },
   { type: 'browser', label: 'Browser' },
-  { type: 'editor', label: 'Editor' },
   { type: 'search', label: 'Search' }
 ]
 
@@ -92,14 +89,11 @@ const baseName = (path: string): string => path.split(/[\\/]/).pop() || path
 
 /**
  * Display title: explicit override, else something derived from the config.
- * An editor is always "Editor" — it holds many files, and the one it was
- * opened with is just the first of them. A file tab is its file's name (the
- * full path is the chip's tooltip). A browser is "Browser" until it has
- * loaded a page, then that page's host.
+ * A file tab is its file's name (the full path is the chip's tooltip). A
+ * browser is "Browser" until it has loaded a page, then that page's host.
  */
 export function tabTitle(tab: Tab, agent?: AgentConfig): string {
   if (tab.config.title) return tab.config.title
-  if (tab.type === 'editor') return 'Editor'
   if (tab.type === 'file') return tab.config.filePath ? baseName(tab.config.filePath) : 'File'
   // The query, once there is one: several Search tabs are only tellable apart
   // by what they are searching for.

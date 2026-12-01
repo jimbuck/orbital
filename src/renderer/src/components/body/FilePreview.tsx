@@ -7,7 +7,7 @@ import { enhanceMarkdownCode, hasTaggedFences } from '@renderer/lib/markdownCode
 
 /**
  * How a file is shown other than as text: a rendered preview (markdown, HTML,
- * SVG) and the image view. Shared by the file tab and the editor tab.
+ * SVG) and the image view, for the file tab.
  */
 
 /* ---- View modes ---------------------------------------------------------- */
@@ -123,7 +123,7 @@ export function Preview({
   const theme = useTheme()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [doc, setDoc] = useState('')
-  // Same request-id guard EditorTab uses for its loads: image resolution is
+  // Same request-id guard FileTab uses for its loads: image resolution is
   // async, so a slow render of the previous file must never land on top of a
   // newer one after a fast file switch or another keystroke.
   const reqRef = useRef(0)

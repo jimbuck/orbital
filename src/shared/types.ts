@@ -68,7 +68,7 @@ export function normalizeOpenAction(value: unknown): OpenAction | null {
  * The kinds of tab a Worktree pane can host (PRD §6). `agent` is a PTY-backed tab
  * (like `terminal`) that boots straight into a coding agent — see TabConfig.agentId.
  */
-export type TabType = 'terminal' | 'browser' | 'editor' | 'file' | 'agent' | 'search'
+export type TabType = 'terminal' | 'browser' | 'file' | 'agent' | 'search'
 
 /**
  * Agent providers Orbital can launch, in menu order. Keep in sync with

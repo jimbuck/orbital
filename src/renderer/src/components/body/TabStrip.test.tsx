@@ -14,10 +14,9 @@ function tab(type: TabType, config: TabConfig = {}): Tab {
 }
 
 describe('tabTitle', () => {
-  it('names an editor "Editor" whatever file it was opened with', () => {
-    // The editor holds many files; the one in its config is only the first.
-    expect(tabTitle(tab('editor'))).toBe('Editor')
-    expect(tabTitle(tab('editor', { filePath: 'src/map.ts' }))).toBe('Editor')
+  it("names a file tab by its file's name", () => {
+    expect(tabTitle(tab('file'))).toBe('File')
+    expect(tabTitle(tab('file', { filePath: 'src/map.ts' }))).toBe('map.ts')
   })
 
   it('names a browser "Browser" until it has loaded a page, then by its host', () => {
@@ -30,7 +29,7 @@ describe('tabTitle', () => {
   })
 
   it('lets an explicit title win', () => {
-    expect(tabTitle(tab('editor', { filePath: 'src/map.ts', title: 'notes' }))).toBe('notes')
+    expect(tabTitle(tab('file', { filePath: 'src/map.ts', title: 'notes' }))).toBe('notes')
   })
 })
 

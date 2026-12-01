@@ -110,7 +110,6 @@ function currentTab(pane: Pane | undefined): Tab | undefined {
 const TAB_ICONS: Record<TabType, IconType> = {
   terminal: Terminal,
   browser: Globe,
-  editor: FileText,
   file: FileText,
   agent: SquareTerminal,
   search: TextSearch
@@ -200,7 +199,6 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
     for (const agent of agents) {
       opener(`tab.agent.${agent.id}`, `New ${agent.name} Session`, 'agent', { agentId: agent.id })
     }
-    opener('tab.editor', 'New Editor', 'editor')
     opener('tab.browser', 'New Browser', 'browser')
     opener('tab.search', 'New Search', 'search')
 

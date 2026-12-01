@@ -38,7 +38,7 @@ export function register(): void {
   })
 
   /**
-   * A tab belongs to exactly one worktree for its whole life. EditorTab and
+   * A tab belongs to exactly one worktree for its whole life. FileTab and
    * TerminalTab read `tab.worktreeId` on that basis, and `tabs.move` updates
    * only `pane_id` — so a move into another worktree's pane would leave a tab
    * whose stored worktree disagrees with the pane rendering it. The renderer

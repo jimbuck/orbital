@@ -104,7 +104,7 @@ beforeEach(() => {
     activeWorktreeId: 'w1',
     activePaneIds: {},
     settings: { defaultOpenAction: 'right' } as unknown as Settings,
-    editorOpen: null
+    fileOpen: null
   } as unknown as Parameters<typeof useStore.setState>[0])
 })
 
@@ -179,7 +179,7 @@ describe('SearchTab', () => {
     // No editor exists in this Worktree, so one is created; the line then
     // arrives as a follow-up request (a TabConfig has no room for it).
     await waitFor(() => expect(createTab).toHaveBeenCalled())
-    await waitFor(() => expect(useStore.getState().editorOpen).toMatchObject({ path: 'src/store.ts', line: 40 }))
+    await waitFor(() => expect(useStore.getState().fileOpen).toMatchObject({ path: 'src/store.ts', line: 40 }))
   })
 
   it('collapses a file so its hits stop taking up the list', async () => {

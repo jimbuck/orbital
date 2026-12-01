@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType, type JSX } from 'react'
-import { Orbit, Terminal, Globe, FileText, TextSearch } from 'lucide-react'
+import { Orbit, Terminal, Globe, TextSearch } from 'lucide-react'
 import type { Worktree, Pane, LayoutNode, DropEdge, TabConfig, TabType } from '@shared/types'
 import { ownsPty } from '@shared/types'
 import { ClaudeIcon, CodexIcon, CursorIcon, type BrandIconProps } from '../icons'
@@ -8,7 +8,6 @@ import { useSetting } from '@renderer/lib/settings'
 import { fireAndForget } from '@renderer/lib/bridge'
 import TabStrip from './TabStrip'
 import TerminalTab from './TerminalTab'
-import EditorTab from './EditorTab'
 import FileTab from './FileTab'
 import BrowserTab from './BrowserTab'
 import SearchTab from './SearchTab'
@@ -148,7 +147,6 @@ function computeEdge(el: HTMLElement, clientX: number, clientY: number): DropEdg
 const OPENERS: { type: TabType; label: string; Icon: ComponentType<BrandIconProps>; config?: TabConfig }[] = [
   { type: 'terminal', label: 'Terminal', Icon: Terminal },
   { type: 'browser', label: 'Browser', Icon: Globe },
-  { type: 'editor', label: 'Editor', Icon: FileText },
   { type: 'search', label: 'Search', Icon: TextSearch }
 ]
 
@@ -179,14 +177,12 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
   // mounted for the same reason: a reply keeps streaming into a hidden tab, and
   // its scroll position, draft and opened rows are there when you come back.
   const chatTabs = pane.tabs.filter((t) => t.type === 'agent' && !ownsPty(t))
-  // Editor tabs keep in-memory-only state (selected file, unsaved draft, tree
-  // expansion, view mode, scroll); keep them mounted (hidden when inactive) so
-  // that state survives switching away and back.
-  const editorTabs = pane.tabs.filter((t) => t.type === 'editor')
-  // File tabs likewise hold an unsaved draft, view mode, folds and scroll.
+  // File tabs keep in-memory-only state (an unsaved draft, view mode, folds,
+  // scroll); keep them mounted (hidden when inactive) so that state survives
+  // switching away and back.
   const fileTabs = pane.tabs.filter((t) => t.type === 'file')
   // Search tabs keep their query, results and expansion state in component
-  // state, so like editors they stay mounted when another tab is showing —
+  // state, so like file tabs they stay mounted when another tab is showing —
   // coming back to a search should not mean running it again.
   const searchTabs = pane.tabs.filter((t) => t.type === 'search')
   // The workspace's agent profiles (Settings → Agents) fill the agent openers,
@@ -259,19 +255,9 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
         {/* "Interrupt and switch?" for a tab of this pane flipping between chat and terminal. */}
         <ViewSwitchPrompt pane={pane} />
 
-        {/* Editor tabs stay mounted so their in-memory state survives switches.
-            Keyed by tab id: without it React reuses the instance across editor
-            tabs, so a newly created tab kept showing the previous tab's file. */}
-        {editorTabs.map((t) => {
-          const isActive = !!activeTab && t.id === activeTab.id
-          return (
-            <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
-              {/* `active` lets a hidden editor pause its background tree refetches. */}
-              <EditorTab tab={t} active={isActive} />
-            </div>
-          )
-        })}
-        {/* Keyed for the same reason: each holds its own file's buffer. */}
+        {/* File tabs stay mounted so their in-memory state survives switches.
+            Keyed by tab id: without it React reuses the instance across file
+            tabs, and each holds its own file's buffer. */}
         {fileTabs.map((t) => {
           const isActive = !!activeTab && t.id === activeTab.id
           return (
@@ -291,7 +277,7 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
           )
         })}
 
-        {/* Keyed like the editors: BrowserTab seeds its address from the tab's
+        {/* Keyed like the file tabs: BrowserTab seeds its address from the tab's
             config once, so without a key a second browser tab in the same pane
             reused the first one's instance and kept showing its page. */}
         {activeTab && activeTab.type === 'browser' && (

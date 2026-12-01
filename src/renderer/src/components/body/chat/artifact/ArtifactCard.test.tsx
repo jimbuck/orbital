@@ -289,7 +289,7 @@ describe('ArtifactCard: actions', () => {
 })
 
 describe('ArtifactCard: origin', () => {
-  it('shows a Worktree file as a relative path that opens in the editor, beside the chat', () => {
+  it('shows a Worktree file as a relative path that opens in a file tab, beside the chat', async () => {
     render(
       <ArtifactCard
         tabId="t1"
@@ -299,8 +299,10 @@ describe('ArtifactCard: origin', () => {
       />
     )
     fireEvent.click(screen.getByRole('button', { name: 'docs/report.html' }))
-    // No editor is open, so one is created; the chat's own pane is kept clear.
-    expect(orbital.splitPane).toHaveBeenCalledWith('w1', 'p1', expect.anything(), expect.anything())
+    // No tab shows the file, so one is created; the chat's own pane is kept clear.
+    await vi.waitFor(() =>
+      expect(orbital.splitPane).toHaveBeenCalledWith('w1', 'p1', expect.anything(), expect.anything())
+    )
   })
 
   it('says nothing about a file outside the Worktree', () => {

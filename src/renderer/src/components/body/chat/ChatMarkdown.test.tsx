@@ -151,9 +151,15 @@ describe('links', () => {
     expect(chatCheckPaths.mock.calls[0][1].sort()).toEqual(['gone/missing.ts', 'src/main/status.ts', 'src/renderer/src/store.ts'])
 
     fireEvent.click(container.querySelector('a[data-file-ref="src/main/status.ts"]')!)
-    // No editor in the Worktree yet: one is created on the file, away from the chat's pane.
-    await waitFor(() => expect(createTab).toHaveBeenCalledWith('w1', 'p2', 'editor', { filePath: 'src/main/status.ts', diffStaged: false }))
-    await waitFor(() => expect(useStore.getState().editorOpen).toMatchObject({ path: 'src/main/status.ts', line: 130 }))
+    // No tab shows the file yet: one is created on it, away from the chat's pane.
+    await waitFor(() =>
+      expect(createTab).toHaveBeenCalledWith('w1', 'p2', 'file', {
+        filePath: 'src/main/status.ts',
+        diffStaged: false,
+        preview: true
+      })
+    )
+    await waitFor(() => expect(useStore.getState().fileOpen).toMatchObject({ path: 'src/main/status.ts', line: 130 }))
   })
 
   it('does not look for file references in a block that is still streaming', async () => {

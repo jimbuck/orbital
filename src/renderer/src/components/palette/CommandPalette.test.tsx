@@ -332,7 +332,7 @@ describe('CommandPalette', () => {
     await screen.findByText(/const/)
     fireEvent.click(screen.getAllByRole('option')[0])
     await vi.waitFor(() =>
-      expect(useStore.getState().editorOpen).toMatchObject({ path: 'src/store.ts', line: 12 })
+      expect(useStore.getState().fileOpen).toMatchObject({ path: 'src/store.ts', line: 12 })
     )
   })
 

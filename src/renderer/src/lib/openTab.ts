@@ -1,7 +1,7 @@
 import type { GitFileState, Pane, Tab, TabConfig, TabType } from '@shared/types'
 import { useStore, activePaneId } from '@renderer/store'
 import { settingOf } from '@renderer/lib/settings'
-import { resolveOpenTarget } from './paneTarget'
+import { resolveOpenTarget, type OpenTarget } from './paneTarget'
 
 /**
  * Opening tabs from OUTSIDE the pane area — the command palette, the git
@@ -18,6 +18,14 @@ import { resolveOpenTarget } from './paneTarget'
  * nobody has said.
  */
 
+/** Where the Default Open Action sends a tab of `worktreeId`; null = main's first pane. */
+function openTarget(worktreeId: string, avoidPaneId?: string): OpenTarget | null {
+  const s = useStore.getState()
+  const worktree = s.worktrees.find((w) => w.id === worktreeId)
+  const action = settingOf(s.settings, 'defaultOpenAction')
+  return worktree ? resolveOpenTarget(worktree.layout, activePaneId(s, worktreeId), action, avoidPaneId) : null
+}
+
 /** Create a tab in the pane the Default Open Action points at. */
 export async function openTab(
   worktreeId: string,
@@ -26,12 +34,7 @@ export async function openTab(
   /** A pane to keep clear — see {@link resolveOpenTarget}. */
   avoidPaneId?: string
 ): Promise<Tab | undefined> {
-  const s = useStore.getState()
-  const worktree = s.worktrees.find((w) => w.id === worktreeId)
-  const action = settingOf(s.settings, 'defaultOpenAction')
-  const target = worktree
-    ? resolveOpenTarget(worktree.layout, activePaneId(s, worktreeId), action, avoidPaneId)
-    : null
+  const target = openTarget(worktreeId, avoidPaneId)
 
   // No layout to reason about (state not loaded, a Worktree mid-creation):
   // null is main's "first pane", the same fallback every other caller uses.
@@ -44,41 +47,119 @@ export async function openTab(
   return window.orbital.createTab(worktreeId, pane.id, type, config)
 }
 
-/** The editor tab best placed to show another file, or undefined if there is none. */
-function findEditor(worktreeId: string, avoidPaneId?: string): Tab | undefined {
-  const s = useStore.getState()
-  const worktree = s.worktrees.find((w) => w.id === worktreeId)
-  if (!worktree) return undefined
-  const paneId = activePaneId(s, worktreeId)
-  const editorIn = (pane: Pane): Tab | undefined => {
-    const active = pane.tabs.find((t) => t.id === pane.activeTabId)
-    return active?.type === 'editor' ? active : pane.tabs.find((t) => t.type === 'editor')
+/* ---- Files ---------------------------------------------------------------- */
+
+/** A file path as the file tabs compare them: forward slashes, any case (as main/file-tabs does). */
+const normPath = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
+
+/** Whether two file paths name the same file. */
+export const samePath = (a: string, b: string): boolean => normPath(a) === normPath(b)
+
+/**
+ * Where `path` ends up when `from` is renamed to `to`: itself, or anything
+ * under it when `from` is a directory, moves; null when the rename doesn't
+ * touch it. Compared like {@link samePath}.
+ */
+export function movedPath(path: string, from: string, to: string): string | null {
+  const p = normPath(path)
+  const f = normPath(from)
+  if (p === f) return to
+  return p.startsWith(`${f}/`) ? to + path.replace(/\\/g, '/').slice(from.length) : null
+}
+
+/** Whether `path` is `dir` or lies under it (compared like {@link samePath}). */
+export const isWithin = (path: string, dir: string): boolean => movedPath(path, dir, dir) !== null
+
+/**
+ * File tabs this module just created or pointed at another file, which main
+ * has not broadcast back yet (its state broadcast is coalesced, so it lands
+ * after the IPC reply). Without it, the two clicks of a double-click would
+ * each find no tab for the file and open two. An entry goes once the store
+ * shows the tab as written, or after a moment regardless (the tab may have
+ * been closed meanwhile).
+ */
+const pending = new Map<string, { tab: Tab; at: number }>()
+const PENDING_MS = 2000
+/** The open in progress; each waits for the one before (see {@link openFile}). */
+let chain: Promise<unknown> = Promise.resolve()
+
+function remember(tab: Tab): void {
+  pending.set(tab.id, { tab, at: Date.now() })
+}
+
+/** Forget the not-yet-broadcast tabs (tests). */
+export function __resetOpenFile(): void {
+  pending.clear()
+  chain = Promise.resolve()
+}
+
+/** Every `file` tab of a Worktree, across its panes, as last written. */
+export function fileTabsOf(worktreeId: string): Tab[] {
+  const worktree = useStore.getState().worktrees.find((w) => w.id === worktreeId)
+  const tabs = worktree ? worktree.panes.flatMap((p) => p.tabs.filter((t) => t.type === 'file')) : []
+  if (pending.size === 0) return tabs
+  const now = Date.now()
+  const byId = new Map(tabs.map((t) => [t.id, t]))
+  for (const [id, { tab, at }] of pending) {
+    const known = byId.get(id)
+    const caughtUp =
+      !!known &&
+      known.config.filePath === tab.config.filePath &&
+      !!known.config.preview === !!tab.config.preview &&
+      !!known.config.diffStaged === !!tab.config.diffStaged
+    if (caughtUp || now - at > PENDING_MS) pending.delete(id)
+    else if (tab.worktreeId === worktreeId) byId.set(id, tab)
   }
-  // A caller with a pane to keep clear would rather open a second editor
-  // elsewhere than reuse one that sits on top of its own results.
-  const candidates = worktree.panes.filter((p) => p.id !== avoidPaneId)
-  // The pane the user last worked in is asked first, so a file joins the editor
-  // they are looking at rather than one parked in a corner of the layout.
-  const panes = candidates.sort((a, b) => (a.id === paneId ? -1 : b.id === paneId ? 1 : 0))
-  return panes.map(editorIn).find((t): t is Tab => !!t)
+  return [...byId.values()]
+}
+
+/** The `file` tab already showing `path` in a Worktree, if any. */
+export function findFileTab(worktreeId: string, path: string): Tab | undefined {
+  return fileTabsOf(worktreeId).find((t) => !!t.config.filePath && samePath(t.config.filePath, path))
+}
+
+export interface OpenFileOptions {
+  /** Show the staged (index) side of the file's diff. */
+  staged?: boolean
+  /** What git says about the file; its presence asks for the diff (see FileOpenTarget). */
+  gitState?: GitFileState
+  /** 1-based line to scroll to (the file view). */
+  line?: number
+  /**
+   * Open as the replaceable preview tab (a single click in the file tree, a
+   * git-panel row). False for a tab that stays: a double-click, or a file
+   * opened by name.
+   */
+  preview?: boolean
+  /** A pane to keep clear — see {@link resolveOpenTarget}. */
+  avoidPaneId?: string
 }
 
 /**
- * Show `path` in an editor of `worktreeId`, switching the Worktree into view
- * first when the file lives in another one.
+ * Show `path` of `worktreeId` in a file tab of its own, switching the Worktree
+ * into view first when the file lives in another one.
  *
- * An editor tab holds many files, so an existing one is reused wherever
- * possible: opening thirty files from the palette should not leave thirty tabs
- * behind. Only when the Worktree has no editor at all does one get created, in
- * the pane the Default Open Action names.
+ * 1. A tab already showing the file is brought forward (and kept, when this
+ *    open is not a preview).
+ * 2. Otherwise the target pane's preview tab, if it has no unsaved edits, is
+ *    pointed at the file instead, so clicking down a list of files leaves one
+ *    tab behind rather than one per click.
+ * 3. Otherwise a new file tab opens where the Default Open Action says.
+ *
+ * A diff (`staged` / `gitState`) or a line goes to the tab as a
+ * `store.fileOpen` request once it exists; a TabConfig has no room for them.
  */
-export function openFileInEditor(
-  worktreeId: string,
-  path: string,
-  opts: { staged?: boolean; gitState?: GitFileState; line?: number; avoidPaneId?: string } = {}
-): void {
+export function openFile(worktreeId: string, path: string, opts: OpenFileOptions = {}): Promise<void> {
+  // One at a time, so each open sees the tabs the one before it made.
+  const run = chain.then(() => openFileNow(worktreeId, path, opts))
+  chain = run.catch(() => undefined)
+  return run
+}
+
+async function openFileNow(worktreeId: string, path: string, opts: OpenFileOptions): Promise<void> {
   const s = useStore.getState()
   const staged = opts.staged ?? false
+  const preview = opts.preview ?? true
   // Opening a file in a Worktree that isn't on screen has to bring it on
   // screen — the pane area renders the ACTIVE Worktree, so otherwise the tab
   // appears somewhere the user cannot see.
@@ -86,16 +167,44 @@ export function openFileInEditor(
     s.setActiveWorktree(worktreeId)
   }
 
-  const editor = findEditor(worktreeId, opts.avoidPaneId)
-  if (editor) {
-    void window.orbital.setActiveTab(editor.paneId, editor.id)
-    useStore.getState().openInEditor(editor.id, { path, staged, gitState: opts.gitState, line: opts.line })
+  const ask = (tab: Tab | undefined): void => {
+    if (!tab) return
+    if (opts.line === undefined && opts.gitState === undefined && !staged) return
+    useStore.getState().requestFileOpen(tab.id, { path, staged, gitState: opts.gitState, line: opts.line })
+  }
+
+  const open = findFileTab(worktreeId, path)
+  if (open) {
+    const patch: TabConfig = {}
+    if (!preview && open.config.preview) patch.preview = false
+    // A diff asked for of the other side: the tab switches sides for good.
+    if (!!open.config.diffStaged !== staged && (staged || opts.gitState !== undefined)) patch.diffStaged = staged
+    ask(open)
+    if (Object.keys(patch).length > 0) {
+      remember({ ...open, config: { ...open.config, ...patch } })
+      await window.orbital.updateTabConfig(open.id, patch)
+    }
+    await window.orbital.setActiveTab(open.paneId, open.id)
     return
   }
-  // No editor yet: create one on the file, then ask it for the line once it
-  // exists. The tab's own config opens the file; the request carries the line,
-  // which a TabConfig has no room for.
-  void openTab(worktreeId, 'editor', { filePath: path, diffStaged: staged }, opts.avoidPaneId).then((tab) => {
-    if (tab && opts.line !== undefined) useStore.getState().openInEditor(tab.id, { path, line: opts.line })
-  })
+
+  const target = openTarget(worktreeId, opts.avoidPaneId)
+  if (target?.kind === 'pane') {
+    const dirty = useStore.getState().dirtyTabs
+    const reusable = fileTabsOf(worktreeId).find(
+      (t) => t.paneId === target.paneId && !!t.config.preview && !dirty[t.id]
+    )
+    if (reusable) {
+      const patch: TabConfig = { filePath: path, diffStaged: staged, preview }
+      remember({ ...reusable, config: { ...reusable.config, ...patch } })
+      await window.orbital.updateTabConfig(reusable.id, patch)
+      await window.orbital.setActiveTab(reusable.paneId, reusable.id)
+      ask(reusable)
+      return
+    }
+  }
+
+  const tab = await openTab(worktreeId, 'file', { filePath: path, diffStaged: staged, preview }, opts.avoidPaneId)
+  if (tab) remember(tab)
+  ask(tab)
 }

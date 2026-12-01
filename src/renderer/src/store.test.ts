@@ -265,28 +265,28 @@ describe('selecting a repo hidden in a collapsed rail folder', () => {
   })
 })
 
-describe('openInEditor', () => {
+describe('requestFileOpen', () => {
   it('records the request and numbers each one, so a repeat of the same file is new', () => {
-    useStore.setState({ editorOpen: null })
-    useStore.getState().openInEditor('E1', { path: 'src/a.ts', gitState: 'modified' })
-    expect(useStore.getState().editorOpen).toEqual({
+    useStore.setState({ fileOpen: null })
+    useStore.getState().requestFileOpen('E1', { path: 'src/a.ts', gitState: 'modified' })
+    expect(useStore.getState().fileOpen).toEqual({
       tabId: 'E1',
       path: 'src/a.ts',
       staged: false,
       gitState: 'modified',
       seq: 1
     })
-    useStore.getState().openInEditor('E1', { path: 'src/a.ts', gitState: 'modified' })
-    expect(useStore.getState().editorOpen?.seq).toBe(2)
+    useStore.getState().requestFileOpen('E1', { path: 'src/a.ts', gitState: 'modified' })
+    expect(useStore.getState().fileOpen?.seq).toBe(2)
   })
 
   it('carries a target line, which is how a content-search hit reaches the editor', () => {
-    useStore.setState({ editorOpen: null })
-    useStore.getState().openInEditor('E1', { path: 'src/a.ts', line: 42 })
-    expect(useStore.getState().editorOpen).toMatchObject({ path: 'src/a.ts', line: 42, staged: false })
+    useStore.setState({ fileOpen: null })
+    useStore.getState().requestFileOpen('E1', { path: 'src/a.ts', line: 42 })
+    expect(useStore.getState().fileOpen).toMatchObject({ path: 'src/a.ts', line: 42, staged: false })
     // No git state and no staged side: a line request is a plain file open, and
     // the editor reads exactly that to decide against diff mode.
-    expect(useStore.getState().editorOpen?.gitState).toBeUndefined()
+    expect(useStore.getState().fileOpen?.gitState).toBeUndefined()
   })
 })
 

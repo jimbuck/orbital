@@ -26,9 +26,9 @@ in a linked worktree that's its own checkout, in the root worktree your main che
 
 ## Diffs
 
-Click any changed file to open its diff in the editor you're looking at, as a
-pill beside your other open files (a new editor tab opens only if the worktree
-has none). The diff is unified, with line numbers on both sides,
+Click any changed file to open its diff in a file tab. It opens as the preview
+tab, so clicking down the list reuses one tab; a file that already has a tab
+switches to it. The diff is unified, with line numbers on both sides,
 syntax-highlighted code, and `+N −N` counts in the header. Staged files diff
 against the index.
 

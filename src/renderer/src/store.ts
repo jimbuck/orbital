@@ -76,12 +76,13 @@ interface UIState {
    */
   activePaneIds: Record<string, string>
   /**
-   * The latest ask, from outside the pane area (the git panel's change list),
-   * for an editor tab to show a file. Editor tabs keep their open files in
-   * component state, so this is how an already-open editor is handed a new
-   * one; `seq` makes a repeat of the same file a fresh request. Renderer-only.
+   * The latest ask, from outside the pane area (the git panel's change list, a
+   * search hit), for a file tab to show its file a particular way: as a diff,
+   * or scrolled to a line. A TabConfig has no room for either, so lib/openTab
+   * opens the tab and then leaves this for it; `seq` makes a repeat of the same
+   * file a fresh request. Renderer-only.
    */
-  editorOpen: EditorOpenRequest | null
+  fileOpen: FileOpenRequest | null
   /**
    * File tabs holding edits not yet saved (tabId → true). Set and cleared by
    * each FileTab as its buffer changes (and cleared when it unmounts), and read
@@ -104,8 +105,8 @@ interface UIState {
   palette: { query: string; seq: number } | null
 }
 
-/** What an outside caller wants an editor to show. */
-export interface EditorOpenTarget {
+/** What an outside caller wants a file tab to show. */
+export interface FileOpenTarget {
   path: string
   /** Show the staged (index) side of the diff rather than the working tree. */
   staged?: boolean
@@ -113,7 +114,7 @@ export interface EditorOpenTarget {
    * What git says about the file. Its PRESENCE is also the signal that a diff
    * is wanted: the git panel sends it, the palette's file search does not, and
    * the editor uses that to decide whether to force diff mode on a file that is
-   * already open. See EditorTab's editorOpen effect.
+   * already open. See FileTab's fileOpen effect.
    */
   gitState?: GitFileState
   /**
@@ -124,7 +125,7 @@ export interface EditorOpenTarget {
   line?: number
 }
 
-export interface EditorOpenRequest extends EditorOpenTarget {
+export interface FileOpenRequest extends FileOpenTarget {
   tabId: string
   staged: boolean
   seq: number
@@ -168,8 +169,8 @@ interface Actions {
   openModal: (type: ModalType, data?: unknown) => void
   closeModal: () => void
   setActivePane: (worktreeId: string, paneId: string) => void
-  /** Ask editor `tabId` to show a file (see `editorOpen`). */
-  openInEditor: (tabId: string, target: EditorOpenTarget) => void
+  /** Ask file tab `tabId` to show its file a particular way (see `fileOpen`). */
+  requestFileOpen: (tabId: string, target: FileOpenTarget) => void
   /** Record that file tab `tabId` has unsaved edits (see `dirtyTabs`). */
   markTabDirty: (tabId: string) => void
   /** Record that file tab `tabId` has no unsaved edits, or is gone. */
@@ -322,7 +323,7 @@ export const useStore = create<Store>((set, get) => ({
   modalData: null,
   modalStack: [],
   activePaneIds: {},
-  editorOpen: null,
+  fileOpen: null,
   dirtyTabs: {},
   alertCount: 0,
   updateStatus: { phase: 'idle' },
@@ -500,9 +501,9 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({ activePaneIds: { ...s.activePaneIds, [worktreeId]: paneId } }))
   },
 
-  openInEditor(tabId, target) {
+  requestFileOpen(tabId, target) {
     set((s) => ({
-      editorOpen: { ...target, tabId, staged: !!target.staged, seq: (s.editorOpen?.seq ?? 0) + 1 }
+      fileOpen: { ...target, tabId, staged: !!target.staged, seq: (s.fileOpen?.seq ?? 0) + 1 }
     }))
   },
 

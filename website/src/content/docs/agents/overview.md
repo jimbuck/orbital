@@ -110,7 +110,7 @@ the task needs more; cross-repo work belongs in the project session.
 
 ```sh
 orbital tab new browser http://localhost:5173   # show the human a page, next to you
-orbital tab new editor src/lib/cart.ts          # open a file in the cockpit's editor
+orbital tab new file src/lib/cart.ts            # open a file in a cockpit tab
 orbital tab new search "TODO("                  # a content search the human can work through
 orbital worktree new --worktree feat/x --base main "Spike: x"
 orbital worktree sync                           # re-copy env files from the root checkout

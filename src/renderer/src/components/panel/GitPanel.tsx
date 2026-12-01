@@ -14,7 +14,7 @@ import {
 import { Spinner } from '@renderer/lib/status'
 import { useStore, activeWorktree, activeRepo } from '@renderer/store'
 import { cleanIpcError } from '@renderer/lib/ipcError'
-import { openFileInEditor } from '@renderer/lib/openTab'
+import { openFile } from '@renderer/lib/openTab'
 import { ContextMenu, clampMenuPos, type MenuPos } from '../rail/menu'
 import GitContextMenu, { GIT_MENU_WIDTH, type GitMenuTarget } from './GitContextMenu'
 import type { GitFileState, GitFileStatus, GitStatus } from '@shared/types'
@@ -492,14 +492,13 @@ export default function GitPanel(): JSX.Element {
     paths.reduce((p, path) => p.then(() => op(path)), Promise.resolve())
 
   /**
-   * Show this file's staged/unstaged diff in the editor the user is already
-   * looking at — an editor holds many files, so a click here adds to it rather
-   * than spawning a tab per file. The rule (which editor, and where a new one
-   * goes when there is none) is shared with the command palette's file search;
-   * see lib/openTab.ts.
+   * Show this file's staged/unstaged diff in a file tab. It opens as the
+   * preview tab, so clicking down the change list reuses one tab rather than
+   * leaving one per file behind; the rule is shared with every other file
+   * opener (see lib/openTab.ts).
    */
   const openDiff = (f: GitFileStatus): void => {
-    openFileInEditor(worktree.id, f.path, { staged: f.staged, gitState: f.state })
+    void openFile(worktree.id, f.path, { staged: f.staged, gitState: f.state })
   }
 
   /** Open the row menu at the cursor. The height is a generous estimate, only used to keep it on screen. */
@@ -698,7 +697,7 @@ export default function GitPanel(): JSX.Element {
           onClose={() => setRowMenu(null)}
           actions={{
             openDiff,
-            openFile: (path) => openFileInEditor(worktree.id, path),
+            openFile: (path) => void openFile(worktree.id, path, { preview: false }),
             stage: (paths) => void exec('stage', () => forEachPath(paths, (p) => window.orbital.gitStage(worktree.id, p))),
             unstage: (paths) =>
               void exec('unstage', () => forEachPath(paths, (p) => window.orbital.gitUnstage(worktree.id, p))),

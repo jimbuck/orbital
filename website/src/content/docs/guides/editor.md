@@ -1,32 +1,34 @@
 ---
 title: The editor
-description: File tree, folder tiles, open-file pills, syntax-highlighted source and diffs, code folding, find and replace, previews, images, and quick edits.
+description: The Files panel, file tabs with preview tabs, syntax-highlighted source and diffs, code folding, find and replace, previews, images, and quick edits.
 ---
 
-An **editor tab** shows the active worktree's files: a tree on the left, and on
-the right a strip of open-file pills above the selected file.
+The **Files** panel in the side panel shows the active worktree's files as a
+tree. Each file you open gets a **file tab** of its own in the main viewport,
+next to your terminals and agents.
 
 ![The editor: file tree with icons and git badges, open-file pills, a line-number gutter and the find-and-replace widget](../../../assets/screenshots/19-editor-file.png)
 
-## Open files
+## File tabs
 
-Each file you open gets a **pill**, and each pill keeps its own buffer, unsaved
-edits and view mode. A breadcrumb under the strip shows the active file's path.
-An edited file shows a dot where its close button would be (hover to get the X
-back). Closing it asks whether to save, discard or cancel.
+Each open file has its own tab, named after the file (hover it for the full
+path), and each keeps its own buffer, unsaved edits and view mode. A
+breadcrumb at the top of the tab shows where the file lives. A tab with unsaved
+edits shows a dot, and closing it asks whether to save, discard or cancel.
 
-Files from the git panel, the command palette and search results open as pills
-in the editor you're already using, instead of a new tab each.
+Opening a file that already has a tab brings that tab forward instead of
+opening a second one.
 
-### Preview pills
+### Preview tabs
 
-A single click on a file in the tree opens it as a **preview**: its pill label
+A single click on a file in the tree opens it as a **preview**: its tab title
 is italic, and the next single click replaces it rather than piling up another
-pill. Double-click the file (in the tree, a folder tile or its pill), edit it,
-or save it to keep it open. Files opened by name — from the git panel, the
-palette, a tab's config or **New File…** — open as kept pills straight away.
+tab. Double-click the file in the tree or the tab's title, edit it, or save it
+to keep it open. Changed files from the git panel and search hits open as
+previews too; files opened by name, from the command palette or **New File…**,
+are kept straight away.
 
-## The file tree
+## The Files panel
 
 - Tracked and untracked files, directories first. Each file has an icon for
   its kind (code, config, lockfile, media, archive), tinted by language in the
@@ -36,24 +38,17 @@ palette, a tab's config or **New File…** — open as kept pills straight away.
   ignored trees cost nothing until you open them.
 - Changed files carry their git badge (`M`, `A`, `D`, `?`, …); collapsed
   directories containing changes get an amber dot.
-- Drag the separator between the tree and the file to resize it. The width is
-  remembered; double-click the separator to reset it, or focus it and nudge
-  with the arrow keys.
+- The file in the active tab is highlighted. Clicking a folder expands or
+  collapses it.
 - The tree follows the repo live — agent edits and commits re-badge it
   automatically.
+- Renaming or deleting a file (or a folder above it) carries its open tabs
+  along: they follow a rename and close on a delete.
 - Right-click a row for **New File…**, **New Folder…**, **Rename…**, **Copy
   Path**, **Copy Relative Path**, **Reveal in File Explorer** (Finder on macOS), open with the
   default app, **Open in Terminal** (folders), git stage / unstage / discard,
   and **Delete** (to the recycle bin). Names are typed right in the menu, and
   names Windows can't represent (`CON`, a trailing dot, `:`) are refused.
-
-### Folder tiles
-
-Clicking a folder in the tree (or in the breadcrumb) also shows its entries as
-tiles in the content area. Images get real thumbnails, loaded as their tiles
-scroll into view; everything else shows its type icon. Click a file tile to
-preview it and double-click to keep it. Click a folder tile to select it, and
-double-click it (or press **Enter**) to go inside.
 
 ## File mode
 
@@ -64,7 +59,7 @@ more. Very large files fall back to plain text to stay snappy.
 A line-number gutter stays aligned as you scroll, and Tab indents. Files are
 editable in place — just type, then **Ctrl+S** to save straight to the
 worktree's working tree. Unsaved edits survive a peek at Diff or Preview and a
-switch to another pill. Right-click the text for Undo, Redo, Cut, Copy, Paste
+switch to another tab. Right-click the text for Undo, Redo, Cut, Copy, Paste
 and Select All. It's for config tweaks and small fixes, not a replacement for
 your IDE.
 

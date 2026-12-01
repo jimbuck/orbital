@@ -93,7 +93,7 @@ describe('FileTab', () => {
       worktrees: [worktree('w1'), worktree('w2')],
       activeRepoId: 'p1',
       activeWorktreeId: 'w1',
-      editorOpen: null,
+      fileOpen: null,
       dirtyTabs: {}
     } as unknown as Parameters<typeof useStore.setState>[0])
   })
@@ -251,12 +251,12 @@ describe('FileTab', () => {
     expect(screen.getByText('b.txt')).toBeTruthy()
   })
 
-  /* ---- Requests from outside (store.editorOpen) --------------------------- */
+  /* ---- Requests from outside (store.fileOpen) --------------------------- */
 
   it('switches to the diff when the git panel asks for it, keeping the draft', async () => {
     await mount()
     type('alpha, edited\n')
-    act(() => useStore.getState().openInEditor('F1', { path: 'a.txt', gitState: 'modified' }))
+    act(() => useStore.getState().requestFileOpen('F1', { path: 'a.txt', gitState: 'modified' }))
     await flush()
     expect(bridge.gitDiff).toHaveBeenCalledWith('w1', 'a.txt', false)
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -266,17 +266,17 @@ describe('FileTab', () => {
 
   it('answers the same ask twice — the second is not swallowed as a no-op', async () => {
     await mount()
-    act(() => useStore.getState().openInEditor('F1', { path: 'a.txt', gitState: 'modified' }))
+    act(() => useStore.getState().requestFileOpen('F1', { path: 'a.txt', gitState: 'modified' }))
     await flush()
     fireEvent.click(mode('File'))
-    act(() => useStore.getState().openInEditor('F1', { path: 'a.txt', gitState: 'modified' }))
+    act(() => useStore.getState().requestFileOpen('F1', { path: 'a.txt', gitState: 'modified' }))
     await flush()
     expect(mode('Diff').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('ignores asks addressed to another tab', async () => {
     await mount()
-    act(() => useStore.getState().openInEditor('F2', { path: 'a.txt', gitState: 'modified' }))
+    act(() => useStore.getState().requestFileOpen('F2', { path: 'a.txt', gitState: 'modified' }))
     await flush()
     expect(bridge.gitDiff).not.toHaveBeenCalled()
     expect(editor()).toBeTruthy()
@@ -286,7 +286,7 @@ describe('FileTab', () => {
     tree = flatTree(['a.txt'], { 'a.txt': 'modified' })
     // A file opened on a line creates the tab and asks for the line before the
     // tab has rendered. A line is a working-tree line: it means the file, not its diff.
-    act(() => useStore.getState().openInEditor('F1', { path: 'a.txt', line: 1 }))
+    act(() => useStore.getState().requestFileOpen('F1', { path: 'a.txt', line: 1 }))
     await mount()
     expect(editor().value).toBe('alpha\n')
     expect(bridge.gitDiff).not.toHaveBeenCalled()
@@ -295,7 +295,7 @@ describe('FileTab', () => {
 
   it('does not act on the same ask again when the tab is remounted', async () => {
     await mount()
-    act(() => useStore.getState().openInEditor('F1', { path: 'a.txt', gitState: 'modified' }))
+    act(() => useStore.getState().requestFileOpen('F1', { path: 'a.txt', gitState: 'modified' }))
     await flush()
     expect(bridge.gitDiff).toHaveBeenCalledTimes(1)
     // The ask is still the last thing in the store; a remount (the tab moved

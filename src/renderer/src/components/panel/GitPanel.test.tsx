@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { GitStatus, Tab, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
+import { __resetOpenFile } from '@renderer/lib/openTab'
 
 import GitPanel from './GitPanel'
 
@@ -118,26 +119,27 @@ describe('GitPanel status requests', () => {
 
 /* ---- Opening a change ------------------------------------------------------
  *
- * A click on a changed file shows it in the editor the user is already
- * looking at. Editors hold many files, so the old "one editor tab per file"
- * behaviour — and its blind spot, where a click on the file an editor was
- * opened with did nothing — is gone.
+ * A click on a changed file shows its diff in a file tab: the tab already
+ * showing that file if there is one, else the target pane's preview tab
+ * pointed at it, else a new preview tab where the Default Open Action says.
+ * The diff itself is asked for through store.fileOpen. The rules are
+ * lib/openTab's (and tested there); these cover the git panel's wiring.
  * -------------------------------------------------------------------------- */
 
 describe('GitPanel opening a change', () => {
-  const tabIn = (paneId: string, id: string, type: 'editor' | 'terminal'): Tab => ({
+  const tabIn = (paneId: string, id: string, type: 'file' | 'terminal', config: Tab['config'] = {}): Tab => ({
     id,
     worktreeId: 'A',
     paneId,
     type,
     status: null,
     position: 0,
-    config: {}
+    config
   })
 
   /**
    * Worktree A with two panes side by side, each holding the given tabs (first
-   * tab active). The layout tree is set to match: where a NEW editor lands is
+   * tab active). The layout tree is set to match: where a NEW tab lands is
    * decided from that tree (see lib/paneTarget.ts), so a fixture whose panes
    * and layout disagree would be testing a state the app cannot be in.
    */
@@ -155,17 +157,25 @@ describe('GitPanel opening a change', () => {
       a: { type: 'pane', paneId: 'A-left' },
       b: { type: 'pane', paneId: 'A-right' }
     }
-    useStore.setState({ worktrees: [w], editorOpen: null } as unknown as Parameters<typeof useStore.setState>[0])
+    useStore.setState({ worktrees: [w], fileOpen: null, dirtyTabs: {} } as unknown as Parameters<
+      typeof useStore.setState
+    >[0])
   }
 
   let setActiveTab: ReturnType<typeof vi.fn>
   let createTab: ReturnType<typeof vi.fn>
   let splitPane: ReturnType<typeof vi.fn>
+  let updateTabConfig: ReturnType<typeof vi.fn>
   beforeEach(() => {
+    __resetOpenFile()
     setActiveTab = vi.fn(async () => undefined)
-    createTab = vi.fn(async () => undefined)
+    createTab = vi.fn(async (worktreeId: string, paneId: string, type: 'file', config: Tab['config']) => ({
+      ...tabIn(paneId, 'NEW', type, config),
+      worktreeId
+    }))
     splitPane = vi.fn(async () => ({ id: 'A-new' }))
-    Object.assign(window.orbital, { setActiveTab, createTab, splitPane })
+    updateTabConfig = vi.fn(async () => undefined)
+    Object.assign(window.orbital, { setActiveTab, createTab, splitPane, updateTabConfig })
   })
 
   async function clickChange(): Promise<void> {
@@ -174,14 +184,14 @@ describe('GitPanel opening a change', () => {
     fireEvent.click(screen.getByTitle('Open diff — src/a.ts'))
   }
 
-  it('hands the file to the active editor of the pane the user last worked in', async () => {
-    twoPanes([tabIn('A-left', 'E-left', 'editor')], [tabIn('A-right', 'E-right', 'editor')])
-    useStore.getState().setActivePane('A', 'A-right')
+  it('brings forward the tab already showing the file, and asks it for the diff', async () => {
+    twoPanes([tabIn('A-left', 'T1', 'terminal')], [tabIn('A-right', 'F1', 'file', { filePath: 'src/a.ts' })])
+    useStore.getState().setActivePane('A', 'A-left')
     await clickChange()
 
-    expect(setActiveTab).toHaveBeenCalledWith('A-right', 'E-right')
-    expect(useStore.getState().editorOpen).toMatchObject({
-      tabId: 'E-right',
+    await vi.waitFor(() => expect(setActiveTab).toHaveBeenCalledWith('A-right', 'F1'))
+    expect(useStore.getState().fileOpen).toMatchObject({
+      tabId: 'F1',
       path: 'src/a.ts',
       staged: false,
       gitState: 'modified'
@@ -189,46 +199,51 @@ describe('GitPanel opening a change', () => {
     expect(createTab).not.toHaveBeenCalled()
   })
 
-  it('reaches for an editor behind the active terminal before opening a new one', async () => {
-    twoPanes([tabIn('A-left', 'T1', 'terminal'), tabIn('A-left', 'E1', 'editor')], [])
-    await clickChange()
-
-    expect(setActiveTab).toHaveBeenCalledWith('A-left', 'E1')
-    expect(useStore.getState().editorOpen?.tabId).toBe('E1')
-    expect(createTab).not.toHaveBeenCalled()
-  })
-
-  it('uses an editor in another pane when the active pane has none', async () => {
-    twoPanes([tabIn('A-left', 'T1', 'terminal')], [tabIn('A-right', 'E2', 'editor')])
+  it("points the target pane's preview tab at the file", async () => {
+    twoPanes(
+      [tabIn('A-left', 'T1', 'terminal')],
+      [tabIn('A-right', 'P1', 'file', { filePath: 'src/other.ts', preview: true })]
+    )
     useStore.getState().setActivePane('A', 'A-left')
     await clickChange()
 
-    expect(setActiveTab).toHaveBeenCalledWith('A-right', 'E2')
+    await vi.waitFor(() => expect(useStore.getState().fileOpen?.tabId).toBe('P1'))
+    expect(updateTabConfig).toHaveBeenCalledWith('P1', { filePath: 'src/a.ts', diffStaged: false, preview: true })
+    expect(setActiveTab).toHaveBeenCalledWith('A-right', 'P1')
     expect(createTab).not.toHaveBeenCalled()
   })
 
-  it('opens a new editor, on the file, only when the worktree has none', async () => {
+  it('opens a new preview tab on the file when none can be reused', async () => {
     twoPanes([tabIn('A-left', 'T1', 'terminal')], [])
     useStore.getState().setActivePane('A', 'A-left')
     await clickChange()
 
     // Where it lands is the Default Open Action's call — Right Pane by default,
     // and this Worktree already has one, so nothing is split.
+    await vi.waitFor(() =>
+      expect(createTab).toHaveBeenCalledWith('A', 'A-right', 'file', {
+        filePath: 'src/a.ts',
+        diffStaged: false,
+        preview: true
+      })
+    )
     expect(splitPane).not.toHaveBeenCalled()
-    expect(createTab).toHaveBeenCalledWith('A', 'A-right', 'editor', { filePath: 'src/a.ts', diffStaged: false })
-    expect(setActiveTab).not.toHaveBeenCalled()
-    expect(useStore.getState().editorOpen).toBeNull()
+    await vi.waitFor(() => expect(useStore.getState().fileOpen).toMatchObject({ tabId: 'NEW', gitState: 'modified' }))
   })
 
   it('splits a single-pane Worktree to make the pane the setting names', async () => {
     // One pane, Default Open Action "Right Pane": the right-hand pane has to be
     // created, or the setting would mean nothing until the user split by hand.
-    useStore.setState({ editorOpen: null } as unknown as Parameters<typeof useStore.setState>[0])
+    useStore.setState({ fileOpen: null } as unknown as Parameters<typeof useStore.setState>[0])
     await clickChange()
 
-    expect(splitPane).toHaveBeenCalledWith('A', 'A-pane', 'row', 'after')
+    await vi.waitFor(() => expect(splitPane).toHaveBeenCalledWith('A', 'A-pane', 'row', 'after'))
     await vi.waitFor(() =>
-      expect(createTab).toHaveBeenCalledWith('A', 'A-new', 'editor', { filePath: 'src/a.ts', diffStaged: false })
+      expect(createTab).toHaveBeenCalledWith('A', 'A-new', 'file', {
+        filePath: 'src/a.ts',
+        diffStaged: false,
+        preview: true
+      })
     )
   })
 })

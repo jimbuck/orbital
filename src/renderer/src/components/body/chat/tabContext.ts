@@ -1,6 +1,6 @@
 import { useStore } from '@renderer/store'
 import { fireAndForget } from '@renderer/lib/bridge'
-import { openFileInEditor, openTab } from '@renderer/lib/openTab'
+import { openFile, openTab } from '@renderer/lib/openTab'
 import { chatState } from '@renderer/lib/chatStore'
 import { toWorktreePath, type FileRef } from './fileRefs'
 
@@ -38,13 +38,13 @@ export function worktreePathFor(tabId: string, path: string): string | null {
   return toWorktreePath(path, chatState(tabId)?.session.cwd, place.root)
 }
 
-/** Open a file reference in an editor beside the chat. False when it cannot be opened from here. */
+/** Open a file reference in a file tab beside the chat. False when it cannot be opened from here. */
 export function openFileRef(tabId: string, ref: FileRef): boolean {
   const place = locateTab(tabId)
   if (!place) return false
   const path = toWorktreePath(ref.path, chatState(tabId)?.session.cwd, place.root)
   if (!path) return false
-  openFileInEditor(place.worktreeId, path, { line: ref.line, avoidPaneId: place.paneId })
+  void openFile(place.worktreeId, path, { line: ref.line, avoidPaneId: place.paneId })
   return true
 }
 

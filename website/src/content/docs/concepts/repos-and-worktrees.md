@@ -180,8 +180,9 @@ Each worktree owns a **split tree of panes**, each pane a strip of tabs:
   [agent profiles](/orbital/guides/running-agents/#agent-profiles).
 - **Browser** — an in-app preview (plain-clicking a URL in any terminal opens
   one; Ctrl+click, or Cmd+click on macOS, uses your system browser).
-- **Editor** — file tree, open-file pills, syntax-highlighted source, diffs,
-  previews, images. See [The editor](/orbital/guides/editor/).
+- **File** — one file per tab, opened from the Files panel, the git panel, the
+  palette or search: syntax-highlighted source, diffs, previews, images. See
+  [The editor](/orbital/guides/editor/).
 - **Search** — content search across the checkout, the repo or the whole
   workspace. See [Command palette & search](/orbital/guides/command-palette/).
 

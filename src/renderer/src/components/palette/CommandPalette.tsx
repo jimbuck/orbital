@@ -4,7 +4,7 @@ import type { FileSearchHit, SearchQuery, Worktree } from '@shared/types'
 import { fuzzyMatch, fuzzyMatchPath } from '@shared/fuzzy'
 import { useStore } from '@renderer/store'
 import { taskStatusLabel } from '@renderer/lib/status'
-import { openFileInEditor, openTab } from '@renderer/lib/openTab'
+import { openFile, openTab } from '@renderer/lib/openTab'
 import { useContentSearch } from '@renderer/lib/useContentSearch'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { Marked, positionsToRanges } from '../Marked'
@@ -313,7 +313,8 @@ export default function CommandPalette(): JSX.Element | null {
         detail: dir,
         mono: true,
         meta: originOf(byId.get(hit.worktreeId)),
-        run: () => openFileInEditor(hit.worktreeId, hit.path),
+        // Named on purpose, so it opens to stay rather than as the preview.
+        run: () => void openFile(hit.worktreeId, hit.path, { preview: false }),
         score: hit.score
       }
     })
@@ -338,7 +339,7 @@ export default function CommandPalette(): JSX.Element | null {
           ),
           code: true,
           detail: `${name}:${match.line}`,
-          run: () => openFileInEditor(file.worktreeId, file.path, { line: match.line }),
+          run: () => void openFile(file.worktreeId, file.path, { line: match.line, preview: false }),
           score: 0
         })
       }

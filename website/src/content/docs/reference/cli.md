@@ -161,12 +161,12 @@ root's copies have changed. Prints how many files it copied.
 ## Tabs
 
 ```sh
-orbital tab new <terminal|browser|editor|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
+orbital tab new <terminal|browser|file|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
 orbital tab new agent [profile] --prompt "<text>" [--repo <name|id>] [--worktree <name|branch>]
 ```
 
 Opens a tab in the calling worktree. The argument is type-specific: a URL for
-`browser`, a file path for `editor`, the name of a configured agent profile for
+`browser`, a file path for `file` (`editor` still works as an alias), the name of a configured agent profile for
 `agent`, a query for `search`.
 
 - `--repo` opens the tab in that repo's root checkout instead.
@@ -180,7 +180,7 @@ Opens a tab in the calling worktree. The argument is type-specific: a URL for
 
 ```sh
 orbital tab new browser http://localhost:3000
-orbital tab new editor src/lib/cart.ts
+orbital tab new file src/lib/cart.ts
 orbital tab new agent "Claude (work)"
 orbital tab new search "TODO("
 orbital tab new terminal --repo api

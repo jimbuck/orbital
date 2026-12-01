@@ -47,7 +47,7 @@ export interface FileTabState {
   readonly reveal: { line: number; seq: number } | null
 }
 
-/** What an outside caller asked for (store.editorOpen, minus who it is addressed to). */
+/** What an outside caller asked for (store.fileOpen, minus who it is addressed to). */
 export interface FileRequest {
   path: string
   staged: boolean

@@ -4,7 +4,7 @@ import type { SearchFileResult, SearchQuery, SearchScope, Tab } from '@shared/ty
 import { SEARCH_SCOPES } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { useContentSearch } from '@renderer/lib/useContentSearch'
-import { openFileInEditor } from '@renderer/lib/openTab'
+import { openFile } from '@renderer/lib/openTab'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { Marked } from '../Marked'
 
@@ -213,7 +213,7 @@ export default function SearchTab({ tab, active }: { tab: Tab; active: boolean }
     if (!match) return
     // Keep this pane clear: a hit that opens on top of the result list hides
     // the next one and costs a click to get back to.
-    openFileInEditor(file.worktreeId, file.path, { line: match.line, avoidPaneId: tab.paneId })
+    void openFile(file.worktreeId, file.path, { line: match.line, avoidPaneId: tab.paneId })
   }
 
   const dismiss = (key: string): void => setDismissed((cur) => new Set(cur).add(key))

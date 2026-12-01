@@ -4,7 +4,7 @@ import { useThemeId } from '@renderer/lib/theme'
 import { HIGHLIGHT_MAX, highlightTokens, langFor } from '@renderer/lib/highlight'
 
 /**
- * Unified diff renderer shared by the editor tab (working-tree and staged
+ * Unified diff renderer shared by the file tab (working-tree and staged
  * diffs) and the commit-history modal (a commit's change to one file): line
  * numbers on both sides, +/− tinted rows, and shiki-coloured code when the
  * grammar is known and the diff is not huge.
