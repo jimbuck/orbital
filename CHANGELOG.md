@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.50.0](https://github.com/jimbuck/orbital/compare/v1.49.0...v1.50.0) (2026-12-01)
+
+
+### Features
+
+* **chat:** chat view for agent tabs ([#22](https://github.com/jimbuck/orbital/issues/22)) ([328816a](https://github.com/jimbuck/orbital/commit/328816a79586ec5dc10bfd2dbacb15e6ffcd8798))
+
 # [1.49.0](https://github.com/jimbuck/orbital/compare/v1.48.0...v1.49.0) (2026-11-24)
 
 
