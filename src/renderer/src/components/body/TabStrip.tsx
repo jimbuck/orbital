@@ -24,8 +24,7 @@ import { dropSlot, isNoopDrop } from '@shared/tabOrder'
 import { TAB_DND } from './PaneGroup'
 import { agentViewOf, switchAgentView } from './chat/viewSwitch'
 import { fileIcon } from '@renderer/lib/fileIcons'
-import { saveFileTab } from '@renderer/lib/fileTabSave'
-import UnsavedPrompt from './UnsavedPrompt'
+import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -129,11 +128,6 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   const [tabMenu, setTabMenu] = useState<{ pos: MenuPos; tab: Tab } | null>(null)
   // Close was requested for tabs that still have a live process — confirm first.
   const [closeConfirm, setCloseConfirm] = useState<{ pos: MenuPos; tabs: Tab[] } | null>(null)
-  // Closing file tabs with unsaved edits: asked about one at a time (the head
-  // of `queue`), then `then` carries on with whatever the close was.
-  const [unsaved, setUnsaved] = useState<{ queue: Tab[]; then: () => void } | null>(null)
-  const [unsavedBusy, setUnsavedBusy] = useState(false)
-  const [unsavedError, setUnsavedError] = useState<string | null>(null)
   const dirtyTabs = useStore((s) => s.dirtyTabs)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -187,46 +181,9 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   }
 
   /**
-   * Ask save / discard / cancel for each file tab in `tabs` with unsaved
-   * edits, closing each once answered, then run `then` with the rest. Cancel
-   * at any point stops the whole close.
-   */
-  const closeUnsavedFirst = (tabs: Tab[], then: (rest: Tab[]) => void): void => {
-    const dirty = useStore.getState().dirtyTabs
-    const queue = tabs.filter((t) => dirty[t.id])
-    const rest = tabs.filter((t) => !dirty[t.id])
-    if (queue.length === 0) then(rest)
-    else {
-      setUnsavedError(null)
-      setUnsaved({ queue, then: () => then(rest) })
-    }
-  }
-  /** The head of the unsaved queue was answered (and closed): on to the next, or finish. */
-  const nextUnsaved = (): void => {
-    setUnsavedError(null)
-    if (!unsaved) return
-    const queue = unsaved.queue.slice(1)
-    if (queue.length > 0) setUnsaved({ ...unsaved, queue })
-    else {
-      setUnsaved(null)
-      unsaved.then()
-    }
-  }
-  const saveUnsaved = async (tab: Tab): Promise<void> => {
-    setUnsavedBusy(true)
-    const error = await saveFileTab(tab.id)
-    setUnsavedBusy(false)
-    if (error !== null) {
-      setUnsavedError(error)
-      return
-    }
-    void window.orbital.closeTab(tab.id)
-    nextUnsaved()
-  }
-
-  /**
    * Close tabs: file tabs with unsaved edits ask first (save / discard /
-   * cancel), then the rest close — after a confirm when any is a terminal or
+   * cancel — lib/unsavedClose, answered by the window's UnsavedCloseHost),
+   * then the rest close — after a confirm when any is a terminal or
    * agent whose process is still alive (an exited shell or a non-pty tab
    * closes straight away).
    */
@@ -600,26 +557,6 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             />
           )}
         </ContextMenu>
-      )}
-
-      {/* Save / discard / cancel for a file tab with unsaved edits being closed. */}
-      {unsaved && (
-        <UnsavedPrompt
-          key={unsaved.queue[0].id}
-          placement="window"
-          name={tabTitle(unsaved.queue[0])}
-          busy={unsavedBusy}
-          error={unsavedError}
-          onSave={() => void saveUnsaved(unsaved.queue[0])}
-          onDiscard={() => {
-            void window.orbital.closeTab(unsaved.queue[0].id)
-            nextUnsaved()
-          }}
-          onCancel={() => {
-            setUnsaved(null)
-            setUnsavedError(null)
-          }}
-        />
       )}
 
       {/* Close confirm — the close target still has a running process */}

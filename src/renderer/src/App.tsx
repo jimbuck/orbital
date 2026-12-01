@@ -8,6 +8,7 @@ import PaneGroup from './components/body/PaneGroup'
 import RightPanel from './components/panel/RightPanel'
 import ModalRoot from './components/modals/ModalRoot'
 import CommandPalette from './components/palette/CommandPalette'
+import UnsavedCloseHost from './components/body/UnsavedCloseHost'
 import { primaryMod } from '@renderer/lib/platform'
 
 /**
@@ -113,6 +114,8 @@ export default function App(): React.JSX.Element {
       </div>
       <ModalRoot />
       <CommandPalette />
+      {/* Save / discard / cancel for closing file tabs with unsaved edits, whoever closes them. */}
+      <UnsavedCloseHost />
     </div>
   )
 }

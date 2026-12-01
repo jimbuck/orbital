@@ -12,7 +12,7 @@ import { IPC } from '@shared/contract'
 import type { AgentView, ChatViewSwitch, TurnItem } from '@shared/chat'
 import type { TabConfig, Tab, Worktree } from '@shared/types'
 import { runtime, tables } from '../../../runtime'
-import { activateFileTab, findFileTab } from '../../../file-tabs'
+import { activateFileTab, fileTabPath, findFileTab } from '../../../file-tabs'
 import { chatStatus } from '../../../status'
 import { logger } from '../../logger'
 import { getSettings } from '../../settings'
@@ -195,7 +195,8 @@ function openEditorTab(tabId: string, absPath: string): void {
   const worktree = tab ? tables.worktrees.get(tab.worktreeId) : undefined
   if (!tab || !worktree) return
   const rel = relative(worktree.path, absPath)
-  const filePath = rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : absPath
+  // Stored with forward slashes, like every file tab's path (relative() gives backslashes on Windows).
+  const filePath = fileTabPath(rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : absPath)
   const open = findFileTab(worktree.id, filePath)
   if (open) {
     activateFileTab(open)

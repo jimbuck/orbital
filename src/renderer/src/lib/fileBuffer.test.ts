@@ -9,6 +9,7 @@ import {
   loadStarted,
   loaded,
   opened,
+  renamed,
   request,
   retarget,
   saved,
@@ -62,6 +63,23 @@ describe('fileBuffer', () => {
     const b = retarget(s, 'b.ts')
     expect(b.file).toMatchObject({ path: 'b.ts', content: null, draft: '' })
     expect(retarget(s, 'a.ts', { staged: true }).file.staged).toBe(true)
+  })
+
+  it('keeps everything it holds when its file is renamed, and only the path changes', () => {
+    const s = setMode(edit(withText('a.md', '# a'), '# edited'), 'preview')
+    const r = renamed(s, 'docs/b.md')
+    expect(r.file).toMatchObject({ path: 'docs/b.md', content: '# a', draft: '# edited', mode: 'preview' })
+    expect(isDirty(r.file)).toBe(true)
+    // The config catching up with the rename is then nothing new.
+    expect(retarget(r, 'docs/b.md')).toBe(r)
+    expect(renamed(r, 'docs/b.md')).toBe(r)
+  })
+
+  it('takes a request for its file however the path is spelled, keeping its own spelling and draft', () => {
+    const s = edit(withText('src/a.ts', 'one'), 'two')
+    const r = request(s, { path: 'src\\a.ts', staged: false, line: 3, seq: 1 })
+    expect(r.file).toMatchObject({ path: 'src/a.ts', draft: 'two' })
+    expect(retarget(s, 'src\\a.ts')).toBe(s)
   })
 
   it('answers a git-panel ask with the diff, keeping the draft', () => {

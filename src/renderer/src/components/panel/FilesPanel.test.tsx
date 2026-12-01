@@ -4,6 +4,8 @@ import type { FileNode, Tab, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { __resetFileTreeRegistry, __setFileTreeBridge } from '@renderer/lib/fileTree'
 import { __resetOpenFile } from '@renderer/lib/openTab'
+import { __resetFileTabBuffers, ensureBuffer, getBuffer, updateBuffer } from '@renderer/lib/fileTabBuffers'
+import { edit, opened } from '@renderer/lib/fileBuffer'
 import FilesPanel, { __resetFilesPanel } from './FilesPanel'
 
 /** Let every queued microtask + timer-0 continuation land, inside act(). */
@@ -78,6 +80,7 @@ describe('FilesPanel', () => {
     __resetFileTreeRegistry()
     __resetOpenFile()
     __resetFilesPanel()
+    __resetFileTabBuffers()
     __setFileTreeBridge({
       fileTree: async () => {
         treeReads++
@@ -245,6 +248,25 @@ describe('FilesPanel', () => {
     expect(bridge.updateTabConfig).toHaveBeenCalledWith('F1', { filePath: 'lib/notes.txt' })
     // The folder was expanded under its old key; the key moved with it.
     expect(treeRow('notes.txt')).toBeTruthy()
+  })
+
+  it("moves a renamed file's unsaved edits with its tab", async () => {
+    setState({ worktrees: [worktree([fileTab('F1', 'src/notes.txt')])] })
+    act(() => {
+      ensureBuffer('F1', 'w1', () => opened('src/notes.txt'))
+      updateBuffer('F1', (s) => edit({ ...s, file: { ...s.file, content: 'old\n', draft: 'old\n' } }, 'new\n'))
+    })
+    await mount()
+    fireEvent.click(treeRow('src'))
+    bridge.renamePath.mockResolvedValueOnce('src/renamed.txt')
+    tree = [dirWith('src', ['renamed.txt'])]
+
+    menu('notes.txt', 'Rename…')
+    submitPrompt('Rename file', 'renamed.txt')
+    await flush()
+
+    expect(getBuffer('F1')?.file).toMatchObject({ path: 'src/renamed.txt', content: 'old\n', draft: 'new\n' })
+    expect(useStore.getState().dirtyTabs.F1).toBe(true)
   })
 
   it('closes the file tab when its file is deleted, and leaves the others', async () => {

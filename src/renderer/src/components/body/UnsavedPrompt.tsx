@@ -5,11 +5,11 @@ const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
 /**
  * The save / discard / cancel prompt for closing a file with unsaved edits.
- * Not routed through the app modal hub: the editor tab draws it over its own
- * content column (`placement="pane"`), so the pills behind it stay in view and
- * it's obvious which file is being asked about; the tab strip, which has no
- * column of its own, draws it over the window. Save is the default; Escape
- * (or clicking the scrim) is Cancel, so a stray key can't lose work.
+ * Not routed through the app modal hub: UnsavedCloseHost draws it over the
+ * window (`placement="window"`) for every close; `placement="pane"` draws it
+ * over the nearest positioned ancestor instead. Save is the default; Escape
+ * (or clicking the scrim) is Cancel, so a stray key can't lose work — except
+ * while a save is under way, when nothing but its outcome moves it on.
  */
 export default function UnsavedPrompt({
   name,
@@ -33,22 +33,24 @@ export default function UnsavedPrompt({
   useEffect(() => {
     saveRef.current?.focus()
   }, [])
+  // Escape and the scrim are Cancel — but not while a save is under way: the
+  // buttons are disabled then, and these must not be a way round that.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
       e.preventDefault()
-      onCancel()
+      if (!busy) onCancel()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
+  }, [onCancel, busy])
 
   const btn = `rounded-btn px-3 py-[6px] text-[12px] font-semibold transition-colors disabled:cursor-default disabled:opacity-60 ${FOCUS}`
   return (
     <div
       className={`${placement === 'window' ? 'fixed z-50' : 'absolute z-20'} inset-0 grid place-items-center bg-scrim p-6`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel()
+        if (e.target === e.currentTarget && !busy) onCancel()
       }}
     >
       <div

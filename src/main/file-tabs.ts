@@ -1,4 +1,5 @@
 import type { Tab } from '@shared/types'
+import { foldsCase, samePath as sameFilePath } from '@shared/filePath'
 import { tables } from './runtime'
 
 /**
@@ -7,10 +8,14 @@ import { tables } from './runtime'
  * CLI (`orbital tab new file`) and the chat agent's open_file tool.
  */
 
-/** Compare two file paths the way the file tabs do: slash- and case-insensitively. */
+export { toSlashes as fileTabPath } from '@shared/filePath'
+
+/**
+ * Compare two file paths the way the file tabs do: either slash, and any case
+ * where the filesystem usually ignores it (Windows, macOS).
+ */
 function samePath(a: string, b: string): boolean {
-  const norm = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
-  return norm(a) === norm(b)
+  return sameFilePath(a, b, foldsCase(process.platform))
 }
 
 /** The `file` tab already showing `filePath` in a Worktree, if any. */

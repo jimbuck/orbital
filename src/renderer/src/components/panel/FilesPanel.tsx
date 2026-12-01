@@ -4,7 +4,7 @@ import type { FileNode, GitFileState } from '@shared/types'
 import { fileIcon } from '@renderer/lib/fileIcons'
 import { useFileTree } from '@renderer/lib/fileTree'
 import { useStore, activeWorktree, activePaneId } from '@renderer/store'
-import { fileTabsOf, isWithin, movedPath, openFile, samePath } from '@renderer/lib/openTab'
+import { fileTabsOf, followRename, isWithin, movedPath, openFile, samePath } from '@renderer/lib/openTab'
 import { paneIds } from '@renderer/lib/paneTarget'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { clampMenuPos, type MenuPos } from '../rail/menu'
@@ -200,10 +200,10 @@ function FilesTree({ worktreeId, active }: { worktreeId: string; active: boolean
       if (m.type === 'file') void openFile(worktreeId, m.path, { preview: false })
     } else if (m.kind === 'renamed') {
       // The file tabs follow it — including when what was renamed is a
-      // directory above them.
+      // directory above them — keeping what they hold, unsaved edits too.
       for (const t of fileTabsOf(worktreeId)) {
         const next = t.config.filePath ? movedPath(t.config.filePath, m.from, m.to) : null
-        if (next !== null) fireAndForget(window.orbital.updateTabConfig(t.id, { filePath: next }))
+        if (next !== null) fireAndForget(followRename(t, next))
       }
       // Expansion is keyed by path, so a renamed directory (or one under it)
       // carries its open/closed state across to the new key — otherwise

@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { GitFileState, Tab } from '@shared/types'
+import { toSlashes } from '@shared/filePath'
 import { useStore } from '@renderer/store'
 import { findNode, useFileTree } from '@renderer/lib/fileTree'
 import { imageMime } from '@renderer/lib/markdownAssets'
 import { cleanIpcError } from '@renderer/lib/ipcError'
 import { fireAndForget } from '@renderer/lib/bridge'
-import { registerFileTabSaver } from '@renderer/lib/fileTabSave'
+import {
+  ensureBuffer,
+  getBuffer,
+  mountBuffer,
+  saveFileTab,
+  subscribeBuffer,
+  updateBuffer
+} from '@renderer/lib/fileTabBuffers'
 import {
   canDiff,
   edit,
   followGit,
-  isDirty,
   loadFailed,
   loadNeeds,
   loadSettled,
@@ -20,8 +27,6 @@ import {
   opened,
   request,
   retarget,
-  saveFailed,
-  saved,
   setMode,
   type FileTabState,
   type ViewMode
@@ -46,35 +51,49 @@ const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 const answeredRequests = new WeakSet<object>()
 
 /**
+ * Names each fetch, so its results reach only a buffer still waiting on it.
+ * Module-wide rather than per component: the buffer outlives the component,
+ * and a remounted tab must not reuse the id of a fetch still in flight.
+ */
+let lastLoadId = 0
+
+/**
  * One file, in a tab of its own: `tab.config.filePath` (its staged side when
  * `diffStaged`) shown as editable text, its diff, or a rendered preview, with a
  * File / Diff / Preview toggle — Diff when the file has changes, Preview for
  * markdown, HTML and SVG. Images show as the image.
  *
  * Ctrl+S saves; Ctrl+F / Ctrl+H open the find bar. The first edit of a preview
- * tab (`config.preview`) makes it permanent. Unsaved edits are reported in
- * `store.dirtyTabs`, and the tab registers how to save itself (lib/fileTabSave)
- * so the tab strip can offer to save it on close.
+ * tab (`config.preview`) makes it permanent. The buffer, unsaved edits and
+ * all, is held in lib/fileTabBuffers for the life of the TAB, which also
+ * reports unsaved edits in `store.dirtyTabs` and saves a tab from outside (the
+ * unsaved-close prompt).
  */
 export default function FileTab({ tab, active }: { tab: Tab; active: boolean }): JSX.Element {
   // The tab's own worktree, never the globally active one: every read here is
   // against the repo whose file the tab shows. The worktree switcher changes the active one underneath a mounted tab.
   const worktreeId = tab.worktreeId
-  const filePath = tab.config.filePath ?? ''
+  // Forward slashes, like the file tree's paths (a tab saved before paths
+  // were normalized may still carry backslashes).
+  const filePath = toSlashes(tab.config.filePath ?? '')
   const diffStaged = !!tab.config.diffStaged
   // What git says about the file comes from the worktree's shared file tree,
   // which only refetches while one of its consumers is showing.
   const { tree } = useFileTree(worktreeId, active)
   const gitStateOf = (path: string): GitFileState | undefined => findNode(tree, path)?.gitState
-  const [state, setState] = useState<FileTabState>(() =>
-    opened(filePath, { staged: diffStaged, gitState: gitStateOf(filePath) })
+  // The buffer lives in lib/fileTabBuffers for as long as the tab does, so a
+  // remount (pane split, drag to another pane, worktree switch) keeps it.
+  const tabId = tab.id
+  const [seeded] = useState<FileTabState>(() =>
+    ensureBuffer(tabId, worktreeId, () => opened(filePath, { staged: diffStaged, gitState: gitStateOf(filePath) }))
   )
+  const subscribe = useCallback((onChange: () => void) => subscribeBuffer(tabId, onChange), [tabId])
+  const state = useSyncExternalStore(subscribe, () => getBuffer(tabId) ?? seeded)
+  const setState = useCallback((fn: (s: FileTabState) => FileTabState) => updateBuffer(tabId, fn), [tabId])
   const { file, reveal } = state
-  // The latest state, for the saver the tab strip calls from outside.
   const stateRef = useRef(state)
   stateRef.current = state
-  // Names each fetch, so its results reach only a buffer still waiting on it.
-  const loadIdRef = useRef(0)
+  useEffect(() => mountBuffer(tabId, worktreeId, () => stateRef.current), [tabId, worktreeId])
   const [findSeq, setFindSeq] = useState(0)
   const [replaceSeq, setReplaceSeq] = useState(0)
 
@@ -93,27 +112,17 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
     if (seenTreeRef.current === tree) return
     seenTreeRef.current = tree
     setState((s) => followGit(s, findNode(tree, s.file.path)?.gitState))
-  }, [tree])
+  }, [tree, setState])
 
   // Something outside the tab asked it to show its file a particular way:
   // the git panel (a diff), the palette (the file), a search hit (a line).
   const fileOpen = useStore((s) => s.fileOpen)
   useEffect(() => {
-    if (!fileOpen || fileOpen.tabId !== tab.id || answeredRequests.has(fileOpen)) return
+    if (!fileOpen || fileOpen.tabId !== tabId || answeredRequests.has(fileOpen)) return
     answeredRequests.add(fileOpen)
     const ask = fileOpen
     setState((s) => request(s, ask))
-  }, [fileOpen, tab.id])
-
-  // Unsaved edits, as the rest of the app sees them.
-  const dirty = isDirty(file)
-  const markTabDirty = useStore((s) => s.markTabDirty)
-  const clearTabDirty = useStore((s) => s.clearTabDirty)
-  useEffect(() => {
-    if (dirty) markTabDirty(tab.id)
-    else clearTabDirty(tab.id)
-  }, [dirty, tab.id, markTabDirty, clearTabDirty])
-  useEffect(() => () => clearTabDirty(tab.id), [tab.id, clearTabDirty])
+  }, [fileOpen, tabId, setState])
 
   // Fetch whatever the current mode needs and doesn't have yet. Keyed on the
   // fields that decide that, not on the buffer object: patching `loading` or
@@ -123,7 +132,7 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
   const staged = file.staged
   useEffect(() => {
     if (!path || (!needs.diff && !needs.image && !needs.content)) return
-    const id = ++loadIdRef.current
+    const id = ++lastLoadId
     const { diff: needDiff, image: needImage, content: needContent } = needs
     setState((s) => loadStarted(s, id))
     void (async () => {
@@ -160,24 +169,6 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
     fireAndForget(window.orbital.updateTabConfig(tab.id, { preview: false }))
   }, [tab.id, tab.config.preview, filePath])
 
-  /** Write the draft to disk. Resolves null once saved, else why it failed. */
-  const save = useCallback(async (): Promise<string | null> => {
-    const f = stateRef.current.file
-    if (!isDirty(f)) return null
-    const written = f.draft
-    try {
-      await window.orbital.writeFile(worktreeId, f.path, written)
-      const c = await window.orbital.readFile(worktreeId, f.path)
-      setState((s) => saved(s, f.path, written, c))
-      return null
-    } catch (err) {
-      const reason = cleanIpcError(err)
-      setState((s) => saveFailed(s, f.path, reason))
-      return reason
-    }
-  }, [worktreeId])
-  useEffect(() => registerFileTabSaver(tab.id, save), [tab.id, save])
-
   // Ctrl+S saves (and, like an edit, keeps a preview tab). Ctrl+F / Ctrl+H
   // open the code view's find bar, caught here so they work with focus on the
   // toggle or the breadcrumb too.
@@ -187,7 +178,7 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
     if (key === 's') {
       e.preventDefault()
       keepTab()
-      void save()
+      void saveFileTab(tabId)
     } else if (key === 'f') {
       e.preventDefault()
       setFindSeq((n) => n + 1)

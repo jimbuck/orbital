@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tab, TabConfig, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
-import { __resetOpenFile, isWithin, movedPath, openFile, samePath } from './openTab'
+import { __resetOpenFile, followRename, isWithin, movedPath, openFile, samePath } from './openTab'
 
 /**
  * openFile: every file opener's rule for which tab shows a file — the one
@@ -103,6 +103,22 @@ describe('openFile', () => {
     expect(bridge.createTab).not.toHaveBeenCalled()
   })
 
+  it('drops the title a reused preview tab was given for its previous file', async () => {
+    setState({ worktrees: [worktree([fileTab('P1', 'left', { filePath: 'a.ts', preview: true, title: 'notes' })])] })
+    await openFile('w1', 'b.ts')
+    const patch = bridge.updateTabConfig.mock.calls[0][1] as Record<string, unknown>
+    expect('title' in patch && patch.title === undefined).toBe(true)
+  })
+
+  it('stores the path with forward slashes', async () => {
+    await openFile('w1', 'src\\deep\\b.ts', { preview: false })
+    expect(bridge.createTab).toHaveBeenCalledWith('w1', 'left', 'file', {
+      filePath: 'src/deep/b.ts',
+      diffStaged: false,
+      preview: false
+    })
+  })
+
   it('pins the reused preview tab when the file is opened to stay', async () => {
     setState({ worktrees: [worktree([fileTab('P1', 'left', { filePath: 'a.ts', preview: true })])] })
     await openFile('w1', 'b.ts', { preview: false })
@@ -169,12 +185,27 @@ describe('openFile', () => {
     await openFile('w1', 'b.ts')
     expect(useStore.getState().activeWorktreeId).toBe('w1')
   })
+
+  it('finds a renamed file in its tab before main has broadcast the rename', async () => {
+    const tab = fileTab('F1', 'left', { filePath: 'a.ts' })
+    setState({ worktrees: [worktree([tab])] })
+    await followRename(tab, 'src\\c.ts')
+    expect(bridge.updateTabConfig).toHaveBeenCalledWith('F1', { filePath: 'src/c.ts' })
+
+    await openFile('w1', 'src/c.ts')
+    expect(bridge.createTab).not.toHaveBeenCalled()
+    expect(bridge.setActiveTab).toHaveBeenCalledWith('left', 'F1')
+  })
 })
 
 describe('path helpers', () => {
-  it('compares paths by slash and case', () => {
+  it('compares paths by slash, and by case only where the OS folds it', () => {
     expect(samePath('src\\A.ts', 'src/a.ts')).toBe(true)
     expect(samePath('src/a.ts', 'src/b.ts')).toBe(false)
+    // Linux: two files.
+    expect(samePath('src/A.ts', 'src/a.ts', false)).toBe(false)
+    expect(movedPath('SRC/a', 'src', 'lib', false)).toBeNull()
+    expect(isWithin('SRC/a', 'src', false)).toBe(false)
   })
 
   it('moves a path renamed itself or under a renamed folder, and nothing else', () => {

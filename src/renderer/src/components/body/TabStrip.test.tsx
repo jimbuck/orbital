@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Pane, Tab, TabConfig, TabType, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
-import { registerFileTabSaver } from '@renderer/lib/fileTabSave'
+import { __resetFileTabBuffers, ensureBuffer, updateBuffer } from '@renderer/lib/fileTabBuffers'
+import { edit, opened } from '@renderer/lib/fileBuffer'
+import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
 
 // TabStrip pulls in PaneGroup for the drag type, and PaneGroup pulls in the
 // terminal (xterm, which wants a canvas).
 vi.mock('./PaneGroup', () => ({ TAB_DND: 'application/x-orbital-tab' }))
 import TabStrip, { tabTitle } from './TabStrip'
+import UnsavedCloseHost from './UnsavedCloseHost'
 
 function tab(type: TabType, config: TabConfig = {}): Tab {
   return { id: 't1', worktreeId: 'w1', paneId: 'p1', type, status: null, position: 0, config }
@@ -63,7 +66,6 @@ function setup(tabs: Tab[], opts: { panes?: number } = {}): { pane: Pane; worktr
 
 describe('file tabs on the tab strip', () => {
   let bridge: Record<string, ReturnType<typeof vi.fn>>
-  const unregister: Array<() => void> = []
 
   beforeEach(() => {
     bridge = {
@@ -72,27 +74,46 @@ describe('file tabs on the tab strip', () => {
       closePane: vi.fn(async () => undefined),
       updateTabConfig: vi.fn(async () => undefined),
       terminalAlive: vi.fn(async () => false),
-      renameTab: vi.fn(async () => undefined)
+      renameTab: vi.fn(async () => undefined),
+      writeFile: vi.fn(async () => undefined),
+      readFile: vi.fn(async (_w: string, path: string) => `saved ${path}`)
     }
     vi.stubGlobal('orbital', bridge)
+    __resetFileTabBuffers()
     useStore.setState({
       repos: [{ id: 'p1' }],
       settings: null,
       devServers: {},
-      dirtyTabs: {}
+      dirtyTabs: {},
+      unsavedClose: null
     } as unknown as Parameters<typeof useStore.setState>[0])
   })
 
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
-    for (const off of unregister.splice(0)) off()
   })
 
+  /** The strip, and the window-level prompt that answers its closes (as App mounts it). */
   const strip = (tabs: Tab[], opts?: { panes?: number }): void => {
     const { pane, worktree } = setup(tabs, opts)
-    render(<TabStrip pane={pane} worktree={worktree} />)
+    act(() => {
+      useStore.setState({ worktrees: [worktree] } as unknown as Parameters<typeof useStore.setState>[0])
+    })
+    render(
+      <>
+        <TabStrip pane={pane} worktree={worktree} />
+        <UnsavedCloseHost />
+      </>
+    )
   }
+  /** Give file tab `id` (on `path`) a buffer with unsaved edits, which also marks it dirty. */
+  const edited = (id: string, path: string): void =>
+    act(() => {
+      ensureBuffer(id, 'w1', () => opened(path))
+      updateBuffer(id, (s) => ({ ...s, file: { ...s.file, content: 'old\n', draft: 'old\n' } }))
+      updateBuffer(id, (s) => edit(s, 'new\n'))
+    })
   const chip = (title: string): HTMLElement => screen.getByText(title).closest('[role="tab"]') as HTMLElement
   const dirty = (...ids: string[]): void =>
     act(() => {
@@ -164,35 +185,31 @@ describe('file tabs on the tab strip', () => {
     })
 
     it("Don't Save closes it without saving", async () => {
-      const save = vi.fn(async () => null)
-      unregister.push(registerFileTabSaver('F1', save))
       strip([fileStripTab('F1', 'file', { filePath: 'a.ts' })])
-      dirty('F1')
+      edited('F1', 'a.ts')
       closeDirty('a.ts')
       fireEvent.click(screen.getByRole('button', { name: "Don't Save" }))
       await flush()
-      expect(save).not.toHaveBeenCalled()
+      expect(bridge.writeFile).not.toHaveBeenCalled()
       expect(bridge.closeTab).toHaveBeenCalledWith('F1')
       expect(dialog()).toBeNull()
     })
 
-    it('Save saves it through the tab, then closes it', async () => {
-      const save = vi.fn(async () => null)
-      unregister.push(registerFileTabSaver('F1', save))
+    it('Save saves its edits, then closes it', async () => {
       strip([fileStripTab('F1', 'file', { filePath: 'a.ts' })])
-      dirty('F1')
+      edited('F1', 'a.ts')
       closeDirty('a.ts')
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await flush()
-      expect(save).toHaveBeenCalledTimes(1)
+      expect(bridge.writeFile).toHaveBeenCalledWith('w1', 'a.ts', 'new\n')
       expect(bridge.closeTab).toHaveBeenCalledWith('F1')
       expect(dialog()).toBeNull()
     })
 
     it('keeps the prompt, with the reason, when the save fails', async () => {
-      unregister.push(registerFileTabSaver('F1', async () => 'EACCES: permission denied'))
+      bridge.writeFile.mockRejectedValueOnce(new Error('EACCES: permission denied'))
       strip([fileStripTab('F1', 'file', { filePath: 'a.ts' })])
-      dirty('F1')
+      edited('F1', 'a.ts')
       closeDirty('a.ts')
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await flush()
@@ -248,6 +265,54 @@ describe('file tabs on the tab strip', () => {
       await flush()
       expect(bridge.closeTab).toHaveBeenCalledWith('F1')
       expect(bridge.closePane).toHaveBeenCalledWith('w1', 'pane1')
+    })
+
+    describe('while a save is under way', () => {
+      /** Lets the pending write finish. */
+      let finish: () => void = () => {}
+      beforeEach(() => {
+        bridge.writeFile.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finish = resolve
+            })
+        )
+      })
+
+      it('ignores Escape and the scrim, then closes once saved', async () => {
+        strip([fileStripTab('F1', 'file', { filePath: 'a.ts' })])
+        edited('F1', 'a.ts')
+        closeDirty('a.ts')
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        fireEvent.keyDown(window, { key: 'Escape' })
+        fireEvent.mouseDown(dialog()!.parentElement!)
+        expect(dialog()).toBeTruthy()
+
+        await act(async () => finish())
+        await flush()
+        expect(bridge.closeTab).toHaveBeenCalledWith('F1')
+        expect(dialog()).toBeNull()
+      })
+
+      it('goes no further once the close is replaced by another', async () => {
+        const then = vi.fn()
+        const f2 = fileStripTab('F2', 'file', { filePath: 'b.ts' })
+        strip([fileStripTab('F1', 'file', { filePath: 'a.ts' }), f2])
+        edited('F1', 'a.ts')
+        edited('F2', 'b.ts')
+        closeDirty('a.ts')
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        // Another close comes along (say, from the palette) before the save lands.
+        act(() => closeUnsavedFirst([f2], then))
+        await act(async () => finish())
+        await flush()
+
+        // The save stands, but the first close does not carry on.
+        expect(bridge.writeFile).toHaveBeenCalledWith('w1', 'a.ts', 'new\n')
+        expect(bridge.closeTab).not.toHaveBeenCalled()
+        expect(within(dialog()!).getByText('b.ts')).toBeTruthy()
+        expect(then).not.toHaveBeenCalled()
+      })
     })
   })
 })

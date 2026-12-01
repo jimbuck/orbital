@@ -16,6 +16,7 @@ import {
 import type { FileNode } from '@shared/types'
 import { ContextMenu, MenuConfirm, MenuItem, MenuPrompt, type MenuPos } from '../rail/menu'
 import { fileManagerName } from '@renderer/lib/platform'
+import { isWithin } from '@renderer/lib/filePaths'
 
 /**
  * What a completed operation did, handed back to the files panel so it can
@@ -120,7 +121,7 @@ export default function FileContextMenu({
   const isRoot = node.path === ''
   const parentDir = parentDirOf(node)
   const label = isDir ? 'folder' : 'file'
-  const unsavedInside = unsavedPaths.filter((p) => p === node.path || p.startsWith(`${node.path}/`))
+  const unsavedInside = unsavedPaths.filter((p) => isWithin(p, node.path))
   const losesEdits = unsavedInside.length > 0
 
   /**

@@ -46,6 +46,7 @@ import { useStore, activePaneId, type Store } from '@renderer/store'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { captureRepoId } from '@renderer/lib/taskScope'
 import { openTab } from '@renderer/lib/openTab'
+import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
 import { saveSetting, settingOf } from '@renderer/lib/settings'
 import { editCopy, editPaste, editSelectAll } from '@renderer/lib/editActions'
 import { setFontLigatures, setThemeMode, systemThemeId, themeModeLabel } from '@renderer/lib/theme'
@@ -233,7 +234,8 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
         group: 'Tabs',
         label: 'Close Active Tab',
         icon: X,
-        run: () => fireAndForget(window.orbital.closeTab(tab.id))
+        // A file with unsaved edits asks save / discard / cancel first, as on the tab strip.
+        run: () => closeUnsavedFirst([tab], (rest) => rest.forEach((t) => fireAndForget(window.orbital.closeTab(t.id))))
       })
     }
   }
@@ -262,7 +264,8 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
         group: 'Panes',
         label: 'Close Pane',
         icon: Columns2,
-        run: () => fireAndForget(window.orbital.closePane(wid, pane.id))
+        // The pane's tabs go with it, so unsaved files ask first.
+        run: () => closeUnsavedFirst(pane.tabs, () => fireAndForget(window.orbital.closePane(wid, pane.id)))
       })
     }
   }

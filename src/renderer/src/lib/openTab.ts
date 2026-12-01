@@ -1,6 +1,9 @@
 import type { GitFileState, Pane, Tab, TabConfig, TabType } from '@shared/types'
 import { useStore, activePaneId } from '@renderer/store'
 import { settingOf } from '@renderer/lib/settings'
+import { toSlashes } from '@shared/filePath'
+import { samePath } from './filePaths'
+import { renameBuffer } from './fileTabBuffers'
 import { resolveOpenTarget, type OpenTarget } from './paneTarget'
 
 /**
@@ -49,26 +52,8 @@ export async function openTab(
 
 /* ---- Files ---------------------------------------------------------------- */
 
-/** A file path as the file tabs compare them: forward slashes, any case (as main/file-tabs does). */
-const normPath = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
-
-/** Whether two file paths name the same file. */
-export const samePath = (a: string, b: string): boolean => normPath(a) === normPath(b)
-
-/**
- * Where `path` ends up when `from` is renamed to `to`: itself, or anything
- * under it when `from` is a directory, moves; null when the rename doesn't
- * touch it. Compared like {@link samePath}.
- */
-export function movedPath(path: string, from: string, to: string): string | null {
-  const p = normPath(path)
-  const f = normPath(from)
-  if (p === f) return to
-  return p.startsWith(`${f}/`) ? to + path.replace(/\\/g, '/').slice(from.length) : null
-}
-
-/** Whether `path` is `dir` or lies under it (compared like {@link samePath}). */
-export const isWithin = (path: string, dir: string): boolean => movedPath(path, dir, dir) !== null
+// How file tabs compare paths lives in lib/filePaths; re-exported for the callers that open files.
+export { isWithin, movedPath, samePath } from './filePaths'
 
 /**
  * File tabs this module just created or pointed at another file, which main
@@ -150,8 +135,9 @@ export interface OpenFileOptions {
  * `store.fileOpen` request once it exists; a TabConfig has no room for them.
  */
 export function openFile(worktreeId: string, path: string, opts: OpenFileOptions = {}): Promise<void> {
-  // One at a time, so each open sees the tabs the one before it made.
-  const run = chain.then(() => openFileNow(worktreeId, path, opts))
+  // One at a time, so each open sees the tabs the one before it made. Stored
+  // with forward slashes, like every file tab's path.
+  const run = chain.then(() => openFileNow(worktreeId, toSlashes(path), opts))
   chain = run.catch(() => undefined)
   return run
 }
@@ -195,7 +181,10 @@ async function openFileNow(worktreeId: string, path: string, opts: OpenFileOptio
       (t) => t.paneId === target.paneId && !!t.config.preview && !dirty[t.id]
     )
     if (reusable) {
-      const patch: TabConfig = { filePath: path, diffStaged: staged, preview }
+      // A title the tab was given was for the file it showed; the next one
+      // goes by its own name. (main merges the patch, and drops the
+      // undefined key when it writes the config.)
+      const patch: TabConfig = { filePath: path, diffStaged: staged, preview, title: undefined }
       remember({ ...reusable, config: { ...reusable.config, ...patch } })
       await window.orbital.updateTabConfig(reusable.id, patch)
       await window.orbital.setActiveTab(reusable.paneId, reusable.id)
@@ -207,4 +196,17 @@ async function openFileNow(worktreeId: string, path: string, opts: OpenFileOptio
   const tab = await openTab(worktreeId, 'file', { filePath: path, diffStaged: staged, preview }, opts.avoidPaneId)
   if (tab) remember(tab)
   ask(tab)
+}
+
+/**
+ * File `tab`'s file was renamed (or moved with a directory above it) to
+ * `path`: point the tab there, keeping what it holds — the buffer, unsaved
+ * edits included, only changes its path (see fileTabBuffers.renameBuffer), so
+ * the tab doesn't start over on the "new" file when its config catches up.
+ */
+export async function followRename(tab: Tab, path: string): Promise<void> {
+  const filePath = toSlashes(path)
+  renameBuffer(tab.id, filePath)
+  remember({ ...tab, config: { ...tab.config, filePath } })
+  await window.orbital.updateTabConfig(tab.id, { filePath })
 }

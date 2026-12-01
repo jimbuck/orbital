@@ -11,6 +11,7 @@ import type {
   Worktree,
   Task,
   Settings,
+  Tab,
   UpdateStatus,
   WorkspaceInfo
 } from '@shared/types'
@@ -84,12 +85,22 @@ interface UIState {
    */
   fileOpen: FileOpenRequest | null
   /**
-   * File tabs holding edits not yet saved (tabId → true). Set and cleared by
-   * each FileTab as its buffer changes (and cleared when it unmounts), and read
-   * by whatever closes tabs — the tab strip asks save / discard / cancel first —
-   * and by the dirty dot on the tab's chip. Renderer-only.
+   * File tabs holding edits not yet saved (tabId → true). Kept in step with
+   * each tab's buffer by lib/fileTabBuffers — cleared when the edits are saved
+   * or the tab is closed, not when its component unmounts — and read by
+   * whatever closes tabs (see `unsavedClose`) and by the dirty dot on the
+   * tab's chip. Renderer-only.
    */
   dirtyTabs: Record<string, true>
+  /**
+   * A close waiting on save / discard / cancel for file tabs with unsaved
+   * edits: the head of `queue` is being asked about, and `then` carries on
+   * with the close once every one is answered. Made by lib/unsavedClose and
+   * answered by the window-level UnsavedCloseHost. `id` names the request, so
+   * an answer that lands after it was cancelled or replaced does nothing.
+   * Renderer-only.
+   */
+  unsavedClose: UnsavedCloseRequest | null
   /** Count of Worktrees currently needing attention (drives the title-bar banner). */
   alertCount: number
   /** Auto-updater state (drives the "restart to update" pill and the About dialog). */
@@ -129,6 +140,15 @@ export interface FileOpenRequest extends FileOpenTarget {
   tabId: string
   staged: boolean
   seq: number
+}
+
+/** See `unsavedClose`. */
+export interface UnsavedCloseRequest {
+  id: number
+  /** Tabs with unsaved edits still to be asked about, the head first. */
+  queue: Tab[]
+  /** The rest of the close, once every queued tab is answered. */
+  then: () => void
 }
 
 interface Data {
@@ -325,6 +345,7 @@ export const useStore = create<Store>((set, get) => ({
   activePaneIds: {},
   fileOpen: null,
   dirtyTabs: {},
+  unsavedClose: null,
   alertCount: 0,
   updateStatus: { phase: 'idle' },
   zoomFactor: 1,

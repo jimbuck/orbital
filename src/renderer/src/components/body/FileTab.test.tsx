@@ -8,7 +8,8 @@ import {
   __setMarkdownAssetBridge,
   __setMarkdownAssetCacheTtl
 } from '@renderer/lib/markdownAssets'
-import { saveFileTab } from '@renderer/lib/fileTabSave'
+import { __resetFileTabBuffers, saveFileTab } from '@renderer/lib/fileTabBuffers'
+import { __resetOpenFile, followRename } from '@renderer/lib/openTab'
 import FileTab from './FileTab'
 
 beforeEach(() => {
@@ -75,6 +76,8 @@ describe('FileTab', () => {
     disk = { 'a.txt': 'alpha\n', 'b.txt': 'beta\n' }
     tree = flatTree(Object.keys(disk))
     __resetFileTreeRegistry()
+    __resetFileTabBuffers()
+    __resetOpenFile()
     __setFileTreeBridge({ fileTree: async () => tree, onGitChanged: () => () => {} })
     bridge = {
       readFile: vi.fn(async (_w: string, path: string) => disk[path]),
@@ -212,12 +215,97 @@ describe('FileTab', () => {
     expect(dirty()).toBe(false)
   })
 
-  it('clears its unsaved mark when it goes away', async () => {
+  it('clears its unsaved mark when its tab is closed', async () => {
     const { unmount } = await mount()
     type('alpha, edited\n')
     expect(dirty()).toBe(true)
+    // Not in any of the store's worktrees: the tab is gone, not just its view.
     unmount()
     expect(dirty()).toBe(false)
+  })
+
+  /* ---- Outliving the component ---------------------------------------- */
+
+  /** Put tab F1 on `config`'s file into w1's pane, as main's broadcast would. */
+  function inStore(config: TabConfig): void {
+    const w1: Worktree = {
+      ...worktree('w1'),
+      panes: [{ id: 'pane1', worktreeId: 'w1', activeTabId: 'F1', tabs: [fileTab('w1', config)] }]
+    }
+    act(() => {
+      useStore.setState({ worktrees: [w1, worktree('w2')] } as unknown as Parameters<typeof useStore.setState>[0])
+    })
+  }
+
+  it('keeps its unsaved edits across a remount (a split, a move to another pane, a worktree switch)', async () => {
+    inStore({ filePath: 'a.txt' })
+    const { unmount } = await mount()
+    type('alpha, edited\n')
+    unmount()
+    // Still open, so still unsaved.
+    expect(dirty()).toBe(true)
+
+    await mount()
+    expect(editor().value).toBe('alpha, edited\n')
+    expect(dirty()).toBe(true)
+    expect(bridge.readFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('forgets the edits once the tab is closed while not on screen', async () => {
+    inStore({ filePath: 'a.txt' })
+    const { unmount } = await mount()
+    type('alpha, edited\n')
+    unmount()
+    act(() => {
+      useStore.setState({ worktrees: [worktree('w1'), worktree('w2')] } as unknown as Parameters<typeof useStore.setState>[0])
+    })
+    expect(dirty()).toBe(false)
+    await mount()
+    expect(editor().value).toBe('alpha\n')
+  })
+
+  it('can be saved from outside while not on screen', async () => {
+    inStore({ filePath: 'a.txt' })
+    const { unmount } = await mount()
+    type('alpha, edited\n')
+    unmount()
+    let error: string | null = 'unset'
+    await act(async () => {
+      error = await saveFileTab('F1')
+    })
+    expect(error).toBeNull()
+    expect(bridge.writeFile).toHaveBeenCalledWith('w1', 'a.txt', 'alpha, edited\n')
+    expect(dirty()).toBe(false)
+  })
+
+  it('keeps its unsaved edits when its file is renamed', async () => {
+    inStore({ filePath: 'a.txt' })
+    const { rerender } = await mount()
+    type('alpha, edited\n')
+    // The explorer renamed a.txt to c.txt on disk; the tab follows.
+    disk['c.txt'] = disk['a.txt']
+    delete disk['a.txt']
+    await act(async () => {
+      await followRename(fileTab('w1', { filePath: 'a.txt' }), 'c.txt')
+    })
+    expect(bridge.updateTabConfig).toHaveBeenCalledWith('F1', { filePath: 'c.txt' })
+    rerender(<FileTab tab={fileTab('w1', { filePath: 'c.txt' })} active />)
+    await flush()
+    expect(editor().value).toBe('alpha, edited\n')
+    expect(dirty()).toBe(true)
+    expect(screen.getByText('c.txt')).toBeTruthy()
+    expect(bridge.readFile).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    await flush()
+    expect(bridge.writeFile).toHaveBeenCalledWith('w1', 'c.txt', 'alpha, edited\n')
+  })
+
+  it('reads a path stored with backslashes as the same file', async () => {
+    disk['src/x.txt'] = 'x\n'
+    await mount({ filePath: 'src\\x.txt' })
+    expect(bridge.readFile).toHaveBeenCalledWith('w1', 'src/x.txt')
+    expect(screen.getByText('x.txt')).toBeTruthy()
   })
 
   it('makes a preview tab permanent on its first edit, once', async () => {

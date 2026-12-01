@@ -14,6 +14,7 @@
  */
 import type { FileDiff, GitFileState } from '@shared/types'
 import { imageMime } from './markdownAssets'
+import { samePath } from './filePaths'
 
 export type ViewMode = 'file' | 'diff' | 'preview'
 
@@ -114,8 +115,20 @@ export function retarget(
   path: string,
   opts: { staged?: boolean; gitState?: GitFileState } = {}
 ): FileTabState {
-  if (s.file.path === path && s.file.staged === (opts.staged ?? false)) return s
+  if (samePath(s.file.path, path) && s.file.staged === (opts.staged ?? false)) return s
   return opened(path, opts)
+}
+
+/**
+ * The file itself was renamed (or moved with a directory above it) to `path`:
+ * the same file under a new name, so everything held for it — the text, any
+ * unsaved edits, the view — carries over. What git says and any cached diff
+ * were about the old path; the next tree refresh says what is true now.
+ */
+export function renamed(s: FileTabState, path: string): FileTabState {
+  const f = s.file
+  if (f.path === path) return s
+  return withFile(s, { ...f, path, gitState: undefined, diff: null, mode: f.mode === 'diff' ? 'file' : f.mode })
 }
 
 /**
@@ -135,7 +148,9 @@ export function retarget(
 export function request(s: FileTabState, ask: FileRequest): FileTabState {
   const { path, staged, gitState, line } = ask
   const wantsDiff = line === undefined && (staged || gitState !== undefined)
-  const base = s.file.path === path ? s.file : freshBuffer(path, { staged, gitState })
+  // Same file however the path is spelled (slashes, case where the OS folds
+  // it): the buffer, and the tab's own spelling of its path, are kept.
+  const base = samePath(s.file.path, path) ? s.file : freshBuffer(path, { staged, gitState })
   const file: FileBuffer = {
     ...base,
     staged,
@@ -143,7 +158,7 @@ export function request(s: FileTabState, ask: FileRequest): FileTabState {
     // Drop a cached diff only when one was asked for (or the side changed):
     // the panel's row is fresher than anything cached here.
     diff: wantsDiff || base.staged !== staged ? null : base.diff,
-    mode: wantsDiff && !imageMime(path) ? 'diff' : line !== undefined ? 'file' : base.mode
+    mode: wantsDiff && !imageMime(base.path) ? 'diff' : line !== undefined ? 'file' : base.mode
   }
   return { file, reveal: line === undefined ? null : { line, seq: ask.seq } }
 }

@@ -20,7 +20,7 @@ import { recordAgentSession } from '../services/agents/launch'
 import { loadProjectMap } from '../services/project-map'
 import { agentTabConfig } from '../agent-tab'
 import { createTabInWorktree } from '../tabs'
-import { activateFileTab, findFileTab } from '../file-tabs'
+import { activateFileTab, fileTabPath, findFileTab } from '../file-tabs'
 import { createWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from './folders'
 import { hookFired, statusReported } from '../status'
@@ -312,9 +312,11 @@ const handlers: Record<ControlCommand, Handler> = {
     if (type === 'file') {
       // One tab per file: opening one that is already open activates its tab.
       if (!arg) return { ok: false, error: 'a file tab needs a path: orbital tab new file <path>' }
-      const open = findFileTab(worktreeId, arg)
+      // Stored with forward slashes, like every file tab's path, whichever the user typed.
+      const filePath = fileTabPath(arg)
+      const open = findFileTab(worktreeId, filePath)
       if (open) activateFileTab(open)
-      const tab = open ?? createTabInWorktree(worktreeId, null, 'file', { filePath: arg })
+      const tab = open ?? createTabInWorktree(worktreeId, null, 'file', { filePath })
       runtime.broadcastState()
       return { ok: true, data: { id: tab.id, type: tab.type, ...where() } }
     }

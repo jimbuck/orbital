@@ -241,6 +241,12 @@ describe('projects', () => {
     expect(createTabInWorktree).toHaveBeenCalledTimes(1)
   })
 
+  it('tab new file stores the path with forward slashes, whichever the user typed', async () => {
+    const { apiRoot } = platform()
+    await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'file', arg: 'src\\deep\\a.ts' } })
+    expect(createTabInWorktree).toHaveBeenLastCalledWith(apiRoot.id, null, 'file', { filePath: 'src/deep/a.ts' })
+  })
+
   it('tab new editor is the old name of a file tab', async () => {
     const { apiRoot } = platform()
     const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'editor', arg: 'README.md' } })
@@ -260,7 +266,8 @@ describe('projects', () => {
     const later = tables.tabs.create({ worktreeId: apiRoot.id, paneId: pane, type: 'terminal' })
     expect(tables.worktrees.get(apiRoot.id)!.panes[0].activeTabId).toBe(later.id)
 
-    const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'editor', arg: 'src\\a.ts' } })
+    // Either slash names the same file (case is folded only on Windows and macOS).
+    const res = await handleControl({ cmd: 'tab-new', worktreeId: apiRoot.id, args: { type: 'editor', arg: 'src\\A.ts' } })
     expect(res).toMatchObject({ ok: true, data: { id: open.id, type: 'file' } })
     expect(createTabInWorktree).not.toHaveBeenCalled()
     expect(tables.worktrees.get(apiRoot.id)!.panes[0].activeTabId).toBe(open.id)
