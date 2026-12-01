@@ -415,6 +415,34 @@ describe('ClaudeSdkDriver mapping', () => {
     expect(t.q().closed).toBe(true)
     expect(t.events.filter((e) => e.t === 'session' && e.info.state === 'ended')).toHaveLength(1)
   })
+
+  it('/clear (conversation_reset) empties the thread and takes the new session id', async () => {
+    const t = setup()
+    await t.start
+    await t.driver.send({ text: 'hello' })
+    t.q().emit(init())
+    t.q().emit(result())
+    await flush()
+    t.q().emit({ type: 'conversation_reset', session_id: SID })
+    t.q().emit(init({ session_id: 'new-session' }))
+    await flush()
+    expect(t.events).toContainEqual({ t: 'reset', items: [expect.objectContaining({ kind: 'notice', text: 'Conversation cleared.' })] })
+    expect(t.events.at(-1)).toMatchObject({ t: 'session', info: { sessionId: 'new-session' } })
+  })
+
+  it('offers auto instead of skip-permissions, and stays put with a notice when a mode is refused', async () => {
+    const t = setup()
+    await t.start
+    const offered = t.events.find((e) => e.t === 'session' && e.info.permissionModes)
+    expect(offered).toMatchObject({ info: { permissionModes: ['default', 'acceptEdits', 'plan', 'auto'] } })
+    await t.driver.setPermissionMode('auto')
+    expect(t.q().setPermissionMode).toHaveBeenCalledWith('auto')
+    expect(t.events).toContainEqual({ t: 'session', info: { permissionMode: 'auto' } })
+    t.q().setPermissionMode.mockRejectedValueOnce(new Error('Auto mode is not available'))
+    await t.driver.setPermissionMode('acceptEdits')
+    expect(t.events.at(-1)).toEqual({ t: 'session', info: { permissionMode: 'auto' } })
+    expect(t.items().some((i) => i.kind === 'notice' && /not available/.test(i.text))).toBe(true)
+  })
 })
 
 describe('mapping helpers', () => {

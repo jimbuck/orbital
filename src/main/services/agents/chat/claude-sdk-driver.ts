@@ -88,7 +88,13 @@ export interface ClaudeSdkDriverDeps {
 /** Longest tool output kept on an item (the full text lives in the transcript). */
 export const MAX_TOOL_OUTPUT = 20_000
 const STDERR_KEEP = 4_000
-const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypassPermissions']
+const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']
+/**
+ * What the picker offers. Skipping permissions outright is left out: auto
+ * covers "stop asking me" with a classifier still in the loop, and bypass
+ * would need allowDangerouslySkipPermissions on every query.
+ */
+const PICKER_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto']
 /** Orbital's own MCP tools: the model calls them to show the user something, so they never prompt. */
 const AUTO_ALLOW_TOOLS = new Set(['mcp__orbital__show_artifact', 'mcp__orbital__open_file'])
 const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate'])
@@ -448,7 +454,10 @@ export class ClaudeSdkDriver implements AgentDriver {
     this.sessionId = opts.session?.id
     this.materialized = !!opts.session?.resume
     this.capabilities = { ...this.capabilities, artifacts: !!opts.mcpServers?.some((s) => s.name === 'orbital') }
-    this.emit({ t: 'session', info: { state: 'starting', capabilities: this.capabilities, cwd: opts.cwd, sessionId: this.sessionId } })
+    this.emit({
+      t: 'session',
+      info: { state: 'starting', capabilities: this.capabilities, cwd: opts.cwd, sessionId: this.sessionId, permissionModes: PICKER_MODES }
+    })
     try {
       this.launch = await this.deps.resolveLaunch(opts.execPath)
     } catch (err) {
@@ -527,9 +536,19 @@ export class ClaudeSdkDriver implements AgentDriver {
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
-    if (this.opts) this.opts = { ...this.opts, permissionMode: mode }
-    const res = await this.query?.setPermissionMode?.(mode)
+    const before = this.opts?.permissionMode ?? 'default'
+    let res: { mode?: string } | undefined | void
+    try {
+      res = await this.query?.setPermissionMode?.(mode)
+    } catch (err) {
+      // e.g. auto mode isn't available on this account or is disabled by settings.
+      const why = err instanceof Error ? err.message : String(err)
+      this.emit({ t: 'item', item: this.notice('warn', `Couldn't switch to ${mode}: ${why}`) })
+      this.emit({ t: 'session', info: { permissionMode: before } })
+      return
+    }
     const now = res && isPermissionMode(res.mode) ? res.mode : mode
+    if (this.opts) this.opts = { ...this.opts, permissionMode: now }
     this.emit({ t: 'session', info: { permissionMode: now } })
   }
 
@@ -699,6 +718,12 @@ export class ClaudeSdkDriver implements AgentDriver {
         return this.handleAssistant(msg, parentId)
       case 'user':
         return this.handleUser(msg, parentId)
+      case 'conversation_reset':
+        // /clear: the CLI starts a new session (a fresh init with a new id
+        // follows), so the thread starts over too.
+        this.tools.clear()
+        this.emit({ t: 'reset', items: [this.notice('info', 'Conversation cleared.')] })
+        return
       case 'rate_limit_event': {
         const info = isObj(msg.rate_limit_info) ? msg.rate_limit_info : {}
         this.emit({

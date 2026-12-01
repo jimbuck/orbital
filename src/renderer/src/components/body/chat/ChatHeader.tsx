@@ -1,5 +1,5 @@
 import { useState, type ComponentType, type JSX } from 'react'
-import { Gauge, MessagesSquare, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Map as MapIcon, Square, SquareTerminal } from 'lucide-react'
+import { FoldVertical, Gauge, MessagesSquare, Sparkles, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Map as MapIcon, Square, SquareTerminal } from 'lucide-react'
 import type { ChatSessionInfo, PermissionMode, RateLimitInfo } from '@shared/chat'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { useChat } from '@renderer/lib/chatStore'
@@ -40,6 +40,13 @@ const MODES: (PickerOption<PermissionMode> & { Icon: ComponentType<BrandIconProp
     Icon: ShieldCheck
   },
   { value: 'plan', label: 'Plan only', description: 'Reads and proposes a plan. Changes nothing until you approve it.', tone: 'purple', Icon: MapIcon },
+  {
+    value: 'auto',
+    label: 'Auto',
+    description: 'A classifier approves safe actions and blocks risky ones. Asks you only when it can’t tell.',
+    tone: 'accent',
+    Icon: Sparkles
+  },
   {
     value: 'bypassPermissions',
     label: 'Skip permissions',
@@ -229,9 +236,13 @@ export function ChatHeader({
   const running = useChat(tabId, (s) => s?.turn?.state === 'running')
   const caps = session?.capabilities
   const mode = session?.permissionMode
-  const modeOptions = MODES.filter((m) => m.value !== 'plan' || caps?.planMode)
+  const offered = session?.permissionModes
+  const modeOptions = MODES.filter((m) => (offered ? offered.includes(m.value) : m.value !== 'auto')).filter(
+    (m) => m.value !== 'plan' || caps?.planMode
+  )
   const ModeIcon = MODES.find((m) => m.value === mode)?.Icon ?? ShieldQuestion
   const models = session?.models ?? []
+  const canCompact = session?.state === 'ready' && !!session.commands?.some((c) => c.name === 'compact')
 
   return (
     <div className="flex h-8 flex-none items-center gap-1 border-b border-line bg-pane pl-3 pr-1.5">
@@ -272,6 +283,19 @@ export function ChatHeader({
       <div className="min-w-0 flex-1" />
 
       {session && <UsageMeter session={session} />}
+
+      {canCompact && (
+        <button
+          type="button"
+          disabled={running}
+          onClick={() => fireAndForget(window.orbital.chatSend(tabId, { text: '/compact' }))}
+          aria-label="Compact conversation"
+          title={running ? 'Compact conversation (after this reply)' : 'Compact conversation: summarize it to free up context'}
+          className={`${ICON_BTN} disabled:opacity-40`}
+        >
+          <FoldVertical size={13} strokeWidth={1.5} />
+        </button>
+      )}
 
       {running && caps?.interrupt && (
         <button

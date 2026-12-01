@@ -110,6 +110,7 @@ const MODE_ALIASES: Record<PermissionMode, string[]> = {
   default: ['default', 'agent', 'code', 'build', 'normal'],
   acceptEdits: ['acceptedits', 'accept_edits', 'accept-edits', 'autoedit', 'auto_edit', 'auto-edit'],
   plan: ['plan', 'planning', 'architect'],
+  auto: ['auto'],
   bypassPermissions: ['bypasspermissions', 'bypass_permissions', 'bypass', 'yolo', 'full-access', 'full_access', 'fullaccess']
 }
 
@@ -397,6 +398,9 @@ export class AcpDriver implements AgentDriver {
           sessionId: this.sessionId!,
           capabilities: { ...this.capabilities },
           ...(current ? { permissionMode: current } : {}),
+          permissionModes: (['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const).filter(
+            (m) => acpModeFor(m, this.modes) !== undefined
+          ),
           ...(modelList.length ? { models: modelList } : {}),
           ...(model ? { model } : {}),
           ...(agentInfo?.version ? { version: String(agentInfo.version) } : {})

@@ -42,7 +42,11 @@ export interface ChatCapabilities {
   publish: boolean
 }
 
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+/**
+ * 'auto' is Claude Code's classifier mode: a model approves or denies each
+ * tool call and only asks the user when it can't decide.
+ */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 
 /** How the session's calls are billed, from `claude auth status` / the key setting. */
 export type ChatBilling = 'subscription' | 'api-key' | 'unknown'
@@ -106,6 +110,8 @@ export interface ChatSessionInfo {
   model?: string
   models?: ChatModelOption[]
   permissionMode?: PermissionMode
+  /** The modes the picker offers, in order. Unset: every mode the UI knows. */
+  permissionModes?: PermissionMode[]
   commands?: SlashCommand[]
   billing?: ChatBilling
   /** Last four chars of the API key in use, when billing is 'api-key'. */

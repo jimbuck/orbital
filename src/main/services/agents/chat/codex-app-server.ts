@@ -274,6 +274,8 @@ export class CodexAppServerDriver implements AgentDriver {
         state: 'starting',
         cwd: opts.cwd,
         permissionMode: this.permissionMode,
+        // Codex has no classifier mode; its full-access sandbox is the "don't ask" option.
+        permissionModes: ['default', 'acceptEdits', 'bypassPermissions'],
         ...(opts.model ? { model: opts.model } : {})
       }
     })
