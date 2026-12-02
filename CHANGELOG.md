@@ -2,6 +2,26 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.52.0](https://github.com/jimbuck/orbital/compare/v1.51.0...v1.52.0) (2026-12-02)
+
+
+### Features
+
+* **chat:** message origins and one send at a time ([2da2722](https://github.com/jimbuck/orbital/commit/2da27226ada3af17cfa15951df434f85682fdc2e))
+* **chat:** request hook, open requests and restart detection on sessions ([180db49](https://github.com/jimbuck/orbital/commit/180db49fa40948bdf6f9f6aa1d2e48701ed9fd38))
+* **cli:** orbital agent wait ([d4c3b6c](https://github.com/jimbuck/orbital/commit/d4c3b6c8acbf6db2780cf71238c6503c3cb1a2f5))
+* **cli:** orbital agents and orbital agent show ([59bf95f](https://github.com/jimbuck/orbital/commit/59bf95faae4c4e6ba497cfd80046f2aec41a5cc9))
+* **cli:** orbital worktree remove ([25e5812](https://github.com/jimbuck/orbital/commit/25e58127d3ced4c9068e4de036bcdb2e3a0cd29f))
+* **delegation-ui:** agent updates, briefs and steers as transcript items ([3012f2e](https://github.com/jimbuck/orbital/commit/3012f2e730c58548c45ab13e23738479ddd28646))
+* **delegation-ui:** count waiting agents on the rail ([6a745fb](https://github.com/jimbuck/orbital/commit/6a745fb80b73d44e4ca9f827ea23339c6b4f84bf))
+* **delegation-ui:** delegation state in the store and tree helpers ([a194f0d](https://github.com/jimbuck/orbital/commit/a194f0d46605df49bb6653c7f54219598a1d7385))
+* **delegation-ui:** subagents card and started-by line in agent chats ([7826cff](https://github.com/jimbuck/orbital/commit/7826cff9dbf564f897a55b9d2ff1569edd90fceb))
+* **delegation-ui:** tab badges and a prompt when closing a parent ([806252f](https://github.com/jimbuck/orbital/commit/806252fb49d4b1b4663c9d696b70e099161b8128))
+* **delegation:** delegate, report, and deliver between turns ([6d4e308](https://github.com/jimbuck/orbital/commit/6d4e308fe78e3fd29420ccdbe3a88d303992565d))
+* **delegation:** delegation tables, store and limits ([aea7ca1](https://github.com/jimbuck/orbital/commit/aea7ca14d6d86dd648ac5d7587b428c7c1ecec90))
+* **delegation:** remove_worktree tool and merged child worktree cleanup ([6caf5db](https://github.com/jimbuck/orbital/commit/6caf5db43410029f324dd904b355dd31e95dcfd5))
+* **delegation:** steer, answer, escalate and recover ([ca7f38a](https://github.com/jimbuck/orbital/commit/ca7f38a28d64eb79fa55a23ec5c27b42734b79ac))
+
 # [1.51.0](https://github.com/jimbuck/orbital/compare/v1.50.1...v1.51.0) (2026-12-01)
 
 
