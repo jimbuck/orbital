@@ -11,6 +11,7 @@ import {
   keepArtifacts,
   switchAgentView,
   versionGap,
+  startModeFor,
   withSessionChoices,
   type ChatServiceDeps,
   type ViewSwitchDeps
@@ -297,6 +298,22 @@ describe('withSessionChoices', () => {
       permissionMode: 'default'
     })
     expect(withSessionChoices(opts, session)).toEqual(opts)
+  })
+
+  it("starts in the workspace's default only when neither the start nor the session chose a mode", () => {
+    expect(withSessionChoices(opts, session, 'auto').permissionMode).toBe('auto')
+    expect(withSessionChoices(opts, { ...session, permissionMode: 'plan' }, 'auto').permissionMode).toBe('plan')
+    expect(withSessionChoices({ ...opts, permissionMode: 'acceptEdits' }, session, 'auto').permissionMode).toBe('acceptEdits')
+  })
+})
+
+describe('startModeFor', () => {
+  it('gives Claude the mode as set, Codex the nearest it has, and leaves other agents to their own', () => {
+    expect(startModeFor('claude', 'auto')).toBe('auto')
+    expect(startModeFor('claude', 'plan')).toBe('plan')
+    expect(startModeFor('codex', 'auto')).toBe('acceptEdits')
+    expect(startModeFor('codex', 'plan')).toBe('default')
+    expect(startModeFor('gemini', 'auto')).toBeUndefined()
   })
 })
 

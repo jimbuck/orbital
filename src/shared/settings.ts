@@ -153,6 +153,11 @@ export const SETTINGS = {
     default: 'chat',
     parse: (v) => (v === 'chat' || v === 'terminal' ? v : undefined)
   }),
+  // Ask first, as the agents themselves do, until the user picks otherwise.
+  agentPermissionMode: spec<Settings['agentPermissionMode']>({
+    default: 'default',
+    parse: (v) => (v === 'default' || v === 'acceptEdits' || v === 'plan' || v === 'auto' ? v : undefined)
+  }),
   // Merged like alerts, so a limit added later keeps its default on a row that
   // predates it. A limit counts only as a positive whole number.
   delegation: spec<Delegation, Partial<Delegation>>({

@@ -670,6 +670,9 @@ export interface DelegationMessage {
   deliveredAt: number | null
 }
 
+/** The permission modes a new chat may start in. Bypass is deliberately not one of them. */
+export type AgentPermissionDefault = 'default' | 'acceptEdits' | 'plan' | 'auto'
+
 /** Delegation limits and the children's permission ceiling (Settings.delegation). */
 export interface DelegationSettings {
   /** How deep a tree may grow: 1 means the root's children may not delegate. */
@@ -845,6 +848,13 @@ export interface Settings {
    * ('terminal'). Either can be flipped per tab afterwards.
    */
   agentDefaultView: import('./chat').AgentView
+  /**
+   * The permission mode a new chat starts in. Applies to a conversation's first
+   * start only: after that, the mode last picked in its header carries on. A
+   * delegated child ignores it and starts in its own mapped mode. Agents that
+   * lack a mode get the nearest one that asks no less (Codex has no plan or auto).
+   */
+  agentPermissionMode: AgentPermissionDefault
   /** Limits on agents delegating to agents, and the children's permission ceiling. */
   delegation: DelegationSettings
 }

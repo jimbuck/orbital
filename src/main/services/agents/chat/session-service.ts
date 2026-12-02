@@ -31,7 +31,7 @@ import type {
   TurnItem,
   TurnState
 } from '@shared/chat'
-import type { TerminalStatus } from '@shared/types'
+import type { AgentPermissionDefault, TerminalStatus } from '@shared/types'
 import { logger } from '../../logger'
 import { isSafeCliValue } from './claude-sdk'
 import type { AgentDriver, ChatStartOptions } from './driver'
@@ -142,6 +142,8 @@ export interface PreparedStart {
   release?: () => void
   /** Session facts known before the driver says anything (how it bills). */
   info?: Partial<ChatSessionInfo>
+  /** The mode a conversation that has never picked one starts in (the workspace's default). */
+  defaultPermissionMode?: PermissionMode
 }
 
 /** How a turn ended, for whoever acts on turn ends (delegation's auto-report and delivery). */
@@ -528,7 +530,7 @@ export class ChatSessionService {
       const prepared = await this.deps.prepareStart(this.tabId, this)
       this.release = prepared.release
       this.append({ t: 'session', info: { ...prepared.info, driver: driver.kind, capabilities: driver.capabilities } })
-      await driver.start(withSessionChoices(prepared.opts, this.state.session))
+      await driver.start(withSessionChoices(prepared.opts, this.state.session, prepared.defaultPermissionMode))
       this.driver = driver
       if (prepared.opts.session?.id) this.info.hasSession = true
     } catch (err) {
@@ -672,15 +674,20 @@ export class ChatSessionService {
  * The model and permission mode this conversation was last on (picked in the
  * header, or reported by the agent), so a restarted driver (app restart, a
  * trip through the terminal view) carries on with them rather than the
- * defaults, while the header still shows them. What the start already sets wins.
+ * defaults, while the header still shows them. What the start already sets wins;
+ * `fallbackMode` (the workspace's default) applies only when neither sets one.
  */
-export function withSessionChoices(opts: ChatStartOptions, session: ChatSessionInfo): ChatStartOptions {
+export function withSessionChoices(
+  opts: ChatStartOptions,
+  session: ChatSessionInfo,
+  fallbackMode?: PermissionMode
+): ChatStartOptions {
   // Only a model the user could have picked: when nothing was picked, the
   // saved model is the id the CLI resolved, and carrying that would pin the
   // tab to it instead of following the profile's default.
   const picked = session.model && session.models?.some((m) => m.id === session.model) ? session.model : undefined
   const model = opts.model ?? (picked && isSafeCliValue(picked) ? picked : undefined)
-  const permissionMode = opts.permissionMode ?? session.permissionMode
+  const permissionMode = opts.permissionMode ?? session.permissionMode ?? fallbackMode
   return { ...opts, ...(model ? { model } : {}), ...(permissionMode ? { permissionMode } : {}) }
 }
 
@@ -789,4 +796,15 @@ async function doSwitch(tabId: string, view: AgentView, force: boolean, deps: Vi
   })
   if (items) deps.session(tabId).reset(items)
   return { ok: true }
+}
+
+/**
+ * The workspace's default mode, as this agent has it. Codex has neither plan nor
+ * auto, so those fall to the nearest mode that asks no less. Other agents name
+ * their own modes, and are left to start in theirs.
+ */
+export function startModeFor(provider: string, mode: AgentPermissionDefault): PermissionMode | undefined {
+  if (provider === 'claude') return mode
+  if (provider === 'codex') return mode === 'auto' || mode === 'acceptEdits' ? 'acceptEdits' : 'default'
+  return undefined
 }

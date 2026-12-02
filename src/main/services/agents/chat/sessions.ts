@@ -26,6 +26,7 @@ import {
   ChatSessionService,
   emptyFold,
   foldEvent,
+  startModeFor,
   switchAgentView,
   type ChatServiceDeps,
   type PreparedStart
@@ -208,7 +209,7 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     resume: spec.session?.resume ?? false,
     apiKey: !!env.ANTHROPIC_API_KEY
   })
-  return { opts, release, info }
+  return { opts, release, info, defaultPermissionMode: startModeFor(spec.provider.id, getSettings().agentPermissionMode) }
 }
 
 /** Open a file the agent pointed at (open_file) in a file tab of the chat tab's worktree. */
