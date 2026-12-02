@@ -357,6 +357,8 @@ function createDelegationTables(d: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_delegation_messages_undelivered
       ON delegation_messages(delegation_id) WHERE delivered_at IS NULL;
   `)
+  // Phase 2: a closed child's last transcript lines (its chat log goes with its tab).
+  addColumnIfMissing(d, 'delegations', 'transcript', 'TEXT')
 }
 
 /**

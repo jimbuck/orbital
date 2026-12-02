@@ -1,7 +1,10 @@
 /**
- * Agents delegating to agents (docs/agent-delegation-plan.md, phase 1): a
- * parent starts a child with a brief, the child reports back, and Orbital
- * delivers the reports to the parent between its turns.
+ * Agents delegating to agents (docs/agent-delegation-plan.md, phases 1 and 2):
+ * a parent starts a child with a brief, the child reports back, and Orbital
+ * delivers the reports to the parent between its turns. A parent can steer a
+ * child or answer what it is stuck on; a child waiting on a request wakes its
+ * parent; closing tabs and restarting the app leave every tree in a state
+ * that still delivers.
  *
  * This is the logic, with everything it touches injected: storage, the
  * tabs, their chat sessions, and how a child is opened. `./index.ts` wires it
@@ -10,8 +13,10 @@
  * Orbital can trust, so every method that changes state takes the caller's
  * tab id from it, never from an argument.
  */
-import type { ChatOrigin, PermissionMode, TurnItem } from '@shared/chat'
+import { isAbsolute, relative, resolve } from 'node:path'
+import type { ChatAnswer, ChatOrigin, ChatRequest, PermissionMode, PermissionRequest, TurnItem } from '@shared/chat'
 import type {
+  ChildrenOnClose,
   Delegation,
   DelegationMessage,
   DelegationMessageKind,
@@ -20,7 +25,7 @@ import type {
   TerminalStatus
 } from '@shared/types'
 import type { QueuedSend, TurnEnd } from '../services/agents/chat/session-service'
-import type { DelegationStore } from './store'
+import { isOpen, type DelegationStore } from './store'
 
 /** The providers a child may run on: the ones whose chat sessions take the briefing and the MCP server. */
 export const CHILD_PROVIDERS: readonly string[] = ['claude', 'codex']
@@ -72,7 +77,20 @@ export interface DelegationSession {
   interrupt(): Promise<void>
   notice(level: 'info' | 'warn' | 'error', text: string): void
   recentItems(n: number): TurnItem[]
+  /** Requests the agent is waiting on, oldest first. */
+  openRequests(): ChatRequest[]
+  respond(requestId: string, answer: ChatAnswer): Promise<void>
+  readonly provider: string
+  permissionMode(): PermissionMode | undefined
+  /** The last turn was cut off by the app going away (see ChatSessionService). */
+  interruptedByRestart(): boolean
 }
+
+/** The one steer a child cut off by a restart gets (docs/agent-delegation-plan.md §6). */
+export const RESTART_STEER = 'You were interrupted by an app restart. Continue.'
+
+/** How many transcript items a closing child leaves on its delegation. */
+const SNAPSHOT_ITEMS = 10
 
 /** The `delegate` tool's arguments. */
 export interface DelegateArgs {
@@ -208,6 +226,8 @@ export class DelegationService {
   private readonly reported = new Set<string>()
   /** Receivers told their wake cap is hit, so they are told once until something is delivered. */
   private readonly capNoticed = new Set<string>()
+  /** Requests (see requestKey) whose parent was already woken: a request wakes it once. */
+  private readonly notified = new Set<string>()
 
   constructor(deps: DelegationDeps) {
     this.deps = deps
@@ -281,6 +301,8 @@ export class DelegationService {
     if (session) {
       const items = session.recentItems(n).map(itemLine).filter(Boolean)
       lines.push('', `Last ${items.length} transcript items:`, ...items)
+    } else if (d.transcript) {
+      lines.push('', 'Its tab is closed. Its last transcript items, saved as it closed:', d.transcript)
     } else {
       lines.push('', 'No chat transcript: the tab is closed or shows the terminal.')
     }
@@ -306,17 +328,139 @@ export class DelegationService {
   /** Interrupt a child and mark it cancelled. */
   async stopAgent(callerTabId: string, args: { handle: string }): Promise<string> {
     const d = this.resolve(callerTabId, args.handle)
-    const session = d.childTabId ? this.deps.session(d.childTabId) : undefined
-    if (session?.busy()) await session.interrupt()
-    this.deps.store.setOutcome(d.id, 'cancelled')
+    await this.cancel(d)
     this.deps.changed?.()
     return `Stopped ${handleOf(d)}. Its worktree and branch are left as they are.`
   }
 
+  /**
+   * Steer an agent under the caller, or answer what it is stuck on. A child
+   * with an open request can't take a message (the request is held inside its
+   * running turn), so the text answers the request through respond() instead
+   * (docs/agent-delegation-plan.md §5): a question gets the text as its
+   * answer; a permission request is denied with the text as the reason, or
+   * with `approve`, allowed, but only for what the child's mode allows anyway.
+   */
+  async messageAgent(callerTabId: string, args: { handle: string; text: string; approve?: boolean }): Promise<string> {
+    const d = this.resolve(callerTabId, args.handle)
+    const handle = handleOf(d)
+    const text = args.text?.trim() ?? ''
+    const child = d.childTabId ? this.deps.tab(d.childTabId) : undefined
+    if (!d.childTabId || !child) throw new Error(`${handle}'s tab is closed, so it can't take a message.`)
+    if (d.outcome === 'cancelled') throw new Error(`${handle} was stopped. Delegate the work again if it still needs doing.`)
+    const session = this.deps.session(d.childTabId)
+    const req = session?.openRequests()[0]
+    if (session && req) return this.answer(callerTabId, d, session, child, req, text, args.approve === true)
+    if (args.approve) throw new Error(`${handle} isn't waiting on a request, so there is nothing to approve.`)
+    if (!text) throw new Error('A message needs text.')
+    this.deps.store.addMessage({ delegationId: d.id, direction: 'down', kind: 'steer', text })
+    // A steer is more work: the delegation is open again until the child reports on it.
+    if (d.outcome !== null && d.outcome !== 'orphaned') this.deps.store.setOutcome(d.id, null)
+    this.deps.changed?.()
+    void this.deliver(d.childTabId)
+    return session
+      ? `Sent to ${handle}. It gets the message between its turns (now, if it is idle), and its reply arrives as a report.`
+      : `Queued for ${handle}. Its tab shows the terminal, so the message waits until it is back in the chat view.`
+  }
+
   /* ---- turn hooks (ChatServiceDeps) -------------------------------------- */
 
-  turnStarted(tabId: string, _origin: ChatOrigin): void {
+  /**
+   * A turn started. One the human started in a tree's root resets the tree's
+   * wake counters: the caps exist to stop agents looping unattended, and a
+   * human carrying on in the root is the attention they wait for (the cap
+   * notice says to send a message there). What the caps held back anywhere in
+   * the tree is retried.
+   */
+  turnStarted(tabId: string, origin: ChatOrigin): void {
     this.reported.delete(tabId)
+    if (origin === 'human' && this.deps.store.rootWakes(tabId) > 0) this.resetWakes(tabId)
+  }
+
+  /**
+   * A tab is waiting on a request (a permission prompt, a Codex escalation, a
+   * question). For a delegated child nobody is watching, so its parent is
+   * woken with a `blocked` report holding the request; once per request.
+   */
+  requestOpened(tabId: string, req: ChatRequest): void {
+    const key = requestKey(tabId, req.id)
+    if (this.notified.has(key)) return
+    const link = this.deps.tab(tabId)?.delegation
+    const d = link ? this.deps.store.get(link.id) : undefined
+    if (!d || d.outcome === 'cancelled') return
+    this.notified.add(key)
+    // Not `auto`: that marks a report made from the child's last message, and this is the request itself.
+    this.post(d, 'blocked', requestText(req), false)
+  }
+
+  /**
+   * A tab is closing (docs/agent-delegation-plan.md §6). Call it before the
+   * tab's row is removed.
+   *
+   * As a child: its last transcript items are saved on its delegation (its
+   * chat log goes with the tab), and an open delegation is cancelled with a
+   * `failed` "was closed" report to its parent.
+   *
+   * As a parent: its open children are stopped (`stop`: the whole subtree is
+   * cancelled) or left running (`orphan`, the default): marked orphaned and
+   * handed to the nearest living ancestor, whose inbox their reports then go
+   * to; with none left, the reports just stay on the delegation.
+   */
+  tabClosing(tabId: string, opts: { children?: ChildrenOnClose; transcript?: TurnItem[] } = {}): void {
+    const own = this.deps.store.byChildTab(tabId)
+    if (own) {
+      const lines = (opts.transcript ?? []).slice(-SNAPSHOT_ITEMS).map(itemLine).filter(Boolean)
+      if (lines.length) this.deps.store.setTranscript(own.id, lines.join('\n'))
+      if (isOpen(own.outcome)) {
+        this.deps.store.addMessage({ delegationId: own.id, direction: 'up', kind: 'failed', text: `${handleOf(own)} was closed.`, auto: true })
+        this.deps.store.setOutcome(own.id, 'cancelled')
+        if (own.parentTabId) void this.deliver(own.parentTabId)
+      }
+    }
+    const open = this.deps.store.listOpen()
+    if (opts.children === 'stop') {
+      for (const d of open) if (this.inSubtree(d, tabId)) void this.cancel(d)
+    } else {
+      const heir = this.livingAncestor(tabId)
+      for (const d of open) {
+        if (d.parentTabId !== tabId) continue
+        this.deps.store.setParent(d.id, heir)
+        this.deps.store.setOutcome(d.id, 'orphaned')
+      }
+      if (heir) void this.deliver(heir)
+    }
+    for (const key of [...this.notified]) if (key.startsWith(requestKey(tabId, ''))) this.notified.delete(key)
+    this.reported.delete(tabId)
+    this.capNoticed.delete(tabId)
+    this.deps.changed?.()
+  }
+
+  /**
+   * After an app restart (docs/agent-delegation-plan.md §6): children whose
+   * parent tab is gone are orphaned, to the nearest living ancestor as if the
+   * parent had just closed; a child whose turn the restart cut off gets one
+   * steer to continue, which counts against the wake caps like any wake; and
+   * everything undelivered is delivered, starting its receiver's session.
+   */
+  async reconcile(): Promise<void> {
+    for (const d of this.deps.store.listOpen()) {
+      if (!d.parentTabId || !this.deps.tab(d.parentTabId)) {
+        // The parent row is gone with its tab (its id is NULL now), so the root is the one ancestor left to find.
+        const heir = d.parentTabId
+          ? this.livingAncestor(d.parentTabId)
+          : d.rootTabId && d.rootTabId !== d.childTabId && this.deps.tab(d.rootTabId)
+            ? d.rootTabId
+            : null
+        this.deps.store.setParent(d.id, heir)
+        if (d.outcome !== 'orphaned') this.deps.store.setOutcome(d.id, 'orphaned')
+      }
+      const session = d.childTabId && this.deps.tab(d.childTabId) ? this.deps.session(d.childTabId) : undefined
+      if (session?.interruptedByRestart()) {
+        this.deps.store.addMessage({ delegationId: d.id, direction: 'down', kind: 'steer', text: RESTART_STEER, auto: true })
+      }
+    }
+    this.deps.changed?.()
+    await Promise.all(this.deps.store.pendingReceivers().map((tabId) => this.deliver(tabId)))
   }
 
   /**
@@ -391,6 +535,92 @@ export class DelegationService {
     return d
   }
 
+  /** Mark a delegation cancelled, and interrupt its child if it is mid-turn. */
+  private async cancel(d: Delegation): Promise<void> {
+    this.deps.store.setOutcome(d.id, 'cancelled')
+    const session = d.childTabId ? this.deps.session(d.childTabId) : undefined
+    if (session?.busy()) await session.interrupt().catch(() => undefined)
+  }
+
+  /**
+   * Who takes over a closing tab's children: its parent, else the nearest
+   * open tab further up, else its tree's root, else nobody.
+   */
+  private livingAncestor(tabId: string): string | null {
+    const own = this.deps.store.byChildTab(tabId)
+    let link = own
+    // Bounded like inSubtree: never spin on bad data.
+    for (let hops = 0; link?.parentTabId && hops < 64; hops++) {
+      if (link.parentTabId !== tabId && this.deps.tab(link.parentTabId)) return link.parentTabId
+      link = this.deps.store.byChildTab(link.parentTabId)
+    }
+    const root = own?.rootTabId
+    return root && root !== tabId && this.deps.tab(root) ? root : null
+  }
+
+  /** Zero a tree's wake counters, and retry what the caps held back in it. */
+  private resetWakes(rootTabId: string): void {
+    this.deps.store.resetWakes(rootTabId)
+    const inTree = (tabId: string): boolean => tabId === rootTabId || this.deps.tab(tabId)?.delegation?.rootTabId === rootTabId
+    for (const tabId of [...this.capNoticed]) if (inTree(tabId)) this.capNoticed.delete(tabId)
+    for (const tabId of this.deps.store.pendingReceivers()) if (tabId !== rootTabId && inTree(tabId)) void this.deliver(tabId)
+    this.deps.changed?.()
+  }
+
+  /** message_agent to a child with an open request: answer the request through respond(). */
+  private async answer(
+    callerTabId: string,
+    d: Delegation,
+    session: DelegationSession,
+    child: TabFacts,
+    req: ChatRequest,
+    text: string,
+    approve: boolean
+  ): Promise<string> {
+    const handle = handleOf(d)
+    let answer: ChatAnswer
+    let reply: string
+    if (approve) {
+      const refusal =
+        req.kind === 'permission'
+          ? approvalRefusal(session.provider, session.permissionMode(), req, child.path)
+          : `${handle} is waiting on a ${req.kind}, not a permission request.`
+      if (refusal) {
+        const up = this.deps.tab(callerTabId)?.delegation ? 'report it to your parent as blocked' : 'ask the human'
+        throw new Error(`Not approved: ${refusal} Deny it with guidance (message_agent without approve), or ${up}.`)
+      }
+      answer = { kind: 'permission', decision: 'allow' }
+      reply = `Approved ${handle}'s request to use ${(req as PermissionRequest).tool}; it carries on.`
+    } else {
+      if (!text) throw new Error(`${handle} is waiting on a ${req.kind === 'question' ? 'question' : 'request'}: answer it with text.`)
+      if (req.kind === 'question') {
+        const answers: Record<string, string> = {}
+        for (const q of req.questions) answers[q.question] = text
+        answer = { kind: 'question', answers }
+        reply = `Answered ${handle}'s question; it carries on.`
+      } else if (req.kind === 'permission') {
+        answer = { kind: 'permission', decision: 'deny', message: text }
+        reply = `Denied ${handle}'s request to use ${req.tool}, with your text as the reason; it carries on with that.`
+      } else {
+        answer = { kind: 'plan', approve: false, feedback: text }
+        reply = `Turned down ${handle}'s plan, with your text as feedback; it carries on with that.`
+      }
+    }
+    await session.respond(req.id, answer)
+    const m = this.deps.store.addMessage({
+      delegationId: d.id,
+      direction: 'down',
+      kind: 'answer',
+      text: approve ? (text ? `Approved. ${text}` : 'Approved.') : text
+    })
+    // Answered on the spot: it never waits in the inbox.
+    this.deps.store.markDelivered([m.id])
+    if (d.outcome === 'blocked') this.deps.store.setOutcome(d.id, null)
+    this.notified.delete(requestKey(child.tabId, req.id))
+    this.deps.changed?.()
+    return reply
+  }
+
   /** Whether `d` was started by `tabId` or by one of its descendants. */
   private inSubtree(d: Delegation, tabId: string): boolean {
     let cur: Delegation | undefined = d
@@ -424,8 +654,11 @@ export class DelegationService {
       this.noticeCap(tabId, capped)
       return null
     }
+    // A steer down the tree starts the child's turn as its parent's business,
+    // so that turn reports back; reports up from children don't.
+    const origin: ChatOrigin = inbox.some((m) => m.direction === 'down') ? 'steer' : 'agent-update'
     return {
-      input: { text: this.formatInbox(inbox), origin: 'agent-update' },
+      input: { text: this.formatInbox(inbox), origin },
       sent: () => {
         this.deps.store.markDelivered(inbox.map((m) => m.id))
         for (const id of waking) this.deps.store.addWake(id)
@@ -468,7 +701,7 @@ export class DelegationService {
         .session(capped.rootTabId)
         ?.notice(
           'warn',
-          `Automatic delivery is paused: ${capped.reason}. Updates are waiting in ${where ? `the agent in ${where.worktree}` : 'another agent'}; send a message there to deliver them.`
+          `Automatic delivery is paused: ${capped.reason}. Updates are waiting in ${where ? `the agent in ${where.worktree}` : 'another agent'}. Send a message here to reset this tree's limits and carry on, or there to deliver them.`
         )
     }
   }
@@ -511,4 +744,69 @@ function itemLine(item: TurnItem): string {
     default:
       return ''
   }
+}
+
+/** A request's key in DelegationService.notified. */
+const requestKey = (tabId: string, requestId: string): string => `${tabId}\n${requestId}`
+
+/** A request as the `blocked` report its parent is woken with. */
+export function requestText(req: ChatRequest): string {
+  const how = 'Answer it with message_agent.'
+  switch (req.kind) {
+    case 'question': {
+      const asked = req.questions.map((q) => {
+        const options = q.options.map((o) => o.label).filter(Boolean)
+        return `${q.header ? `${q.header}: ` : ''}${q.question}${options.length ? ` (options: ${options.join(', ')})` : ''}`
+      })
+      return ['It is asking:', ...asked, how].join('\n')
+    }
+    case 'permission': {
+      const input = req.input === undefined ? '' : clip(JSON.stringify(req.input) ?? '', 400)
+      return [
+        `It is waiting for permission to use ${req.tool}${req.title && req.title !== req.tool ? ` (${req.title})` : ''}.`,
+        ...(req.description ? [req.description] : []),
+        ...(input ? [`Input: ${input}`] : []),
+        `${how} Your text denies it, with the text as the reason; approve: true allows it, if its mode would anyway.`
+      ].join('\n')
+    }
+    case 'plan':
+      return ['It is asking to approve a plan:', clip(req.plan, 1200), how].join('\n')
+  }
+}
+
+/** Claude tools that only read: every mode allows them. */
+const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead'])
+/** Claude tools that edit the one file named by `file_path` (or `notebook_path`). */
+const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * Why a parent may not approve a child's permission request, or null if it
+ * may. A parent can never approve beyond the child's mode, and Orbital only
+ * says yes where it can tell for sure what the mode allows: reads, and (in
+ * acceptEdits or auto) edits to a file inside the child's worktree. Anything
+ * else (shell commands, the web, other MCP tools) turns on permission rules
+ * and a classifier Orbital can't see, so it is refused. So is every Codex
+ * request: Codex only asks to go beyond the sandbox its mode sets.
+ */
+export function approvalRefusal(
+  provider: string,
+  mode: PermissionMode | undefined,
+  req: PermissionRequest,
+  cwd: string
+): string | null {
+  if (provider === 'codex') {
+    return "Codex only asks to go beyond its sandbox (workspace-write), which is exactly what its mode doesn't allow."
+  }
+  if (provider !== 'claude') return `Orbital can't tell what a ${provider} agent's mode allows.`
+  if (READ_TOOLS.has(req.tool)) return null
+  if (EDIT_TOOLS.has(req.tool)) {
+    if (mode !== 'acceptEdits' && mode !== 'auto') return `its mode (${mode ?? 'default'}) asks before every edit.`
+    const input = (req.input ?? {}) as Record<string, unknown>
+    const file = typeof input.file_path === 'string' ? input.file_path : typeof input.notebook_path === 'string' ? input.notebook_path : null
+    if (!file) return `Orbital can't tell which file the ${req.tool} call edits.`
+    const rel = relative(cwd, resolve(cwd, file))
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return `${file} is outside its worktree, where its mode doesn't let it edit.`
+    return null
+  }
+  return `Orbital can't tell whether its mode (${mode ?? 'default'}) allows ${req.tool}.`
 }

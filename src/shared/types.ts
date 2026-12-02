@@ -576,8 +576,57 @@ export interface Delegation {
   result: string | null
   /** How many times this delegation has woken its parent automatically. */
   autoWakes: number
+  /**
+   * The child's last transcript items, one line each, saved when its tab
+   * closed (its chat log goes with the tab), so agent_status still has
+   * something to show. Null while the tab is open.
+   */
+  transcript: string | null
   createdAt: number
   updatedAt: number
+}
+
+/** What happens to a closing agent tab's open children: stopped (cancelled), or left running (orphaned). */
+export type ChildrenOnClose = 'stop' | 'orphan'
+
+export interface CloseTabOptions {
+  /** For an agent tab that delegated to others. Default `orphan`. */
+  children?: ChildrenOnClose
+}
+
+/**
+ * One delegation as the renderer draws it (AppState.delegations): the record
+ * plus its child tab's live status. Only trees whose root tab is still open.
+ */
+export interface DelegationView {
+  id: string
+  seq: number
+  projectId: string
+  parentTabId: string | null
+  childTabId: string | null
+  rootTabId: string
+  depth: number
+  brief: string
+  outcome: DelegationOutcome | null
+  result: string | null
+  /** The child tab's live status; null once it is closed. */
+  childStatus: TerminalStatus | null
+  /** The newest report up (done, blocked, failed, progress). */
+  lastReport: { kind: DelegationMessageKind; text: string; auto: boolean; at: number } | null
+  updatedAt: number
+}
+
+/** The delegation trees, for the Subagents card, the root's attention badge and the undelivered badge. */
+export interface DelegationsState {
+  agents: DelegationView[]
+  /**
+   * Per root tab: how many agents in its tree are waiting on someone right
+   * now (their tab's live status is `needs_attention`). Roots with none are
+   * left out.
+   */
+  attention: Record<string, number>
+  /** Per tab: its undelivered messages (reports to it, steers to it). Tabs with none are left out. */
+  inbox: Record<string, number>
 }
 
 /** `up` goes child to parent (a report), `down` parent to child (a steer or an answer). */
@@ -838,6 +887,8 @@ export interface AppState {
    * worktree is listed here.
    */
   settingUpWorktrees: string[]
+  /** Agents delegating to agents: the trees, their attention counts, the inboxes. */
+  delegations: DelegationsState
 }
 
 /* ============================================================================

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { ownsPty, type TabType, type TabConfig, type Tab } from '@shared/types'
+import { ownsPty, type ChildrenOnClose, type CloseTabOptions, type TabType, type TabConfig, type Tab } from '@shared/types'
 import { runtime, tables } from './runtime'
 import { safeWrite } from './db/database'
 import { removePane } from './services/layout'
@@ -9,6 +9,7 @@ import { prunePastedImages } from './services/pasted-images'
 import { ptyExited, resetWorktree, tabsClosed } from './status'
 import { closeChatSession, defaultAgentView, startChatTab, stopChatSession } from './services/agents/chat/sessions'
 import { logger } from './services/logger'
+import { delegationTabClosing } from './delegation'
 
 /** Tab and pane plumbing shared by the IPC handlers and the CLI control channel. */
 
@@ -42,12 +43,16 @@ const CHAT_STOP_WAIT_MS = 5_000
 
 /**
  * Let go of what the runtime holds for a tab that is about to be removed: its
- * PTY and, for an agent, its briefing file. The row and the status bookkeeping
- * are the caller's next two steps (see {@link closeTab}).
+ * PTY and, for an agent, its briefing file and its place in any delegation
+ * tree (its open children are orphaned unless `children` says to stop them).
+ * The row and the status bookkeeping are the caller's next two steps (see
+ * {@link closeTab}).
  */
-export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 'config'>): void {
+export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 'config'>, children?: ChildrenOnClose): void {
   if (ownsPty(tab)) runtime.terminals.kill(tab.id)
   if (tab.type === 'agent') {
+    // First: it reads the chat log the session's end below wipes.
+    delegationTabClosing(tab.id, children)
     deleteBriefing(tab.worktreeId, tab.id)
     // Either view may have left a chat session or log behind (a toggled tab keeps its log).
     // In the background: nothing awaits a tab close.
@@ -60,10 +65,10 @@ export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 
  * Closing the last tab leaves the (now empty) pane in place — it shows the
  * "Open a terminal" prompt. Panes only collapse when a tab is dragged out.
  */
-export function closeTab(tabId: string): void {
+export function closeTab(tabId: string, opts: CloseTabOptions = {}): void {
   const tab = tables.tabs.get(tabId)
   if (!tab) return
-  releaseTabRuntime(tab)
+  releaseTabRuntime(tab, opts.children)
   tables.tabs.remove(tabId)
   tabsClosed(tab.worktreeId, [tabId])
 }

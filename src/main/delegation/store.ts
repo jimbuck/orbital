@@ -35,12 +35,22 @@ export interface DelegationStore {
   /** A project's delegations, oldest first. */
   list(projectId: string): Delegation[]
   setChild(id: string, tabId: string): void
+  /** Hand an orphaned child to another living ancestor, or to nobody (null). */
+  setParent(id: string, tabId: string | null): void
   setOutcome(id: string, outcome: DelegationOutcome | null, result?: string | null): void
+  /** The child's last transcript lines, saved as its tab closes. */
+  setTranscript(id: string, text: string): void
   addWake(id: string): void
   /** Automatic wakes across a tree (the sum of its delegations'). */
   rootWakes(rootTabId: string): number
-  /** Delegations under a root still open: no outcome yet, or blocked. */
+  /** Zero the wake counters of every delegation in a tree (the human carried on in its root). */
+  resetWakes(rootTabId: string): void
+  /** Delegations under a root still open: no outcome yet, blocked, or orphaned (still running). */
   openUnderRoot(rootTabId: string): number
+  /** Every open delegation, in every project, oldest first (restart reconciliation). */
+  listOpen(): Delegation[]
+  /** Tabs with undelivered messages waiting for them. */
+  pendingReceivers(): string[]
   addMessage(input: NewDelegationMessage): DelegationMessage
   messages(delegationId: string): DelegationMessage[]
   /**
@@ -51,12 +61,20 @@ export interface DelegationStore {
   markDelivered(ids: string[]): void
 }
 
+/**
+ * Whether a delegation is still open: no outcome yet, blocked (an answer lets
+ * it carry on), or orphaned (its parent closed but it is still running).
+ */
+export function isOpen(outcome: DelegationOutcome | null): boolean {
+  return outcome === null || outcome === 'blocked' || outcome === 'orphaned'
+}
+
 /** In-memory {@link DelegationStore}, for tests. */
 export function memoryDelegationStore(now: () => number = Date.now): DelegationStore {
   const rows = new Map<string, Delegation>()
   const msgs: DelegationMessage[] = []
   let ids = 0
-  const open = (d: Delegation): boolean => d.outcome === null || d.outcome === 'blocked'
+  const open = (d: Delegation): boolean => isOpen(d.outcome)
   const store: DelegationStore = {
     create(input) {
       const seq = Math.max(0, ...[...rows.values()].filter((d) => d.projectId === input.projectId).map((d) => d.seq)) + 1
@@ -69,6 +87,7 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
         outcome: null,
         result: null,
         autoWakes: 0,
+        transcript: null,
         createdAt: t,
         updatedAt: t
       }
@@ -83,6 +102,14 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
       const d = rows.get(id)
       if (d) Object.assign(d, { childTabId: tabId, updatedAt: now() })
     },
+    setParent(id, tabId) {
+      const d = rows.get(id)
+      if (d) Object.assign(d, { parentTabId: tabId, updatedAt: now() })
+    },
+    setTranscript(id, text) {
+      const d = rows.get(id)
+      if (d) d.transcript = text
+    },
     setOutcome(id, outcome, result) {
       const d = rows.get(id)
       if (d) Object.assign(d, { outcome, ...(result !== undefined ? { result } : {}), updatedAt: now() })
@@ -92,7 +119,22 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
       if (d) d.autoWakes += 1
     },
     rootWakes: (rootTabId) => [...rows.values()].filter((d) => d.rootTabId === rootTabId).reduce((n, d) => n + d.autoWakes, 0),
+    resetWakes(rootTabId) {
+      for (const d of rows.values()) if (d.rootTabId === rootTabId) d.autoWakes = 0
+    },
     openUnderRoot: (rootTabId) => [...rows.values()].filter((d) => d.rootTabId === rootTabId && open(d)).length,
+    listOpen: () => [...rows.values()].filter(open).map((d) => ({ ...d })),
+    pendingReceivers: () => [
+      ...new Set(
+        msgs
+          .filter((m) => m.deliveredAt === null)
+          .map((m) => {
+            const d = rows.get(m.delegationId)
+            return m.direction === 'up' ? d?.parentTabId : d?.childTabId
+          })
+          .filter((t): t is string => !!t)
+      )
+    ],
     addMessage(input) {
       const m: DelegationMessage = { id: `m${++ids}`, auto: false, ...input, createdAt: now(), deliveredAt: null }
       msgs.push(m)

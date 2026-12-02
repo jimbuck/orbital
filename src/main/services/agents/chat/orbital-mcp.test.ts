@@ -248,7 +248,8 @@ describe('orbital MCP delegation tools', () => {
       listAgents: (a) => service.listAgents(tabId, a),
       agentStatus: (a) => service.agentStatus(tabId, a),
       report: (a) => service.report(tabId, a),
-      stopAgent: (a) => service.stopAgent(tabId, a)
+      stopAgent: (a) => service.stopAgent(tabId, a),
+      messageAgent: (a) => service.messageAgent(tabId, a)
     })
     const clientFor = (tabId: string): Promise<Client> => connect(mcp.attach(tabId, cwd, { ...handlers(), delegation: tools(tabId) }))
     return { store, clientFor }
@@ -261,6 +262,7 @@ describe('orbital MCP delegation tools', () => {
       'agent_status',
       'delegate',
       'list_agents',
+      'message_agent',
       'open_file',
       'show_artifact',
       'stop_agent'
@@ -303,5 +305,24 @@ describe('orbital MCP delegation tools', () => {
     const fromRoot = await root.callTool({ name: 'stop_agent', arguments: { handle: '@3' } })
     expect(resultText(fromRoot)).toMatch(/Stopped @3/)
     expect(w.store.bySeq('p1', 3)?.outcome).toBe('cancelled')
+  })
+
+  it('carries message_agent to an agent under the caller, and refuses one outside it', async () => {
+    const w = world()
+    const root = await w.clientFor('root')
+    await root.callTool({ name: 'delegate', arguments: { brief: 'one' } })
+    await root.callTool({ name: 'delegate', arguments: { brief: 'two' } })
+    const sent = await root.callTool({ name: 'message_agent', arguments: { handle: '@1', text: 'Use port 8080.' } })
+    expect(sent.isError).toBeFalsy()
+    // No chat session in this world: it waits, as for a child in the terminal view.
+    expect(resultText(sent)).toMatch(/Queued for @1/)
+    expect(w.store.inbox('c1')).toMatchObject([{ direction: 'down', kind: 'steer', text: 'Use port 8080.' }])
+
+    const c2 = await w.clientFor('c2')
+    const sideways = await c2.callTool({ name: 'message_agent', arguments: { handle: '@1', text: 'hi' } })
+    expect(sideways.isError).toBe(true)
+    expect(resultText(sideways)).toMatch(/No agent @1 under you/)
+    const approveNothing = await root.callTool({ name: 'message_agent', arguments: { handle: '@2', text: '', approve: true } })
+    expect(resultText(approveNothing)).toMatch(/nothing to approve/)
   })
 })

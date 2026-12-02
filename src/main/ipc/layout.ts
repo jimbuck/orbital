@@ -15,7 +15,7 @@ export function register(): void {
     return tab
   })
 
-  h(IPC.closeTab, (_e, tabId) => closeTab(tabId))
+  h(IPC.closeTab, (_e, tabId, opts) => closeTab(tabId, opts ?? {}))
 
   h(IPC.renameTab, (_e, tabId, title) => {
     const tab = tables.tabs.get(tabId)

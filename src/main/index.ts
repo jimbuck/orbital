@@ -19,6 +19,7 @@ import { applicationMenu } from './services/app-menu'
 import { adoptLoginShellPath } from './services/login-env'
 import { appImageShimPath } from './services/agents/paths'
 import { stopAllChatSessions } from './services/agents/chat/sessions'
+import { reconcileDelegations } from './delegation'
 import {
   registerIpc,
   handleControl,
@@ -201,6 +202,9 @@ if (!gotLock) {
       console.error('control channel failed to start:', err)
     })
     resumeTerminals()
+    // Delegation trees carry on where the last run left them: orphans placed,
+    // cut-off children told to continue, undelivered messages delivered.
+    void reconcileDelegations()
 
     // An AppImage's mount point moves every launch; keep the stable CLI copy
     // the Claude hooks point at current with this build (see appImageShimPath).

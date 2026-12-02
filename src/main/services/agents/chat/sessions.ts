@@ -22,7 +22,14 @@ import { claudeTranscriptPath } from '../claude'
 import { buildChildEnv, claudeSdkVersion } from './claude-sdk'
 import { createDriver, hasChatDriver } from './drivers'
 import { sqliteChatEventStore, type ChatEventStore } from './event-log'
-import { ChatSessionService, switchAgentView, type ChatServiceDeps, type PreparedStart } from './session-service'
+import {
+  ChatSessionService,
+  emptyFold,
+  foldEvent,
+  switchAgentView,
+  type ChatServiceDeps,
+  type PreparedStart
+} from './session-service'
 import type { ChatMcpServer, ChatStartOptions } from './driver'
 import { getApiKey } from './api-keys'
 import { cachedAgentSetup, checkAgentSetup } from './setup'
@@ -64,7 +71,9 @@ const deps: ChatServiceDeps = {
   // delivery of agent updates between a tab's turns.
   turnStarted: (tabId, origin) => delegation().turnStarted(tabId, origin),
   turnEnded: (tabId, end) => delegation().turnEnded(tabId, end),
-  pendingUpdates: (tabId) => delegation().pendingUpdates(tabId)
+  pendingUpdates: (tabId) => delegation().pendingUpdates(tabId),
+  // A delegated child waiting on a request wakes its parent with it.
+  requestOpened: (tabId, req) => delegation().requestOpened(tabId, req)
 }
 
 /** The tab's chat session, made on first use. Throws for a tab that isn't an agent tab. */
@@ -270,6 +279,19 @@ function watchSetup(tabId: string, agentId: string, execPath: string | undefined
       void setAgentView(tabId, 'terminal', false)
     })
     .catch((err: unknown) => logger.warn('chat: setup check failed', { tab: tabId, error: String(err) }))
+}
+
+/**
+ * The last `n` items of a tab's conversation, without making a session: from
+ * the live one if there is one, else folded from its stored log. For the
+ * snapshot a delegated child leaves behind as it closes.
+ */
+export function recentChatItems(tabId: string, n: number): TurnItem[] {
+  const live = sessions.get(tabId)
+  if (live) return live.recentItems(n)
+  const state = emptyFold({ tabId } as Parameters<typeof emptyFold>[0])
+  for (const row of eventStore().load(tabId)) foldEvent(state, row.event)
+  return state.items.slice(-n)
 }
 
 /** The tab is closing: end its session and drop its log. */

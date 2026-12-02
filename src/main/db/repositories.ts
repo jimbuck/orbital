@@ -24,6 +24,8 @@ import {
   type Delegation,
   type DelegationMessage,
   type DelegationOutcome,
+  type DelegationView,
+  type DelegationsState,
   aggregateStatus,
   hasAgentStatus
 } from '@shared/types'
@@ -1488,6 +1490,7 @@ function mapDelegation(r: any): Delegation {
     outcome: (r.outcome as DelegationOutcome | null) ?? null,
     result: r.result ?? null,
     autoWakes: r.auto_wakes,
+    transcript: r.transcript ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at
   }
@@ -1505,6 +1508,9 @@ function mapDelegationMessage(r: any): DelegationMessage {
     deliveredAt: r.delivered_at ?? null
   }
 }
+
+/** SQL for an open delegation; see isOpen in delegation/store.ts. */
+const OPEN_DELEGATION = "(outcome IS NULL OR outcome IN ('blocked', 'orphaned'))"
 
 /** See docs/agent-delegation-plan.md and the tables' notes in database.ts. */
 export const delegations = {
@@ -1542,7 +1548,13 @@ export const delegations = {
   setChild(did, tabId) {
     getDb().prepare('UPDATE delegations SET child_tab_id = ?, updated_at = ? WHERE id = ?').run(tabId, now(), did)
   },
-  setOutcome(did, outcome, result) {
+  setParent(did, tabId) {
+    getDb().prepare('UPDATE delegations SET parent_tab_id = ?, updated_at = ? WHERE id = ?').run(tabId, now(), did)
+  },
+  setTranscript(did, text) {
+    getDb().prepare('UPDATE delegations SET transcript = ? WHERE id = ?').run(text, did)
+  },
+  setOutcome(did, outcome, result?) {
     if (result === undefined) {
       getDb().prepare('UPDATE delegations SET outcome = ?, updated_at = ? WHERE id = ?').run(outcome, now(), did)
     } else {
@@ -1561,12 +1573,31 @@ export const delegations = {
       }
     ).n
   },
+  resetWakes(rootTabId) {
+    getDb().prepare('UPDATE delegations SET auto_wakes = 0 WHERE root_tab_id = ?').run(rootTabId)
+  },
   openUnderRoot(rootTabId) {
     return (
       getDb()
-        .prepare(`SELECT COUNT(*) AS n FROM delegations WHERE root_tab_id = ? AND (outcome IS NULL OR outcome = 'blocked')`)
+        .prepare(`SELECT COUNT(*) AS n FROM delegations WHERE root_tab_id = ? AND ${OPEN_DELEGATION}`)
         .get(rootTabId) as { n: number }
     ).n
+  },
+  listOpen() {
+    return getDb().prepare(`SELECT * FROM delegations WHERE ${OPEN_DELEGATION} ORDER BY created_at, seq`).all().map(mapDelegation)
+  },
+  pendingReceivers() {
+    return (
+      getDb()
+        .prepare(
+          `SELECT DISTINCT CASE m.direction WHEN 'up' THEN d.parent_tab_id ELSE d.child_tab_id END AS tab
+           FROM delegation_messages m JOIN delegations d ON d.id = m.delegation_id
+           WHERE m.delivered_at IS NULL`
+        )
+        .all() as { tab: string | null }[]
+    )
+      .map((r) => r.tab)
+      .filter((t): t is string => !!t)
   },
   addMessage(input) {
     const mid = id()
@@ -1608,6 +1639,62 @@ export const delegations = {
   }
 } satisfies DelegationStore
 
+/**
+ * The delegation trees the renderer draws (AppState.delegations): every
+ * delegation whose root tab is still open, with its child's live status, plus
+ * each root's attention count and each tab's undelivered count. Read on every
+ * state push, so it is three plain queries and no session is touched.
+ */
+export function delegationsState(): DelegationsState {
+  const db = getDb()
+  const rows = db
+    .prepare(
+      `SELECT d.*, t.status AS child_status FROM delegations d LEFT JOIN tabs t ON t.id = d.child_tab_id
+       WHERE d.root_tab_id IS NOT NULL ORDER BY d.project_id, d.seq`
+    )
+    .all() as any[]
+  const lastReport = new Map<string, DelegationView['lastReport']>()
+  if (rows.length) {
+    // The newest report per delegation (rowid breaks a same-millisecond tie).
+    const reports = db
+      .prepare(
+        `SELECT m.delegation_id, m.kind, m.text, m.auto, m.created_at FROM delegation_messages m
+         JOIN delegations d ON d.id = m.delegation_id
+         WHERE d.root_tab_id IS NOT NULL AND m.direction = 'up'
+         ORDER BY m.created_at, m.rowid`
+      )
+      .all() as any[]
+    for (const r of reports) lastReport.set(r.delegation_id, { kind: r.kind, text: r.text, auto: r.auto === 1, at: r.created_at })
+  }
+  const agents: DelegationView[] = rows.map((r) => ({
+    id: r.id,
+    seq: r.seq,
+    projectId: r.project_id,
+    parentTabId: r.parent_tab_id ?? null,
+    childTabId: r.child_tab_id ?? null,
+    rootTabId: r.root_tab_id,
+    depth: r.depth,
+    brief: r.brief,
+    outcome: r.outcome ?? null,
+    result: r.result ?? null,
+    childStatus: r.child_tab_id ? ((r.child_status as TerminalStatus | null) ?? null) : null,
+    lastReport: lastReport.get(r.id) ?? null,
+    updatedAt: r.updated_at
+  }))
+  const attention: Record<string, number> = {}
+  for (const a of agents) if (a.childStatus === 'needs_attention') attention[a.rootTabId] = (attention[a.rootTabId] ?? 0) + 1
+  const inbox: Record<string, number> = {}
+  const counts = db
+    .prepare(
+      `SELECT CASE m.direction WHEN 'up' THEN d.parent_tab_id ELSE d.child_tab_id END AS tab, COUNT(*) AS n
+       FROM delegation_messages m JOIN delegations d ON d.id = m.delegation_id
+       WHERE m.delivered_at IS NULL GROUP BY tab`
+    )
+    .all() as { tab: string | null; n: number }[]
+  for (const c of counts) if (c.tab) inbox[c.tab] = c.n
+  return { agents, attention, inbox }
+}
+
 /* ============================================================================
  * Full hydrated state
  * ========================================================================== */
@@ -1626,6 +1713,7 @@ export function getAppState(): Omit<AppState, 'devServers' | 'settings' | 'works
     railItems: rail.rail,
     railProjectItems: projectItemsOf(rail),
     worktrees: worktrees.list(),
-    tasks: tasks.list()
+    tasks: tasks.list(),
+    delegations: delegationsState()
   }
 }

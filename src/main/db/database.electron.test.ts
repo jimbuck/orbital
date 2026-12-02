@@ -1783,4 +1783,71 @@ describe('delegations', () => {
     expect(tables.delegations.get(d.id)).toBeUndefined()
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM delegation_messages').get()).toEqual({ n: 0 })
   })
+
+  it('adds the transcript column to a phase-1 table, keeping its rows', () => {
+    const { projectId, root } = tree()
+    const d = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'b' })
+    closeDb()
+    const raw = new Database(join(dir, 'orbital.db'))
+    raw.exec('ALTER TABLE delegations DROP COLUMN transcript')
+    raw.close()
+    initDb(dir)
+    initDb(dir)
+    const cols = (getDb().prepare('PRAGMA table_info(delegations)').all() as { name: string }[]).map((c) => c.name)
+    expect(cols.filter((c) => c === 'transcript')).toHaveLength(1)
+    expect(tables.delegations.get(d.id)).toMatchObject({ brief: 'b', transcript: null })
+    tables.delegations.setTranscript(d.id, 'user: hi')
+    expect(tables.delegations.get(d.id)?.transcript).toBe('user: hi')
+  })
+
+  it('re-parents, resets wakes, lists open ones (orphans included) and finds who has mail', () => {
+    const { projectId, root, child, grandchild } = tree()
+    const d1 = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'x' })
+    tables.delegations.setChild(d1.id, child)
+    const d2 = tables.delegations.create({ projectId, parentTabId: child, rootTabId: root, depth: 2, brief: 'y' })
+    tables.delegations.setChild(d2.id, grandchild)
+    tables.delegations.setParent(d2.id, root)
+    tables.delegations.setOutcome(d2.id, 'orphaned')
+    tables.delegations.setOutcome(d1.id, 'reported', 'ok')
+    expect(tables.delegations.get(d2.id)).toMatchObject({ parentTabId: root, outcome: 'orphaned' })
+    expect(tables.delegations.listOpen().map((d) => d.id)).toEqual([d2.id])
+    expect(tables.delegations.openUnderRoot(root)).toBe(1)
+
+    tables.delegations.addWake(d1.id)
+    tables.delegations.addWake(d2.id)
+    tables.delegations.resetWakes(root)
+    expect(tables.delegations.rootWakes(root)).toBe(0)
+
+    tables.delegations.addMessage({ delegationId: d2.id, direction: 'up', kind: 'done', text: 'up' })
+    tables.delegations.addMessage({ delegationId: d1.id, direction: 'down', kind: 'steer', text: 'down' })
+    expect(tables.delegations.pendingReceivers().sort()).toEqual([root, child].sort())
+  })
+
+  it("puts the open trees in AppState: live child status, each root's attention count, each tab's inbox", () => {
+    const { projectId, root, child, grandchild } = tree()
+    const d1 = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'x' })
+    tables.delegations.setChild(d1.id, child)
+    const d2 = tables.delegations.create({ projectId, parentTabId: child, rootTabId: root, depth: 2, brief: 'y' })
+    tables.delegations.setChild(d2.id, grandchild)
+    tables.tabs.updateStatus(child, 'needs_attention')
+    tables.tabs.updateStatus(grandchild, 'needs_attention')
+    tables.delegations.addMessage({ delegationId: d2.id, direction: 'up', kind: 'progress', text: 'half' })
+    tables.delegations.addMessage({ delegationId: d2.id, direction: 'up', kind: 'blocked', text: 'which?' })
+    tables.delegations.addMessage({ delegationId: d1.id, direction: 'down', kind: 'steer', text: 'go' })
+
+    const state = tables.getAppState().delegations
+    expect(state.agents).toMatchObject([
+      { id: d1.id, seq: 1, parentTabId: root, childTabId: child, rootTabId: root, childStatus: 'needs_attention', lastReport: null },
+      { id: d2.id, seq: 2, parentTabId: child, childStatus: 'needs_attention', lastReport: { kind: 'blocked', text: 'which?', auto: false } }
+    ])
+    expect(state.attention).toEqual({ [root]: 2 })
+    expect(state.inbox).toEqual({ [child]: 3 })
+
+    // A closed child reads null; a closed root takes its tree out of the picture.
+    tables.tabs.remove(grandchild)
+    expect(tables.getAppState().delegations.agents[1]).toMatchObject({ childTabId: null, childStatus: null })
+    expect(tables.getAppState().delegations.attention).toEqual({ [root]: 1 })
+    tables.tabs.remove(root)
+    expect(tables.getAppState().delegations).toEqual({ agents: [], attention: {}, inbox: { [child]: 3 } })
+  })
 })

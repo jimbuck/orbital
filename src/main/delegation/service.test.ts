@@ -1,11 +1,21 @@
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { ChatAnswer, ChatCapabilities, ChatEvent, ChatInput } from '@shared/chat'
-import type { DelegationSettings, TabDelegation } from '@shared/types'
+import type { ChatAnswer, ChatCapabilities, ChatEvent, ChatInput, ChatRequest, PermissionMode, PermissionRequest } from '@shared/chat'
+import type { ChildrenOnClose, DelegationSettings, TabDelegation } from '@shared/types'
 import type { AgentDriver, ChatStartOptions } from '../services/agents/chat/driver'
 import { memoryChatEventStore } from '../services/agents/chat/event-log'
 import { ChatSessionService } from '../services/agents/chat/session-service'
 import { memoryDelegationStore } from './store'
-import { DelegationService, childPermissionMode, parseHandle, type TabFacts } from './service'
+import {
+  DelegationService,
+  RESTART_STEER,
+  approvalRefusal,
+  childPermissionMode,
+  parseHandle,
+  requestText,
+  type DelegationDeps,
+  type TabFacts
+} from './service'
 
 /**
  * Delegation end to end over real ChatSessionServices: fake drivers, an
@@ -32,7 +42,15 @@ class Driver implements AgentDriver {
   async interrupt(): Promise<void> {
     this.emit({ t: 'turn', turnId: `T${this.turn}`, state: 'interrupted' })
   }
-  async respond(_id: string, _answer: ChatAnswer): Promise<void> {}
+  answers: { id: string; answer: ChatAnswer }[] = []
+  async respond(id: string, answer: ChatAnswer): Promise<void> {
+    this.answers.push({ id, answer })
+    this.emit({ t: 'request-done', id })
+  }
+  /** Hold the running turn on a request, as a permission prompt or a question does. */
+  ask(req: ChatRequest): void {
+    this.emit({ t: 'request', req })
+  }
   async stop(): Promise<void> {}
   on(l: (e: ChatEvent) => void): () => void {
     this.listener = l
@@ -62,9 +80,11 @@ const LIMITS: DelegationSettings = {
 
 function world(limits: Partial<DelegationSettings> = {}) {
   const store = memoryDelegationStore()
-  const tabs = new Map<string, TabFacts & { view: 'chat' | 'terminal' }>()
+  const tabs = new Map<string, TabFacts & { view: 'chat' | 'terminal'; provider?: string; mode?: PermissionMode }>()
   const drivers = new Map<string, Driver>()
   const sessions = new Map<string, ChatSessionService>()
+  // One log for every tab, kept across a simulated restart, as the SQLite one is.
+  const logs = memoryChatEventStore()
   const order: string[] = []
   let n = 0
 
@@ -73,17 +93,21 @@ function world(limits: Partial<DelegationSettings> = {}) {
     if (!tab || tab.view !== 'chat') return undefined
     let s = sessions.get(tabId)
     if (!s) {
+      const provider = tab.provider ?? 'claude'
       s = new ChatSessionService(
-        { tabId, agentId: 'claude', provider: 'claude', hasSession: false },
+        { tabId, agentId: provider, provider, hasSession: false },
         {
-          store: memoryChatEventStore(),
+          store: logs,
           broadcast: () => undefined,
           createDriver: () => {
             const d = new Driver()
             drivers.set(tabId, d)
             return d
           },
-          prepareStart: async () => ({ opts: { tabId, agentId: 'claude', cwd: tab.path, env: {} } }),
+          prepareStart: async () => ({
+            opts: { tabId, agentId: provider, cwd: tab.path, env: {} },
+            ...(tab.mode ? { info: { permissionMode: tab.mode } } : {})
+          }),
           reportStatus: (id, status) => {
             const t = tabs.get(id)
             if (t) t.status = status
@@ -92,7 +116,8 @@ function world(limits: Partial<DelegationSettings> = {}) {
           canRun: (id) => tabs.get(id)?.view === 'chat',
           turnStarted: (id, origin) => service.turnStarted(id, origin),
           turnEnded: (id, end) => service.turnEnded(id, end),
-          pendingUpdates: (id) => service.pendingUpdates(id)
+          pendingUpdates: (id) => service.pendingUpdates(id),
+          requestOpened: (id, req) => service.requestOpened(id, req)
         }
       )
       sessions.set(tabId, s)
@@ -116,7 +141,7 @@ function world(limits: Partial<DelegationSettings> = {}) {
     return tab
   }
 
-  const service: DelegationService = new DelegationService({
+  const deps: DelegationDeps = {
     store,
     settings: () => ({ ...LIMITS, ...limits }),
     tab: (id) => tabs.get(id),
@@ -132,7 +157,26 @@ function world(limits: Partial<DelegationSettings> = {}) {
         return { tabId: id, worktree: tab.worktree, repo: tab.repo, branch: tab.branch, path: tab.path }
       }
     }
-  })
+  }
+  let service = new DelegationService(deps)
+
+  /**
+   * Close a tab the way tabs.ts does: settle its tree, then the row goes (and
+   * a parent id pointing at it goes NULL, as ON DELETE SET NULL does).
+   */
+  const closeTab = (id: string, children?: ChildrenOnClose): void => {
+    service.tabClosing(id, { children, transcript: sessions.get(id)?.recentItems(20) })
+    tabs.delete(id)
+    sessions.delete(id)
+    for (const d of store.listOpen()) if (d.parentTabId === id) store.setParent(d.id, null)
+  }
+
+  /** The app quits mid-whatever and starts again: new sessions over the same logs and tables. */
+  const restart = (): void => {
+    sessions.clear()
+    drivers.clear()
+    service = new DelegationService(deps)
+  }
 
   addTab('root')
   const driver = (tabId: string): Driver => drivers.get(tabId)!
@@ -140,7 +184,21 @@ function world(limits: Partial<DelegationSettings> = {}) {
     const handle = /"handle":"(@\d+)"/.exec(reply)![1]
     return store.bySeq('p1', parseHandle(handle)!)!.childTabId!
   }
-  return { store, tabs, service, session, driver, childOf, order, addTab }
+  return {
+    store,
+    tabs,
+    get service() {
+      return service
+    },
+    session,
+    driver,
+    childOf,
+    order,
+    addTab,
+    closeTab,
+    restart,
+    logs
+  }
 }
 
 describe('childPermissionMode', () => {
@@ -380,5 +438,308 @@ describe('the tools', () => {
     expect(() => w.service.report('root', { kind: 'done', text: 'x' })).toThrow(/no parent to report to/)
     const a = w.childOf(await w.service.delegate('root', { brief: 'x' }))
     expect(() => w.service.report(a, { kind: 'done', text: ' ' })).toThrow(/needs text/)
+  })
+})
+
+/** A root with one child started on a brief, its turn still running. */
+async function withChild(limits: Partial<DelegationSettings> = {}) {
+  const w = world(limits)
+  const child = w.childOf(await w.service.delegate('root', { brief: 'do it' }))
+  await flush()
+  return { ...w, child, d: () => w.store.bySeq('p1', 1)! }
+}
+
+const QUESTION: ChatRequest = {
+  kind: 'question',
+  id: 'q1',
+  questions: [{ question: 'Postgres or SQLite?', header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }]
+}
+
+const permission = (id: string, tool: string, input: unknown): PermissionRequest => ({ kind: 'permission', id, tool, input, title: tool })
+
+describe('message_agent', () => {
+  it('steers a child that reported: the delegation reopens, and the steered turn reports back', async () => {
+    const w = await withChild()
+    w.driver(w.child).finish('done', 'Added it.')
+    await flush()
+    w.driver('root').finish('done', 'ok')
+    expect(w.d().outcome).toBe('reported')
+
+    expect(await w.service.messageAgent('root', { handle: '@1', text: 'Also add a test.' })).toMatch(/Sent to @1/)
+    await flush()
+    expect(w.d().outcome).toBeNull()
+    expect(w.driver(w.child).sent[1]).toEqual({ text: '[Orbital] From your parent agent:\n- steer: "Also add a test."', origin: 'steer' })
+    w.driver(w.child).finish('done', 'Test added.')
+    await flush()
+    expect(w.d()).toMatchObject({ outcome: 'reported', result: 'Test added.' })
+    expect(w.driver('root').sent.at(-1)?.text).toMatch(/finished \(from its last message\): "Test added\."/)
+  })
+
+  it('holds a steer for a busy child until its turn ends', async () => {
+    const w = await withChild()
+    await w.service.messageAgent('root', { handle: '@1', text: 'Use port 8080.' })
+    await flush()
+    expect(w.driver(w.child).sent).toHaveLength(1)
+    expect(w.store.inbox(w.child)).toHaveLength(1)
+    w.driver(w.child).finish('done', 'First part done.')
+    await flush()
+    expect(w.driver(w.child).sent[1]).toMatchObject({ origin: 'steer', text: expect.stringContaining('Use port 8080.') })
+    expect(w.store.inbox(w.child)).toEqual([])
+  })
+
+  it('wakes the parent once with an open question, and answers it through respond()', async () => {
+    const w = await withChild()
+    w.driver(w.child).ask(QUESTION)
+    w.driver(w.child).ask(QUESTION)
+    await flush()
+    expect(w.tabs.get(w.child)?.status).toBe('needs_attention')
+    expect(w.store.messages(w.d().id)).toMatchObject([{ kind: 'blocked', auto: false }])
+    expect(w.d().outcome).toBe('blocked')
+    expect(w.driver('root').sent).toHaveLength(1)
+    expect(w.driver('root').sent[0].text).toContain('@1 (wt-c1, api) is blocked: "It is asking:\n  Database: Postgres or SQLite? (options: Postgres, SQLite)')
+
+    expect(await w.service.messageAgent('root', { handle: '@1', text: 'SQLite' })).toMatch(/Answered @1's question/)
+    expect(w.driver(w.child).answers).toEqual([{ id: 'q1', answer: { kind: 'question', answers: { 'Postgres or SQLite?': 'SQLite' } } }])
+    expect(w.d().outcome).toBeNull()
+    // The answer went straight in: nothing waits in the child's inbox, and no new turn was sent.
+    expect(w.store.inbox(w.child)).toEqual([])
+    expect(w.store.messages(w.d().id).at(-1)).toMatchObject({ direction: 'down', kind: 'answer', text: 'SQLite', deliveredAt: expect.any(Number) })
+    expect(w.driver(w.child).sent).toHaveLength(1)
+    // Its turn carries on and reports as usual.
+    w.driver(w.child).finish('done', 'Used SQLite.')
+    await flush()
+    expect(w.d()).toMatchObject({ outcome: 'reported', result: 'Used SQLite.' })
+  })
+
+  it('denies a permission request with the text, and approves only what the mode allows anyway', async () => {
+    const w = await withChild()
+    w.driver(w.child).emit({ t: 'session', info: { permissionMode: 'auto' } })
+    w.driver(w.child).ask(permission('p1', 'Bash', { command: 'rm -rf build' }))
+    await flush()
+    expect(w.driver('root').sent[0].text).toMatch(/waiting for permission to use Bash[\s\S]*Input: \{"command":"rm -rf build"\}/)
+
+    await expect(w.service.messageAgent('root', { handle: '@1', text: '', approve: true })).rejects.toThrow(
+      /Not approved: Orbital can't tell whether its mode \(auto\) allows Bash\. .*or ask the human/
+    )
+    expect(w.driver(w.child).answers).toEqual([])
+    await expect(w.service.messageAgent('root', { handle: '@1', text: ' ' })).rejects.toThrow(/answer it with text/)
+    expect(await w.service.messageAgent('root', { handle: '@1', text: "Don't delete build." })).toMatch(/Denied @1's request to use Bash/)
+    expect(w.driver(w.child).answers[0]).toEqual({ id: 'p1', answer: { kind: 'permission', decision: 'deny', message: "Don't delete build." } })
+
+    w.driver(w.child).ask(permission('p2', 'Edit', { file_path: 'src/app.ts' }))
+    expect(await w.service.messageAgent('root', { handle: '@1', text: '', approve: true })).toMatch(/Approved @1's request to use Edit/)
+    expect(w.driver(w.child).answers[1]).toEqual({ id: 'p2', answer: { kind: 'permission', decision: 'allow' } })
+
+    w.driver(w.child).ask(permission('p3', 'Write', { file_path: '../other/app.ts' }))
+    await expect(w.service.messageAgent('root', { handle: '@1', text: '', approve: true })).rejects.toThrow(/outside its worktree/)
+    // A mid-tree caller is told to send it up instead of asking the human.
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.driver(g).ask(permission('p4', 'WebFetch', { url: 'https://example.com' }))
+    await expect(w.service.messageAgent(w.child, { handle: '@2', text: '', approve: true })).rejects.toThrow(/report it to your parent as blocked/)
+  })
+
+  it('refuses what it cannot do: approving with nothing open, a closed tab, a stopped child, outside the subtree', async () => {
+    const w = await withChild()
+    await expect(w.service.messageAgent('root', { handle: '@1', text: 'x', approve: true })).rejects.toThrow(/nothing to approve/)
+    await expect(w.service.messageAgent('root', { handle: '@1', text: '' })).rejects.toThrow(/needs text/)
+    await expect(w.service.messageAgent(w.child, { handle: '@1', text: 'x' })).rejects.toThrow(/No agent @1 under you/)
+    await w.service.stopAgent('root', { handle: '@1' })
+    await expect(w.service.messageAgent('root', { handle: '@1', text: 'x' })).rejects.toThrow(/was stopped/)
+    const other = w.childOf(await w.service.delegate('root', { brief: 'other' }))
+    w.closeTab(other)
+    await expect(w.service.messageAgent('root', { handle: '@2', text: 'x' })).rejects.toThrow(/tab is closed/)
+  })
+
+  it('queues for a child in the terminal view', async () => {
+    const w = await withChild()
+    w.tabs.get(w.child)!.view = 'terminal'
+    expect(await w.service.messageAgent('root', { handle: '@1', text: 'later' })).toMatch(/Queued for @1/)
+    expect(w.store.inbox(w.child)).toHaveLength(1)
+  })
+})
+
+describe('blocked wakes from requests', () => {
+  it("doesn't wake anyone for a tab that wasn't delegated, or for a stopped child", async () => {
+    const w = await withChild()
+    w.service.requestOpened('root', QUESTION)
+    await w.service.stopAgent('root', { handle: '@1' })
+    w.service.requestOpened(w.child, QUESTION)
+    await flush()
+    expect(w.store.messages(w.d().id)).toEqual([])
+  })
+
+  it('words each kind of request for the parent', () => {
+    expect(requestText(QUESTION)).toBe('It is asking:\nDatabase: Postgres or SQLite? (options: Postgres, SQLite)\nAnswer it with message_agent.')
+    expect(requestText({ ...permission('p', 'Bash', { command: 'make' }), title: 'Run: make', description: 'Builds it' })).toBe(
+      'It is waiting for permission to use Bash (Run: make).\nBuilds it\nInput: {"command":"make"}\nAnswer it with message_agent. Your text denies it, with the text as the reason; approve: true allows it, if its mode would anyway.'
+    )
+    expect(requestText({ kind: 'plan', id: 'x', plan: '1. do' })).toMatch(/^It is asking to approve a plan:\n1\. do/)
+  })
+})
+
+describe('approvalRefusal', () => {
+  const cwd = resolve('/repo/wt')
+  it('approves reads in any mode, and edits inside the worktree in acceptEdits or auto', () => {
+    expect(approvalRefusal('claude', 'default', permission('a', 'Read', { file_path: '/etc/hosts' }), cwd)).toBeNull()
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Edit', { file_path: 'src/a.ts' }), cwd)).toBeNull()
+    expect(approvalRefusal('claude', 'acceptEdits', permission('a', 'NotebookEdit', { notebook_path: join(cwd, 'n.ipynb') }), cwd)).toBeNull()
+  })
+
+  it('refuses whatever it cannot tell the mode allows', () => {
+    expect(approvalRefusal('claude', 'default', permission('a', 'Edit', { file_path: 'src/a.ts' }), cwd)).toMatch(/asks before every edit/)
+    expect(approvalRefusal('claude', undefined, permission('a', 'Write', { file_path: 'a' }), cwd)).toMatch(/\(default\)/)
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Write', { file_path: resolve('/elsewhere/a.ts') }), cwd)).toMatch(/outside its worktree/)
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Edit', {}), cwd)).toMatch(/which file/)
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Bash', { command: 'ls' }), cwd)).toMatch(/can't tell whether/)
+    expect(approvalRefusal('codex', 'acceptEdits', permission('a', 'shell', { command: 'ls' }), cwd)).toMatch(/beyond its sandbox/)
+    expect(approvalRefusal('gemini', 'auto', permission('a', 'Read', {}), cwd)).toMatch(/gemini/)
+  })
+})
+
+describe('closing tabs', () => {
+  it('cancels a closed child, saves its last transcript items, and tells the parent it was closed', async () => {
+    const w = await withChild()
+    w.driver(w.child).emit({ t: 'item', item: { kind: 'assistant', id: 'x1', markdown: 'Working on the endpoint', final: true } })
+    w.closeTab(w.child)
+    await flush()
+    expect(w.d()).toMatchObject({ outcome: 'cancelled', transcript: 'user (delegation-brief): do it\nassistant: Working on the endpoint' })
+    expect(w.store.messages(w.d().id)).toMatchObject([{ kind: 'failed', text: '@1 was closed.', auto: true }])
+    expect(w.driver('root').sent[0].text).toBe('[Orbital] Updates from your agents:\n- @1 failed: "@1 was closed."')
+    expect(await w.service.agentStatus('root', { handle: '@1' })).toMatch(
+      /saved as it closed:\nuser \(delegation-brief\): do it\nassistant: Working on the endpoint/
+    )
+  })
+
+  it('leaves a child that already reported as reported, with only its snapshot added', async () => {
+    const w = await withChild()
+    w.driver(w.child).finish('done', 'All done.')
+    await flush()
+    w.closeTab(w.child)
+    expect(w.d()).toMatchObject({ outcome: 'reported', result: 'All done.' })
+    expect(w.d().transcript).toMatch(/assistant: All done\./)
+    expect(w.store.messages(w.d().id).map((m) => m.kind)).toEqual(['done'])
+  })
+
+  it("orphans a closed parent's children to the nearest living ancestor, whose inbox their reports reach", async () => {
+    const w = await withChild()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.closeTab(w.child)
+    expect(w.store.bySeq('p1', 2)).toMatchObject({ parentTabId: 'root', outcome: 'orphaned' })
+    // Still counted as open: it is running.
+    expect(w.store.openUnderRoot('root')).toBe(1)
+    await flush()
+    w.driver('root').finish('done', 'noted')
+    w.driver(g).finish('done', 'G done.')
+    await flush()
+    expect(w.store.bySeq('p1', 2)).toMatchObject({ outcome: 'reported' })
+    expect(w.driver('root').sent.at(-1)?.text).toMatch(/@2 \(wt-c2, api\) finished \(from its last message\): "G done\."/)
+  })
+
+  it('stops the whole subtree when asked to', async () => {
+    const w = await withChild()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.closeTab('root', 'stop')
+    await flush()
+    expect(w.store.list('p1').map((d) => d.outcome)).toEqual(['cancelled', 'cancelled'])
+    expect(w.tabs.get(g)?.status).toBe('idle')
+    expect(w.store.messages(w.store.bySeq('p1', 2)!.id)).toEqual([])
+  })
+
+  it("keeps the reports of a closed root's orphans on their delegation", async () => {
+    const w = await withChild()
+    w.closeTab('root')
+    expect(w.d()).toMatchObject({ parentTabId: null, outcome: 'orphaned' })
+    w.driver(w.child).finish('done', 'Nobody to tell.')
+    await flush()
+    expect(w.store.messages(w.d().id)).toMatchObject([{ kind: 'done', deliveredAt: null }])
+    expect(w.store.pendingReceivers()).toEqual([])
+  })
+})
+
+describe('restart reconciliation', () => {
+  it('steers a child whose turn the restart cut off, once, counting the wake', async () => {
+    const w = await withChild()
+    w.restart()
+    await w.service.reconcile()
+    await flush()
+    expect(w.driver(w.child).sent).toEqual([{ text: `[Orbital] From your parent agent:\n- steer: "${RESTART_STEER}"`, origin: 'steer' }])
+    expect(w.d().autoWakes).toBe(1)
+    // That turn is the parent's business, so it reports back.
+    w.driver(w.child).finish('done', 'Picked up where I was.')
+    await flush()
+    expect(w.d().outcome).toBe('reported')
+
+    // Idle at the next restart: no steer.
+    w.restart()
+    await w.service.reconcile()
+    await flush()
+    expect(w.store.messages(w.d().id).filter((m) => m.kind === 'steer')).toHaveLength(1)
+  })
+
+  it('does not steer a child that was stopped or finished', async () => {
+    const w = await withChild()
+    w.driver(w.child).finish('interrupted')
+    w.restart()
+    await w.service.reconcile()
+    expect(w.store.messages(w.d().id)).toEqual([])
+  })
+
+  it('orphans children whose parent tab is gone, and delivers what waited', async () => {
+    const w = await withChild()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.tabs.get('root')!.view = 'terminal'
+    w.driver(w.child).finish('done', 'C done.')
+    await flush()
+    expect(w.store.inbox('root')).toHaveLength(1)
+    // The child's tab went away without settling its tree (an older build, a crash).
+    w.tabs.delete(w.child)
+    w.store.setParent(w.store.bySeq('p1', 2)!.id, null)
+    w.tabs.get('root')!.view = 'chat'
+    w.restart()
+    await w.service.reconcile()
+    await flush()
+    expect(w.store.bySeq('p1', 2)).toMatchObject({ parentTabId: 'root', outcome: 'orphaned' })
+    expect(w.driver('root').sent).toHaveLength(1)
+    expect(w.driver('root').sent[0].text).toMatch(/@1 finished \(from its last message\): "C done\."/)
+    // The grandchild was cut off too: it gets its steer, and its report now goes to the root.
+    expect(w.driver(g).sent[0]).toMatchObject({ origin: 'steer' })
+    w.driver('root').finish('done', 'ok')
+    w.driver(g).finish('done', 'G done.')
+    await flush()
+    expect(w.driver('root').sent.at(-1)?.text).toMatch(/@2 \(wt-c2, api\) finished \(from its last message\): "G done\."/)
+  })
+})
+
+describe('wake-cap reset', () => {
+  it("resets a tree's wake counters when the human carries on in its root, and retries held-back updates", async () => {
+    const w = world({ maxWakesPerRoot: 1 })
+    const a = w.childOf(await w.service.delegate('root', { brief: 'a' }))
+    const b = w.childOf(await w.service.delegate('root', { brief: 'b' }))
+    const g = w.childOf(await w.service.delegate(a, { brief: 'deeper' }))
+    await flush()
+    w.driver(b).finish('done', 'B done')
+    await flush()
+    w.driver(a).finish('interrupted')
+    w.driver(g).finish('done', 'G done')
+    await flush()
+    expect(w.store.inbox(a)).toHaveLength(1)
+    expect(w.store.rootWakes('root')).toBe(1)
+    w.driver('root').finish('done', 'ok')
+    await flush()
+
+    // A turn the human starts in a child is not the root's: nothing resets.
+    await w.session(b)!.send({ text: 'hello' })
+    expect(w.store.rootWakes('root')).toBe(1)
+
+    await w.session('root')!.send({ text: 'carry on' })
+    await flush()
+    // Reset, then spent again on the update the cap had held back in child a.
+    expect(w.driver(a).sent.at(-1)).toMatchObject({ origin: 'agent-update', text: expect.stringContaining('G done') })
+    expect(w.store.rootWakes('root')).toBe(1)
+    expect(w.store.bySeq('p1', 2)!.autoWakes).toBe(0)
   })
 })

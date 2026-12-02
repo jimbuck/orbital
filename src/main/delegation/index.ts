@@ -7,14 +7,14 @@
  * and worktree-lifecycle.ts are imported late for the same reason.
  */
 import type { PermissionMode } from '@shared/chat'
-import { resolveAgentRef, type Tab, type TabConfig, type TabDelegation, type Worktree } from '@shared/types'
+import { resolveAgentRef, type ChildrenOnClose, type Tab, type TabConfig, type TabDelegation, type Worktree } from '@shared/types'
 import { runtime, tables } from '../runtime'
 import { getSettings } from '../services/settings'
 import { getProvider } from '../services/agents/provider'
 import { git } from '../services/git'
 import { logger } from '../services/logger'
 import { agentTabConfig } from '../agent-tab'
-import { chatSession } from '../services/agents/chat/sessions'
+import { chatSession, recentChatItems } from '../services/agents/chat/sessions'
 import type { DelegationTools } from '../services/agents/chat/orbital-mcp'
 import { tabFacts } from './facts'
 import { childBriefing, PARENT_BRIEFING } from './briefing'
@@ -58,7 +58,33 @@ export function delegationToolsFor(tab: Pick<Tab, 'id' | 'config'>): DelegationT
     listAgents: (args) => d.listAgents(tab.id, args),
     agentStatus: (args) => d.agentStatus(tab.id, args),
     report: (args) => d.report(tab.id, args),
-    stopAgent: (args) => d.stopAgent(tab.id, args)
+    stopAgent: (args) => d.stopAgent(tab.id, args),
+    messageAgent: (args) => d.messageAgent(tab.id, args)
+  }
+}
+
+/**
+ * An agent tab is about to be removed (closed, its pane closed, its worktree
+ * removed). Its place in any tree is settled first, while its row and its
+ * chat log still exist: see DelegationService.tabClosing. Never throws: a
+ * close must not fail on delegation's account.
+ */
+export function delegationTabClosing(tabId: string, children: ChildrenOnClose = 'orphan'): void {
+  try {
+    // Only a delegated child leaves a snapshot behind: skip folding the log of any other tab.
+    const transcript = tables.delegations.byChildTab(tabId) ? recentChatItems(tabId, 20) : []
+    delegation().tabClosing(tabId, { children, transcript })
+  } catch (err) {
+    logger.error('delegation: settling a closing tab failed', { tab: tabId, error: String(err) })
+  }
+}
+
+/** Restart reconciliation (DelegationService.reconcile), once the app is up. Never throws. */
+export async function reconcileDelegations(): Promise<void> {
+  try {
+    await delegation().reconcile()
+  } catch (err) {
+    logger.error('delegation: restart reconciliation failed', { error: String(err) })
   }
 }
 

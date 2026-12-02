@@ -1,6 +1,6 @@
 # Agent delegation: parents, children, and one conversation to talk to
 
-Status: plan, revised 2026-12-02 after a code review. Nothing built yet.
+Status: phases 1 and 2 built; phase 3 (UI) next.
 
 ## The goal
 
@@ -79,6 +79,8 @@ A tab's undelivered messages are its inbox. There is no separate inbox table.
 
 When a limit is hit, the tool fails with a message the agent can act on. When a wake cap is hit, the root asks you whether to continue.
 
+How you answer: the root shows a notice saying delivery is paused. Any message you send in the root resets the wake counters of its whole tree (every delegation's, and so the root's total), and updates the caps held back anywhere in the tree are retried. A message typed into a child delivers what waits for that child, but doesn't reset anything: the caps guard the tree, and the root is where you steer it.
+
 ### 2. Permissions for children
 
 A child that stops on every permission prompt is useless, so children run unattended, but not without limits:
@@ -155,6 +157,8 @@ When it fires, the child's last assistant message becomes a `done` report, marke
 | A permission request | It's denied, with the text as the reason, and the child carries on with that guidance. |
 
 To *approve* a permission request instead, call `message_agent` with `approve: true`, but only for tools the child's mode would allow anyway. A parent can never approve beyond the child's mode.
+
+Orbital approves only where it can tell for sure what the mode allows: reads (`Read`, `Glob`, `Grep`, `LS`), and in `acceptEdits` or `auto`, edits (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) to a file inside the child's worktree. Everything else turns on permission rules and a classifier Orbital can't see, so `approve` is refused with the reason, and so is every Codex request (Codex only asks to go beyond its sandbox). The parent can still deny with guidance, or escalate.
 
 **Escalation.** If the parent can't answer, it calls `report` with `blocked`, and the question moves up a level. At the root, the question shows up in your conversation. The root's attention badge counts every child in its tree that needs attention.
 

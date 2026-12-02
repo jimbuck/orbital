@@ -2,6 +2,7 @@ import type {
   AlertEvent,
   AppState,
   BranchInfo,
+  CloseTabOptions,
   ClaudeHooksPlan,
   ClaudeHooksStatus,
   ClaudeSkillPlan,
@@ -302,7 +303,12 @@ export const contract = {
   /** Strip only Orbital's block from that AGENTS.md. */
   removeCodexInstructions: invoke<(agentId: string) => Promise<CodexInstructionsStatus>>(),
   createTab: invoke<(worktreeId: string, paneId: string | null, type: TabType, config?: TabConfig) => Promise<Tab>>(),
-  closeTab: invoke<(tabId: string) => Promise<void>>(),
+  /**
+   * Close a tab. For an agent tab that delegated to others, `children` says
+   * whether its open children are stopped or left running (orphaned, the
+   * default): ask the human before closing such a tab (AppState.delegations).
+   */
+  closeTab: invoke<(tabId: string, opts?: CloseTabOptions) => Promise<void>>(),
   /** Set a tab's explicit title override; an empty title reverts to the derived one. */
   renameTab: invoke<(tabId: string, title: string) => Promise<void>>(),
   /** Merge fields into a tab's persisted config (e.g. the browser's current URL). */

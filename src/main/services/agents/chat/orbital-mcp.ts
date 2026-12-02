@@ -2,9 +2,10 @@
  * The Orbital MCP server: a local HTTP MCP endpoint injected into every chat
  * session (T3 Code's pattern, PROPOSAL.md "Artifacts inline or to the side"),
  * giving the agent `show_artifact` and `open_file`, and the delegation tools
- * (`delegate`, `list_agents`, `agent_status`, `report`, `stop_agent`) when the
- * tab is given them. This file is transport only: what the tools do is
- * injected per tab (see main/delegation), bound to the tab the token names.
+ * (`delegate`, `list_agents`, `agent_status`, `message_agent`, `report`,
+ * `stop_agent`) when the tab is given them. This file is transport only:
+ * what the tools do is injected per tab (see main/delegation), bound to the
+ * tab the token names.
  *
  * One server per app, bound to 127.0.0.1 on a random port and started on first
  * use. Each attached tab gets its own path segment (`/mcp/<random>`) and its own
@@ -65,6 +66,7 @@ export interface DelegationTools {
   agentStatus(args: { handle: string; items?: number }): Promise<string>
   report(args: { kind: 'done' | 'blocked' | 'progress'; text: string }): string | Promise<string>
   stopAgent(args: { handle: string }): Promise<string>
+  messageAgent(args: { handle: string; text: string; approve?: boolean }): Promise<string>
 }
 
 export interface OrbitalMcp {
@@ -367,6 +369,21 @@ function registerDelegationTools(server: McpServerLike, tabId: string, tools: De
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
     },
     (args) => call(tabId, 'stop_agent', () => tools.stopAgent(args))
+  )
+  server.registerTool(
+    'message_agent',
+    {
+      title: 'Message an agent',
+      description:
+        "Send an agent under you a message: more work, a correction, an answer to its report. It arrives between its turns, and its reply comes back as a report. If the agent is waiting on a request (a question, or permission to use a tool), your text answers that instead: a question gets it as the answer; a permission request is denied, with your text as the reason. Pass approve: true to allow a permission request instead, which only works for what the agent's own permission mode would allow anyway.",
+      inputSchema: {
+        handle: HANDLE,
+        text: z.string().describe('The message, or the answer to its open request.'),
+        approve: z.boolean().optional().describe('Allow its open permission request (only within its own mode). Default: deny it with your text.')
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    },
+    (args) => call(tabId, 'message_agent', () => tools.messageAgent(args))
   )
   if (tools.canReport) {
     server.registerTool(
