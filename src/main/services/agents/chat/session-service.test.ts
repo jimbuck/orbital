@@ -518,4 +518,60 @@ describe('sends, origins and turn hooks', () => {
     t.driver().emit({ t: 'turn', turnId: 'T1', state: 'done' })
     expect(t.service.snapshot().turn).toMatchObject({ state: 'done' })
   })
+
+  it('tells requestOpened about each request the driver opens, and exposes the open ones, the provider and the mode', async () => {
+    const opened: string[] = []
+    const t = hooked({ requestOpened: (_tab, req) => opened.push(req.id) })
+    await t.service.send({ text: 'x' })
+    t.driver().emit({ t: 'session', info: { permissionMode: 'auto' } })
+    t.driver().emit({ t: 'request', req: { kind: 'permission', id: 'p1', tool: 'Bash', input: {} } })
+    expect(opened).toEqual(['p1'])
+    expect(t.service.openRequests().map((r) => r.id)).toEqual(['p1'])
+    expect(t.service.provider).toBe('claude')
+    expect(t.service.permissionMode()).toBe('auto')
+    await t.service.respond('p1', { kind: 'permission', decision: 'deny', message: 'no' })
+    expect(t.service.openRequests()).toEqual([])
+  })
+
+  it('a throwing request hook never breaks the event path', async () => {
+    const t = hooked({
+      requestOpened: () => {
+        throw new Error('nope')
+      }
+    })
+    await t.service.send({ text: 'x' })
+    t.driver().emit({ t: 'request', req: { kind: 'question', id: 'q1', questions: [] } })
+    expect(t.service.snapshot().requests).toHaveLength(1)
+  })
+})
+
+describe('interruptedByRestart', () => {
+  const info = { tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: true }
+  const deps = (store: ReturnType<typeof memoryChatEventStore>, requestOpened = vi.fn()): ChatServiceDeps => ({
+    store,
+    broadcast: () => undefined,
+    createDriver: () => new FakeDriver(),
+    prepareStart: async () => ({ opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {} } }),
+    reportStatus: () => undefined,
+    recordSession: () => undefined,
+    requestOpened
+  })
+
+  it('is true only for the first load of a log that ended mid-turn, and never replays its requests', () => {
+    const store = memoryChatEventStore()
+    store.append('t1', 1, { t: 'turn', turnId: 'T1', state: 'running' })
+    store.append('t1', 2, { t: 'request', req: { kind: 'question', id: 'q1', questions: [] } })
+    const requestOpened = vi.fn()
+    expect(new ChatSessionService(info, deps(store, requestOpened)).interruptedByRestart()).toBe(true)
+    expect(requestOpened).not.toHaveBeenCalled()
+    // Loading closed the turn in the log: the next run sees it ended.
+    expect(new ChatSessionService(info, deps(store)).interruptedByRestart()).toBe(false)
+  })
+
+  it('is false for a log whose last turn ended, even if it was interrupted', () => {
+    const store = memoryChatEventStore()
+    store.append('t1', 1, { t: 'turn', turnId: 'T1', state: 'running' })
+    store.append('t1', 2, { t: 'turn', turnId: 'T1', state: 'interrupted' })
+    expect(new ChatSessionService(info, deps(store)).interruptedByRestart()).toBe(false)
+  })
 })

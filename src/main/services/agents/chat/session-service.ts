@@ -185,6 +185,11 @@ export interface ChatServiceDeps {
    * along with the message (as a preamble). `sent` marks them delivered.
    */
   pendingUpdates?(tabId: string): { text: string; sent(): void } | null
+  /**
+   * The driver opened a request (a permission prompt, a question): the tab
+   * now waits on someone. Delegation wakes a child's parent with it.
+   */
+  requestOpened?(tabId: string, req: ChatRequest): void
 }
 
 export interface ChatTabInfo {
@@ -238,6 +243,8 @@ export class ChatSessionService {
   private turnOrigin: ChatOrigin = 'human'
   /** stop() is under way: Orbital's own sends must not start the session again behind it. */
   private stopping = false
+  /** The stored log ended mid-turn: the app quit (or crashed) while this tab's turn ran. */
+  private cutOff = false
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
     this.tabId = info.tabId
@@ -279,9 +286,21 @@ export class ChatSessionService {
     }
     // Nothing is running after a restart: a turn left open was cut off, and
     // its requests can no longer be answered.
-    if (this.state.turn) this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
+    if (this.state.turn) {
+      this.cutOff = true
+      this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
+    }
     for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
+  }
+
+  /**
+   * Whether this tab's last turn was cut off by the app going away, rather
+   * than stopped by someone. Only the first service made for a tab in a run
+   * can see it (loading closes the turn in the log), so it is asked once.
+   */
+  interruptedByRestart(): boolean {
+    return this.cutOff
   }
 
   snapshot(): ChatSnapshot {
@@ -336,6 +355,21 @@ export class ChatSessionService {
       next.sent()
       return true
     })
+  }
+
+  /** Requests open on the human (or, for a delegated child, on its parent). */
+  openRequests(): ChatRequest[] {
+    return [...this.state.requests]
+  }
+
+  /** The agent's provider id (claude, codex, ...). */
+  get provider(): string {
+    return this.info.provider
+  }
+
+  /** The permission mode the session is in, as last reported or picked. */
+  permissionMode(): PermissionMode | undefined {
+    return this.state.session.permissionMode
   }
 
   /** The last `n` items of the conversation, without starting anything. */
@@ -526,6 +560,13 @@ export class ChatSessionService {
     this.append(e)
     if (this.pendingPublish) this.watchPublish(e)
     if (e.t === 'turn') this.turnHook(e)
+    if (e.t === 'request') {
+      try {
+        this.deps.requestOpened?.(this.tabId, e.req)
+      } catch (err) {
+        logger.error('chat: the request hook threw', { tab: this.tabId, error: String(err) })
+      }
+    }
   }
 
   /** Tell the turn hooks. They must never break the driver's event path. */
