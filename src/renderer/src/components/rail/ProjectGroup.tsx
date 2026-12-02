@@ -22,6 +22,7 @@ import { StatusDot, worktreeStatusLabel } from '@renderer/lib/status'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { fileManagerName } from '@renderer/lib/platform'
 import Repo, { GroupChevron, NeedsYouPill } from './Repo'
+import { AgentsWaitingPill } from './AgentsWaitingPill'
 import Folder from './Folder'
 import { BranchStub, CHILD_LIST, DOT_CELL, WorktreeBranches } from './treeLines'
 import RenameField from './RenameField'
@@ -261,6 +262,7 @@ export default function ProjectGroup({
             </button>
           ))}
 
+        {!renaming && <AgentsWaitingPill worktreeId={session?.id} />}
         {!renaming && !open && rollup.needsYou > 0 && <NeedsYouPill count={rollup.needsYou} />}
         {!renaming && (
           <span title={count} className="flex flex-none items-center gap-[3px] font-mono text-[10px] text-faint">

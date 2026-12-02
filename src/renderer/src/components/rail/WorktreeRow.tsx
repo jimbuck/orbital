@@ -4,6 +4,7 @@ import type { Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { Spinner, StatusDot, worktreeStatusLabel, worktreeStatusTextClass } from '@renderer/lib/status'
 import { ContextMenu, MenuItem, MenuConfirm, clampMenuPos, type MenuPos } from './menu'
+import { AgentsWaitingPill } from './AgentsWaitingPill'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { fileManagerName } from '@renderer/lib/platform'
 
@@ -174,6 +175,8 @@ export default function WorktreeRow({ worktree }: { worktree: Worktree }): JSX.E
             </>
           )}
         </span>
+
+        {!renaming && !removing && <AgentsWaitingPill worktreeId={worktree.id} />}
 
         {!renaming && removing ? (
           <span

@@ -114,6 +114,27 @@ describe('worktree context menu — sync env files', () => {
     expect((screen.getByRole('button', { name: 'Sync' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('counts the agents waiting in a tree one of its agents started', () => {
+    const withRoot = {
+      ...worktree,
+      panes: [{ id: 'pane-1', worktreeId: 'w-1', activeTabId: 'root', tabs: [{ id: 'root', type: 'agent' }, { id: 'other', type: 'agent' }] }]
+    } as unknown as Worktree
+    const { rerender } = render(<WorktreeRow worktree={withRoot} />)
+    expect(screen.queryByTestId('agents-waiting')).toBeNull()
+
+    act(() => {
+      useStore.setState({ worktrees: [withRoot], delegations: { agents: [], attention: { root: 2, elsewhere: 4 }, inbox: {} } })
+    })
+    rerender(<WorktreeRow worktree={withRoot} />)
+    const pill = screen.getByTestId('agents-waiting')
+    expect(pill.textContent).toBe('2')
+    expect(pill.getAttribute('aria-label')).toBe('2 agents it started need you')
+    act(() => {
+      useStore.setState({ delegations: { agents: [], attention: {}, inbox: {} } })
+    })
+    expect(screen.queryByTestId('agents-waiting')).toBeNull()
+  })
+
   it('returns to the item list when the confirm is cancelled', () => {
     openMenu()
     fireEvent.click(screen.getByText('Sync env files from root'))

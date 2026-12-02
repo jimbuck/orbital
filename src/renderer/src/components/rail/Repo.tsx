@@ -19,6 +19,7 @@ import { aggregateStatus, type Project, type Repo as RepoModel, type TerminalSta
 import { useStore } from '@renderer/store'
 import { StatusDot, worktreeStatusLabel, worktreeStatusTextClass } from '@renderer/lib/status'
 import { BranchStub, DOT_CELL, WorktreeBranches } from './treeLines'
+import { AgentsWaitingPill } from './AgentsWaitingPill'
 import { ContextMenu, MenuItem, MenuConfirm, clampMenuPos, type MenuPos } from './menu'
 import { beginRailDrag, dissolvesOnLeave, placeOf, projectRowById, repoPathLabel, type RailAction } from './folders'
 import { FolderStep, NewFolderStep, ProjectStep } from './menuSteps'
@@ -340,6 +341,7 @@ export default function Repo({
           </button>
         )}
 
+        {!renaming && <AgentsWaitingPill worktreeId={root?.id} />}
         {!renaming && needsAttention > 0 && <NeedsYouPill count={needsAttention} />}
       </div>
 
