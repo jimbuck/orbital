@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { ToolKind } from '@shared/chat'
 import { Spinner } from '@renderer/lib/status'
+import { delegatedTo } from '@renderer/lib/delegation'
 import DiffView from '../DiffView'
 import { ChatMarkdown } from './ChatMarkdown'
 import { editStat, editToFileDiff } from './editDiff'
@@ -229,6 +230,9 @@ export const ToolCard = memo(function ToolCard({
   const Icon = KIND_ICON[item.toolKind] ?? Wrench
   const { server, name } = toolLabel(item.tool)
   const stat = useMemo(() => (item.edit ? editStat(item.edit) : null), [item.edit])
+  // A delegate call that started an agent says so, by handle: that is the
+  // line a parent's transcript is scanned for, and `orbital / delegate` is not.
+  const delegated = useMemo(() => delegatedTo(item), [item])
   const tint =
     item.status === 'error'
       ? 'text-red-2'
@@ -246,11 +250,22 @@ export const ToolCard = memo(function ToolCard({
         <span className={`${NODE} ${tint}`}>
           <Icon size={13} strokeWidth={1.5} />
         </span>
-        <span className="flex-none text-[12px] font-medium text-text-3">
-          {server && <span className="font-normal text-faint">{server} / </span>}
-          {name}
-        </span>
-        <span className="min-w-0 truncate font-mono text-[11.5px] text-muted group-hover:text-text-3">{item.title}</span>
+        {delegated ? (
+          <>
+            <span className="flex-none text-[12px] font-medium text-text-3">
+              Delegated to <span className="font-mono text-[11.5px] font-semibold">{delegated.handle}</span>
+            </span>
+            <span className="min-w-0 truncate font-mono text-[11.5px] text-muted group-hover:text-text-3">{delegated.worktree}</span>
+          </>
+        ) : (
+          <>
+            <span className="flex-none text-[12px] font-medium text-text-3">
+              {server && <span className="font-normal text-faint">{server} / </span>}
+              {name}
+            </span>
+            <span className="min-w-0 truncate font-mono text-[11.5px] text-muted group-hover:text-text-3">{item.title}</span>
+          </>
+        )}
         {nested.length > 0 && !open && (
           <span className="flex-none font-mono text-[10.5px] text-faint">
             {nested.length} {nested.length === 1 ? 'step' : 'steps'}

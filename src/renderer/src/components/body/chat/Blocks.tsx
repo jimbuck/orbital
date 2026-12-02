@@ -1,6 +1,7 @@
 import { memo, useCallback, useState, type JSX } from 'react'
 import { Check, ChevronRight, Copy, Info, ListTodo, OctagonAlert, TriangleAlert } from 'lucide-react'
 import { Spinner } from '@renderer/lib/status'
+import { AgentTraffic } from './AgentTraffic'
 import { ArtifactCard } from './artifact/ArtifactCard'
 import { ChatMarkdown } from './ChatMarkdown'
 import { WorkLedger } from './ToolCard'
@@ -14,7 +15,9 @@ import { FOCUS, ICON_BTN, ImageStrip } from './ui'
  * user wrote is a filled bubble against the right edge, and everything the
  * agent did (prose, its work, plans, artifacts, notices) runs the full width
  * from the left with no bubble around it. Scanning back for a turn, the
- * bubbles on the right are the landmarks.
+ * bubbles on the right are the landmarks. That is why a message the human did
+ * not write (a brief, a parent's message, reports from an agent's children) is
+ * not a bubble, though the agent received it as one: see ./AgentTraffic.
  */
 
 function clock(ms: number | undefined): string | null {
@@ -208,7 +211,12 @@ export interface BlockContext {
 export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): JSX.Element {
   switch (block.type) {
     case 'user':
-      return <UserMessage key={block.key} item={block.item} />
+      // `origin` unset is the human, as is every item from before it existed.
+      return block.item.origin && block.item.origin !== 'human' ? (
+        <AgentTraffic key={block.key} item={block.item} tabId={ctx.tabId} />
+      ) : (
+        <UserMessage key={block.key} item={block.item} />
+      )
     case 'assistant':
       return <AssistantMessage key={block.key} item={block.item} tabId={ctx.tabId} />
     case 'work':
