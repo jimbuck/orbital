@@ -306,6 +306,57 @@ function migrate(d: Database.Database): void {
   migrateEnvPatternsToSettings(d)
   migrateEnvPatternsRecursive(d)
   convertEditorTabsToFileTabs(d)
+  // Last: they reference projects and tabs in their final shapes.
+  createDelegationTables(d)
+}
+
+/**
+ * Agents delegating to agents (docs/agent-delegation-plan.md). A delegation
+ * is one parent tab starting one child tab; `seq` is its short handle (`@3`),
+ * numbered per project. The three tab ids go NULL when their tab is closed,
+ * so a closed parent or child leaves the record (and its report) behind.
+ * Live state is never stored: it is the child tab's own status.
+ *
+ * `delegation_messages` is everything moving along a tree, reports up and
+ * steers down. A tab's undelivered messages are its inbox. Idempotent: plain
+ * CREATE IF NOT EXISTS, on tables nothing older ever had.
+ */
+function createDelegationTables(d: Database.Database): void {
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS delegations (
+      id            TEXT PRIMARY KEY,
+      seq           INTEGER NOT NULL,
+      project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      parent_tab_id TEXT REFERENCES tabs(id) ON DELETE SET NULL,
+      child_tab_id  TEXT REFERENCES tabs(id) ON DELETE SET NULL,
+      root_tab_id   TEXT REFERENCES tabs(id) ON DELETE SET NULL,
+      depth         INTEGER NOT NULL,
+      brief         TEXT NOT NULL,
+      outcome       TEXT,
+      result        TEXT,
+      auto_wakes    INTEGER NOT NULL DEFAULT 0,
+      created_at    INTEGER NOT NULL,
+      updated_at    INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_delegations_seq ON delegations(project_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_delegations_parent ON delegations(parent_tab_id);
+    CREATE INDEX IF NOT EXISTS idx_delegations_child ON delegations(child_tab_id);
+    CREATE INDEX IF NOT EXISTS idx_delegations_root ON delegations(root_tab_id);
+
+    CREATE TABLE IF NOT EXISTS delegation_messages (
+      id            TEXT PRIMARY KEY,
+      delegation_id TEXT NOT NULL REFERENCES delegations(id) ON DELETE CASCADE,
+      direction     TEXT NOT NULL,
+      kind          TEXT NOT NULL,
+      text          TEXT NOT NULL,
+      auto          INTEGER NOT NULL DEFAULT 0,
+      created_at    INTEGER NOT NULL,
+      delivered_at  INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_delegation_messages_delegation ON delegation_messages(delegation_id);
+    CREATE INDEX IF NOT EXISTS idx_delegation_messages_undelivered
+      ON delegation_messages(delegation_id) WHERE delivered_at IS NULL;
+  `)
 }
 
 /**

@@ -86,6 +86,8 @@ const tableNames = (): string[] =>
 
 const ALL_TABLES = [
   'chat_events',
+  'delegation_messages',
+  'delegations',
   'panes',
   'projects',
   'rail_folders',
@@ -1701,5 +1703,84 @@ describe('tasks in projects', () => {
     const other = tables.workspaces.create('Other')
     tables.setActiveWorkspaceId(other.id)
     expect(tables.tasks.list()).toEqual([])
+  })
+})
+
+describe('delegations', () => {
+  /** A repo with a worktree and three agent tabs: a root, its child, and a grandchild. */
+  function tree() {
+    tables.setActiveWorkspaceId(tables.workspaces.list()[0].id)
+    const repo = tables.repos.create({ name: 'api', repoPath: 'C:/api' })
+    const wt = tables.worktrees.create({ repoId: repo.id, kind: 'root', name: 'main', path: 'C:/api', branch: 'main' })
+    const pane = wt.panes[0].id
+    const tab = (): string => tables.tabs.create({ worktreeId: wt.id, paneId: pane, type: 'agent' }).id
+    return { projectId: repo.projectId, root: tab(), child: tab(), grandchild: tab() }
+  }
+
+  it('creates both tables idempotently, keeping their rows across a reopen', () => {
+    const { projectId, root } = tree()
+    const d = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'b' })
+    closeDb()
+    initDb(dir)
+    expect(tableNames()).toEqual(ALL_TABLES)
+    expect(tables.delegations.get(d.id)).toMatchObject({ seq: 1, brief: 'b', outcome: null, autoWakes: 0 })
+    const cols = (getDb().prepare('PRAGMA table_info(delegation_messages)').all() as { name: string }[]).map((c) => c.name)
+    expect(cols).toEqual(['id', 'delegation_id', 'direction', 'kind', 'text', 'auto', 'created_at', 'delivered_at'])
+  })
+
+  it('numbers handles per project, and finds them by number and by child tab', () => {
+    const { projectId, root, child } = tree()
+    const a = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'a' })
+    const b = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'b' })
+    const other = tables.repos.create({ name: 'web', repoPath: 'C:/web' })
+    const owt = tables.worktrees.create({ repoId: other.id, kind: 'root', name: 'main', path: 'C:/web', branch: 'main' })
+    const otab = tables.tabs.create({ worktreeId: owt.id, paneId: owt.panes[0].id, type: 'agent' }).id
+    const c = tables.delegations.create({ projectId: other.projectId, parentTabId: otab, rootTabId: otab, depth: 1, brief: 'c' })
+    expect([a.seq, b.seq, c.seq]).toEqual([1, 2, 1])
+    tables.delegations.setChild(b.id, child)
+    expect(tables.delegations.byChildTab(child)?.id).toBe(b.id)
+    expect(tables.delegations.bySeq(projectId, 2)?.id).toBe(b.id)
+    expect(tables.delegations.list(projectId).map((d) => d.seq)).toEqual([1, 2])
+  })
+
+  it('routes messages to the right inbox, delivers them once, and counts wakes and open children', () => {
+    const { projectId, root, child, grandchild } = tree()
+    const d1 = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'x' })
+    tables.delegations.setChild(d1.id, child)
+    const d2 = tables.delegations.create({ projectId, parentTabId: child, rootTabId: root, depth: 2, brief: 'y' })
+    tables.delegations.setChild(d2.id, grandchild)
+    const up = tables.delegations.addMessage({ delegationId: d2.id, direction: 'up', kind: 'done', text: 'ok', auto: true })
+    const down = tables.delegations.addMessage({ delegationId: d1.id, direction: 'down', kind: 'steer', text: 'go' })
+    expect(up).toMatchObject({ auto: true, deliveredAt: null })
+    // The child is the grandchild's parent (an up message) and the root's child (a down one).
+    expect(tables.delegations.inbox(child).map((m) => m.id)).toEqual([up.id, down.id])
+    expect(tables.delegations.inbox(root)).toEqual([])
+    tables.delegations.markDelivered([up.id])
+    expect(tables.delegations.inbox(child).map((m) => m.id)).toEqual([down.id])
+
+    tables.delegations.addWake(d1.id)
+    tables.delegations.addWake(d2.id)
+    tables.delegations.addWake(d2.id)
+    expect(tables.delegations.rootWakes(root)).toBe(3)
+    expect(tables.delegations.openUnderRoot(root)).toBe(2)
+    tables.delegations.setOutcome(d2.id, 'blocked', 'which one?')
+    expect(tables.delegations.openUnderRoot(root)).toBe(2)
+    tables.delegations.setOutcome(d2.id, 'reported', 'done')
+    expect(tables.delegations.openUnderRoot(root)).toBe(1)
+    expect(tables.delegations.get(d2.id)).toMatchObject({ outcome: 'reported', result: 'done', autoWakes: 2 })
+  })
+
+  it('keeps a delegation when its tabs close, and drops it with its project', () => {
+    const { projectId, root, child } = tree()
+    const d = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'x' })
+    tables.delegations.setChild(d.id, child)
+    tables.delegations.addMessage({ delegationId: d.id, direction: 'up', kind: 'done', text: 'ok' })
+    tables.tabs.remove(child)
+    tables.tabs.remove(root)
+    expect(tables.delegations.get(d.id)).toMatchObject({ parentTabId: null, childTabId: null, rootTabId: null })
+    expect(tables.delegations.messages(d.id)).toHaveLength(1)
+    tables.projects.remove(projectId)
+    expect(tables.delegations.get(d.id)).toBeUndefined()
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM delegation_messages').get()).toEqual({ n: 0 })
   })
 })

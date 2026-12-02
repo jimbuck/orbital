@@ -21,12 +21,16 @@ import {
   type TaskPatch,
   type WorkspaceInfo,
   type WorkspaceSettings,
+  type Delegation,
+  type DelegationMessage,
+  type DelegationOutcome,
   aggregateStatus,
   hasAgentStatus
 } from '@shared/types'
 import { leaf, defaultLayout, layoutCovers } from '../services/layout'
 import { placeTab } from '@shared/tabOrder'
 import { baseName, projectRootFor } from '../services/project-root'
+import type { DelegationStore } from '../delegation/store'
 
 export const id = (): string => randomUUID()
 const now = (): number => Date.now()
@@ -1466,6 +1470,143 @@ export const tasks = {
     getDb().prepare('UPDATE tasks SET archived_at = NULL, updated_at = ? WHERE id = ?').run(now(), tid)
   }
 }
+
+/* ============================================================================
+ * Delegations
+ * ========================================================================== */
+
+function mapDelegation(r: any): Delegation {
+  return {
+    id: r.id,
+    seq: r.seq,
+    projectId: r.project_id,
+    parentTabId: r.parent_tab_id ?? null,
+    childTabId: r.child_tab_id ?? null,
+    rootTabId: r.root_tab_id ?? null,
+    depth: r.depth,
+    brief: r.brief,
+    outcome: (r.outcome as DelegationOutcome | null) ?? null,
+    result: r.result ?? null,
+    autoWakes: r.auto_wakes,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  }
+}
+
+function mapDelegationMessage(r: any): DelegationMessage {
+  return {
+    id: r.id,
+    delegationId: r.delegation_id,
+    direction: r.direction,
+    kind: r.kind,
+    text: r.text,
+    auto: r.auto === 1,
+    createdAt: r.created_at,
+    deliveredAt: r.delivered_at ?? null
+  }
+}
+
+/** See docs/agent-delegation-plan.md and the tables' notes in database.ts. */
+export const delegations = {
+  create(input): Delegation {
+    const did = id()
+    const t = now()
+    // Under the write lock, so two instances can't hand out the same handle.
+    writeTx(() => {
+      const d = getDb()
+      const seq =
+        (d.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM delegations WHERE project_id = ?').get(input.projectId) as { m: number })
+          .m + 1
+      d.prepare(
+        `INSERT INTO delegations (id, seq, project_id, parent_tab_id, child_tab_id, root_tab_id, depth, brief, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+      ).run(did, seq, input.projectId, input.parentTabId, input.rootTabId, input.depth, input.brief, t, t)
+    })
+    return delegations.get(did)!
+  },
+  get(did): Delegation | undefined {
+    const r = getDb().prepare('SELECT * FROM delegations WHERE id = ?').get(did)
+    return r ? mapDelegation(r) : undefined
+  },
+  bySeq(projectId, seq) {
+    const r = getDb().prepare('SELECT * FROM delegations WHERE project_id = ? AND seq = ?').get(projectId, seq)
+    return r ? mapDelegation(r) : undefined
+  },
+  byChildTab(tabId) {
+    const r = getDb().prepare('SELECT * FROM delegations WHERE child_tab_id = ? ORDER BY created_at DESC LIMIT 1').get(tabId)
+    return r ? mapDelegation(r) : undefined
+  },
+  list(projectId) {
+    return getDb().prepare('SELECT * FROM delegations WHERE project_id = ? ORDER BY seq').all(projectId).map(mapDelegation)
+  },
+  setChild(did, tabId) {
+    getDb().prepare('UPDATE delegations SET child_tab_id = ?, updated_at = ? WHERE id = ?').run(tabId, now(), did)
+  },
+  setOutcome(did, outcome, result) {
+    if (result === undefined) {
+      getDb().prepare('UPDATE delegations SET outcome = ?, updated_at = ? WHERE id = ?').run(outcome, now(), did)
+    } else {
+      getDb()
+        .prepare('UPDATE delegations SET outcome = ?, result = ?, updated_at = ? WHERE id = ?')
+        .run(outcome, result, now(), did)
+    }
+  },
+  addWake(did) {
+    getDb().prepare('UPDATE delegations SET auto_wakes = auto_wakes + 1 WHERE id = ?').run(did)
+  },
+  rootWakes(rootTabId) {
+    return (
+      getDb().prepare('SELECT COALESCE(SUM(auto_wakes), 0) AS n FROM delegations WHERE root_tab_id = ?').get(rootTabId) as {
+        n: number
+      }
+    ).n
+  },
+  openUnderRoot(rootTabId) {
+    return (
+      getDb()
+        .prepare(`SELECT COUNT(*) AS n FROM delegations WHERE root_tab_id = ? AND (outcome IS NULL OR outcome = 'blocked')`)
+        .get(rootTabId) as { n: number }
+    ).n
+  },
+  addMessage(input) {
+    const mid = id()
+    const t = now()
+    writeTx(() => {
+      getDb()
+        .prepare(
+          'INSERT INTO delegation_messages (id, delegation_id, direction, kind, text, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(mid, input.delegationId, input.direction, input.kind, input.text, input.auto ? 1 : 0, t)
+      getDb().prepare('UPDATE delegations SET updated_at = ? WHERE id = ?').run(t, input.delegationId)
+    })
+    return mapDelegationMessage(getDb().prepare('SELECT * FROM delegation_messages WHERE id = ?').get(mid))
+  },
+  messages(delegationId) {
+    return getDb()
+      .prepare('SELECT * FROM delegation_messages WHERE delegation_id = ? ORDER BY created_at, rowid')
+      .all(delegationId)
+      .map(mapDelegationMessage)
+  },
+  inbox(tabId) {
+    return getDb()
+      .prepare(
+        `SELECT m.* FROM delegation_messages m JOIN delegations d ON d.id = m.delegation_id
+         WHERE m.delivered_at IS NULL
+           AND ((m.direction = 'up' AND d.parent_tab_id = ?) OR (m.direction = 'down' AND d.child_tab_id = ?))
+         ORDER BY m.created_at, m.rowid`
+      )
+      .all(tabId, tabId)
+      .map(mapDelegationMessage)
+  },
+  markDelivered(ids) {
+    if (!ids.length) return
+    const t = now()
+    writeTx(() => {
+      const set = getDb().prepare('UPDATE delegation_messages SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL')
+      for (const mid of ids) set.run(t, mid)
+    })
+  }
+} satisfies DelegationStore
 
 /* ============================================================================
  * Full hydrated state

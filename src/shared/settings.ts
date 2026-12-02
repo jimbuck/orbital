@@ -69,6 +69,17 @@ const systemTheme = (appearance: 'dark' | 'light'): SettingSpec<Settings['system
 type Alerts = Settings['alerts']
 const DEFAULT_ALERTS: Alerts = { indicator: true, sound: true, taskbarBadge: true, taskbarFlash: true }
 
+type Delegation = Settings['delegation']
+const DEFAULT_DELEGATION: Delegation = {
+  maxDepth: 3,
+  maxChildrenPerRoot: 6,
+  maxWakesPerDelegation: 5,
+  maxWakesPerRoot: 30,
+  childPermissionMode: 'auto'
+}
+const CHILD_MODES: readonly Delegation['childPermissionMode'][] = ['auto', 'acceptEdits', 'default']
+const DELEGATION_LIMITS = ['maxDepth', 'maxChildrenPerRoot', 'maxWakesPerDelegation', 'maxWakesPerRoot'] as const
+
 export const SETTINGS = {
   defaultShell: text('', true),
   alerts: spec<Alerts, Partial<Alerts>>({
@@ -141,6 +152,24 @@ export const SETTINGS = {
   agentDefaultView: spec<Settings['agentDefaultView']>({
     default: 'chat',
     parse: (v) => (v === 'chat' || v === 'terminal' ? v : undefined)
+  }),
+  // Merged like alerts, so a limit added later keeps its default on a row that
+  // predates it. A limit counts only as a positive whole number.
+  delegation: spec<Delegation, Partial<Delegation>>({
+    default: DEFAULT_DELEGATION,
+    parse: (v) => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+      const src = v as Record<string, unknown>
+      const out: Partial<Delegation> = {}
+      for (const key of DELEGATION_LIMITS) {
+        const n = src[key]
+        if (typeof n === 'number' && Number.isInteger(n) && n > 0) out[key] = n
+      }
+      const mode = src.childPermissionMode as Delegation['childPermissionMode']
+      if (CHILD_MODES.includes(mode)) out.childPermissionMode = mode
+      return Object.keys(out).length > 0 ? out : undefined
+    },
+    merge: (base, value) => ({ ...base, ...value })
   })
   // `any` for the parsed type only: it differs per key (alerts parses to a
   // subset of its toggles), and each entry above states its own.

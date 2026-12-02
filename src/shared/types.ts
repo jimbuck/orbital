@@ -530,6 +530,88 @@ export interface TabConfig {
   search?: SearchQuery
   /** display title override. */
   title?: string
+  /**
+   * agent: this tab is a child started by another agent's `delegate` tool.
+   * Written with the tab, before its session first starts, so the child's
+   * briefing and permission mode can never race the record.
+   */
+  delegation?: TabDelegation
+}
+
+/** A delegated child tab's place in its tree (see {@link Delegation}). */
+export interface TabDelegation {
+  /** The `delegations` row. */
+  id: string
+  parentTabId: string
+  /** The top of the tree: the agent the human started. */
+  rootTabId: string
+  /** 1 for a direct child of the root. */
+  depth: number
+}
+
+/**
+ * How a delegation ended, or null while it is open. `blocked` is not final: a
+ * blocked child that is answered carries on.
+ */
+export type DelegationOutcome = 'reported' | 'blocked' | 'failed' | 'cancelled' | 'orphaned'
+
+/**
+ * One parent agent starting one child agent (docs/agent-delegation-plan.md).
+ * Live state ("running", "needs attention") is never stored here: it is read
+ * from the child tab's own status, so it cannot drift.
+ */
+export interface Delegation {
+  id: string
+  /** The short per-project handle, shown as `@seq`. */
+  seq: number
+  projectId: string
+  /** Null once that tab is gone (ON DELETE SET NULL), as for the other two tab ids. */
+  parentTabId: string | null
+  childTabId: string | null
+  rootTabId: string | null
+  depth: number
+  brief: string
+  outcome: DelegationOutcome | null
+  /** The child's last done/blocked/failed report. */
+  result: string | null
+  /** How many times this delegation has woken its parent automatically. */
+  autoWakes: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** `up` goes child to parent (a report), `down` parent to child (a steer or an answer). */
+export type DelegationDirection = 'up' | 'down'
+export type DelegationMessageKind = 'done' | 'blocked' | 'failed' | 'progress' | 'steer' | 'answer'
+
+/** Something moving along a delegation. Undelivered ones are their receiver's inbox. */
+export interface DelegationMessage {
+  id: string
+  delegationId: string
+  direction: DelegationDirection
+  kind: DelegationMessageKind
+  text: string
+  /** Written by Orbital from the child's last message, not by a `report` call. */
+  auto: boolean
+  createdAt: number
+  deliveredAt: number | null
+}
+
+/** Delegation limits and the children's permission ceiling (Settings.delegation). */
+export interface DelegationSettings {
+  /** How deep a tree may grow: 1 means the root's children may not delegate. */
+  maxDepth: number
+  /** Children per root that may be open (no outcome yet, or blocked) at once. */
+  maxChildrenPerRoot: number
+  /** Automatic wakes one delegation may cause its parent. */
+  maxWakesPerDelegation: number
+  /** Automatic wakes across a whole tree. */
+  maxWakesPerRoot: number
+  /**
+   * The most a child may run unattended. Children run in `auto` (Claude) or
+   * `acceptEdits` (Codex); this can only tighten that, never loosen it.
+   */
+  childPermissionMode: 'auto' | 'acceptEdits' | 'default'
 }
 
 export interface Tab {
@@ -690,6 +772,8 @@ export interface Settings {
    * ('terminal'). Either can be flipped per tab afterwards.
    */
   agentDefaultView: import('./chat').AgentView
+  /** Limits on agents delegating to agents, and the children's permission ceiling. */
+  delegation: DelegationSettings
 }
 
 /**

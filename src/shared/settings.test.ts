@@ -130,3 +130,19 @@ describe('agentDefaultView', () => {
     expect(parseSettings({ agentDefaultView: 3 })).toBeUndefined()
   })
 })
+
+describe('delegation settings', () => {
+  it("defaults to the plan's limits, keeps the usable parts of a stored blob, and never loosens past auto", () => {
+    expect(DEFAULT_SETTINGS.delegation).toEqual({
+      maxDepth: 3,
+      maxChildrenPerRoot: 6,
+      maxWakesPerDelegation: 5,
+      maxWakesPerRoot: 30,
+      childPermissionMode: 'auto'
+    })
+    const s = resolveSettings({ delegation: { maxDepth: 1, maxWakesPerRoot: 0, maxChildrenPerRoot: 2.5, childPermissionMode: 'acceptEdits' } })
+    expect(s.delegation).toEqual({ ...DEFAULT_SETTINGS.delegation, maxDepth: 1, childPermissionMode: 'acceptEdits' })
+    expect(resolveSettings({ delegation: { childPermissionMode: 'bypassPermissions' } }).delegation.childPermissionMode).toBe('auto')
+    expect(parseSettings({ delegation: { nope: 1 } })).toBeUndefined()
+  })
+})
