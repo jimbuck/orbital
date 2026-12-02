@@ -6,6 +6,12 @@ import { useStore } from '@renderer/store'
 
 import Settings from './Settings'
 
+/** Render Settings and open one of its pages, the way a click on its tab does. */
+function renderAt(page: string): void {
+  render(<Settings />)
+  fireEvent.click(screen.getByRole('tab', { name: page }))
+}
+
 /**
  * Covers the theme gallery where it actually lives, so the wiring between
  * ThemePicker's keyboard contract and the shared setThemeMode() write path is
@@ -81,7 +87,7 @@ afterEach(() => {
 describe('Settings — theme control', () => {
   it('leads with System, then every theme, and checks the persisted one', () => {
     seed('light')
-    render(<Settings />)
+    renderAt('Appearance')
 
     const labels = themeRadios().map((r) => r.getAttribute('aria-label'))
     // System first, then each appearance headed by its Orbital theme.
@@ -97,7 +103,7 @@ describe('Settings — theme control', () => {
 
   it('gives the group a single tab stop on the checked option', () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     const tabbable = themeRadios().filter((r) => r.tabIndex === 0)
     expect(tabbable.map((r) => r.getAttribute('aria-label'))).toEqual(['Orbital Dark'])
@@ -105,7 +111,7 @@ describe('Settings — theme control', () => {
 
   it('persists the theme an arrow key lands on, leaving the rest of settings intact', () => {
     seed('system')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.keyDown(themeRadios()[0], { key: 'ArrowRight' })
 
     expect(setSettings).toHaveBeenCalledTimes(1)
@@ -120,7 +126,7 @@ describe('Settings — theme control', () => {
 
   it('persists a clicked theme the same way', () => {
     seed('system')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(screen.getByRole('radio', { name: 'Dracula' }))
 
     expect(setSettings).toHaveBeenCalledTimes(1)
@@ -129,7 +135,7 @@ describe('Settings — theme control', () => {
 
   it('does not re-write settings when the already-active theme is picked', () => {
     seed('light')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(screen.getByRole('radio', { name: 'Orbital Light' }))
 
     expect(setSettings).not.toHaveBeenCalled()
@@ -143,7 +149,7 @@ describe('Settings — theme control', () => {
     seed('system')
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     setSettings.mockRejectedValueOnce(new Error('SQLITE_BUSY | database is locked'))
-    render(<Settings />)
+    renderAt('Appearance')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Orbital Dark' }))
     // Applied first: the whole point of the optimistic write.
@@ -159,12 +165,12 @@ describe('Settings — theme control', () => {
     // Two selects that decide nothing are worse than two that appear when they
     // start to matter — with a theme pinned, neither half is ever consulted.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     expect(screen.queryByLabelText('Theme on a dark system')).toBeNull()
 
     cleanup()
     seed('system')
-    render(<Settings />)
+    renderAt('Appearance')
     expect(screen.getByLabelText('Theme on a dark system')).toBeTruthy()
     expect(screen.getByLabelText('Theme on a light system')).toBeTruthy()
   })
@@ -173,7 +179,7 @@ describe('Settings — theme control', () => {
     // A light theme in the dark-OS slot is the one outcome System must never
     // produce, so it is not offered in the first place.
     seed('system')
-    render(<Settings />)
+    renderAt('Appearance')
 
     const options = (label: string): string[] =>
       Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((o) => o.value)
@@ -185,7 +191,7 @@ describe('Settings — theme control', () => {
 
   it('persists one half without switching away from System', () => {
     seed('system')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.change(screen.getByLabelText('Theme on a dark system'), { target: { value: 'dracula' } })
 
     expect(setSettings).toHaveBeenCalledTimes(1)
@@ -200,7 +206,7 @@ describe('Settings — theme control', () => {
     // The tile has to look like what picking it would do; annotating it with a
     // fixed "Orbital Dark" while the pair says Dracula is just a lie.
     seed('system', { systemDarkTheme: 'dracula', systemLightTheme: 'github-light' })
-    render(<Settings />)
+    renderAt('Appearance')
 
     expect(screen.getByRole('radio', { name: 'System' }).textContent).toContain('Dracula')
   })
@@ -209,7 +215,7 @@ describe('Settings — theme control', () => {
     // Appearance applies on click throughout — a preference about how code
     // LOOKS that you have to Save to see is no preference at all.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     const toggle = screen.getByRole('switch', { name: 'Code ligatures' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
 
@@ -226,7 +232,7 @@ describe('Settings — theme control', () => {
     // the note is the only thing standing between a user and picking Dracula,
     // cancelling, and finding the app still purple.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     const group = screen.getByRole('radiogroup', { name: 'Theme' })
     const hintId = group.getAttribute('aria-describedby')
@@ -247,7 +253,7 @@ describe('Settings — Save', () => {
     // long time. Saving the untouched ones back would push that opening snapshot
     // over anything another workspace instance changed in the meantime.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     fireEvent.change(screen.getByLabelText('Default shell'), { target: { value: 'cmd.exe' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -258,7 +264,7 @@ describe('Settings — Save', () => {
 
   it('shows the branch a new Worktree would get, and saves the prefix as a branch can carry it', async () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     const field = screen.getByLabelText('Worktree branch prefix') as HTMLInputElement
     expect(field.value).toBe('feature/')
     expect(screen.getByText('feature/login-flow')).toBeTruthy()
@@ -276,7 +282,7 @@ describe('Settings — Save', () => {
 
   it('saves an emptied prefix as no prefix', async () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.change(screen.getByLabelText('Worktree branch prefix'), { target: { value: '' } })
     expect(screen.getByText(/No prefix/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -286,7 +292,7 @@ describe('Settings — Save', () => {
 
   it('writes nothing at all when Save is pressed with no edits', async () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await vi.waitFor(() => expect(setSettings).toHaveBeenCalledTimes(1))
@@ -305,7 +311,7 @@ describe('Settings — Save', () => {
     // hands it back to this modal's opening snapshot — the lost update this
     // modal is supposed to prevent, reachable without the user typing anything.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     act(() => {
       useStore.setState({ settings: { ...makeSettings('dark'), defaultShell: 'bash.exe' } })
@@ -322,7 +328,7 @@ describe('Settings — Save', () => {
     // user. A field they actually typed into goes out and wins — last writer,
     // which is what someone editing a form means.
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
 
     fireEvent.change(screen.getByLabelText('Default shell'), { target: { value: 'cmd.exe' } })
     act(() => {
@@ -343,7 +349,7 @@ describe('Settings — Save', () => {
     const closeModal = vi.fn()
     useStore.setState({ closeModal })
     setSettings.mockRejectedValueOnce(new Error('SQLITE_BUSY | database is locked'))
-    render(<Settings />)
+    renderAt('Appearance')
 
     fireEvent.change(screen.getByLabelText('Default shell'), { target: { value: 'cmd.exe' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -369,7 +375,7 @@ describe('Settings — accent colour', () => {
 
   it('offers Default, the presets and Custom, with Default checked when no accent is set', () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     const names = swatches().map((r) => r.getAttribute('aria-label'))
     expect(names[0]).toBe('Default')
     expect(names[names.length - 1]).toBe('Custom')
@@ -380,7 +386,7 @@ describe('Settings — accent colour', () => {
 
   it('persists a clicked preset as accentColor and nothing else, applying it at once', () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(swatchNamed('Violet'))
     expect(setSettings).toHaveBeenCalledTimes(1)
     expect(setSettings).toHaveBeenCalledWith({ accentColor: '#8b7cf6' })
@@ -392,7 +398,7 @@ describe('Settings — accent colour', () => {
   it('clears the accent back to Default with a null write', () => {
     seed('dark')
     useStore.setState({ settings: { ...makeSettings('dark'), accentColor: '#8b7cf6' } })
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(swatches()[0])
     expect(setSettings).toHaveBeenCalledWith({ accentColor: null })
     expect(useStore.getState().settings?.accentColor).toBeNull()
@@ -401,14 +407,14 @@ describe('Settings — accent colour', () => {
   it('checks Custom for a colour that is not a preset', () => {
     seed('dark')
     useStore.setState({ settings: { ...makeSettings('dark'), accentColor: '#123456' } })
-    render(<Settings />)
+    renderAt('Appearance')
     expect(swatchNamed('Custom').getAttribute('aria-checked')).toBe('true')
     expect(swatches()[0].getAttribute('aria-checked')).toBe('false')
   })
 
   it('applies a typed hex on Enter, normalised, and ignores one that is not a colour', () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.change(hexField(), { target: { value: 'ABCDEF' } })
     fireEvent.keyDown(hexField(), { key: 'Enter' })
     expect(setSettings).toHaveBeenCalledWith({ accentColor: '#abcdef' })
@@ -425,7 +431,7 @@ describe('Settings — accent colour', () => {
     vi.useFakeTimers()
     try {
       seed('dark')
-      render(<Settings />)
+      renderAt('Appearance')
       fireEvent.change(swatchNamed('Custom'), { target: { value: '#112233' } })
       fireEvent.change(swatchNamed('Custom'), { target: { value: '#445566' } })
       // Every movement re-tints the app...
@@ -446,7 +452,7 @@ describe('Settings — accent colour', () => {
     seed('dark')
     setSettings.mockRejectedValueOnce(new Error('SQLITE_BUSY'))
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(swatchNamed('Green'))
     expect(useStore.getState().settings?.accentColor).toBe('#3ddc97')
     await act(async () => {
@@ -458,7 +464,7 @@ describe('Settings — accent colour', () => {
 
   it('leaves the accent out of Save, which persists it on selection', async () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     fireEvent.click(swatchNamed('Teal'))
     setSettings.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -470,7 +476,7 @@ describe('Settings — accent colour', () => {
 
   it('says the accent applies immediately, next to the control and to assistive tech', () => {
     seed('dark')
-    render(<Settings />)
+    renderAt('Appearance')
     const group = screen.getByRole('radiogroup', { name: 'Accent color' })
     const hint = document.getElementById(group.getAttribute('aria-describedby')!)
     expect(hint?.textContent).toMatch(/Applies immediately/)

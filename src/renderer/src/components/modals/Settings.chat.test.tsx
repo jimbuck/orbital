@@ -6,6 +6,12 @@ import { useStore } from '@renderer/store'
 
 import Settings from './Settings'
 
+/** Render Settings and open one of its pages, the way a click on its tab does. */
+function renderAt(page: string): void {
+  render(<Settings />)
+  fireEvent.click(screen.getByRole('tab', { name: page }))
+}
+
 /**
  * The chat settings where they live: the default view as one more working copy
  * of the modal's, and the per-profile chat panel under the same "saved profile
@@ -79,13 +85,13 @@ afterEach(() => {
 describe('Settings: default view for new agent tabs', () => {
   it('shows the stored view', () => {
     seed({ agentDefaultView: 'terminal' })
-    render(<Settings />)
+    renderAt('Agents')
     expect(screen.getByRole('radio', { name: 'Terminal' }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('is saved with the rest of the form, as the one key that changed', async () => {
     seed()
-    render(<Settings />)
+    renderAt('Agents')
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
     // A working copy like its neighbours: nothing is written until Save.
     expect(setSettings).not.toHaveBeenCalled()
@@ -95,7 +101,7 @@ describe('Settings: default view for new agent tabs', () => {
 
   it('is left out of the patch when it was not touched', async () => {
     seed()
-    render(<Settings />)
+    renderAt('Agents')
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(setSettings).toHaveBeenCalled())
     expect(setSettings.mock.calls[0][0]).not.toHaveProperty('agentDefaultView')
@@ -105,14 +111,14 @@ describe('Settings: default view for new agent tabs', () => {
 describe('Settings: chat panel on a profile card', () => {
   it('checks a saved profile and shows the result', async () => {
     seed()
-    render(<Settings />)
+    renderAt('Agents')
     expect(await screen.findByText('Ready. Using your Claude subscription (max).')).toBeTruthy()
     expect(agentSetupCheck).toHaveBeenCalledWith('claude', false)
   })
 
   it('goes away while the profile has unsaved changes to where it points', async () => {
     seed()
-    render(<Settings />)
+    renderAt('Agents')
     await screen.findByText('Ready. Using your Claude subscription (max).')
     // The check and the key belong to the SAVED profile; an edited directory is not that profile yet.
     fireEvent.change(screen.getByLabelText(/^Profile directory/), { target: { value: '~/.claude-work' } })

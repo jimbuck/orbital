@@ -185,7 +185,7 @@ export default function TitleBar(): JSX.Element {
           hint: mode === 'system' ? themeModeLabel(systemThemeId) : undefined,
           onClick: () => setThemeMode(mode)
         })),
-        { label: 'More Themes…', onClick: () => openModal('settings') }
+        { label: 'More Themes…', onClick: () => openModal('settings', { page: 'appearance' }) }
       ]
     },
     {

@@ -1,19 +1,36 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { X, Plus, ChevronDown, AlertTriangle } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import {
+  Bell,
+  Bot,
+  ChevronRight,
+  GitBranch,
+  Map as MapIcon,
+  Network,
+  Palette,
+  Plus,
+  Search,
+  ShieldCheck,
+  ShieldQuestion,
+  SlidersHorizontal,
+  Sparkles,
+  SquareTerminal,
+  Trash2,
+  Wrench,
+  X,
+  type LucideIcon
+} from 'lucide-react'
 import { useStore, activeRepo } from '@renderer/store'
-import type {
-  Settings as SettingsModel,
-  SettingsPatch,
-  AgentConfig,
-  OpenAction,
-  ProfileDirInfo
-} from '@shared/types'
+import type { AgentConfig, AgentPermissionDefault, OpenAction, Settings as SettingsModel, SettingsPatch } from '@shared/types'
+import type { AgentView } from '@shared/chat'
 import ThemePicker from '../ThemePicker'
 import { setFontLigatures, useFontLigatures } from '@renderer/lib/theme'
 import { settingOf } from '@renderer/lib/settings'
 import { WORKTREE_BRANCH_PREFIX_MAX, cleanBranchPrefix, prefixedBranch } from '@shared/worktree-branch'
 import { previewAccentColor, setAccentColor, useAccentColor } from '@renderer/lib/accent'
+import { shortcutLabel, isWindows } from '@renderer/lib/platform'
 import { AccentPicker } from '../AccentPicker'
+import { SegmentedControl } from '../SegmentedControl'
+import { ClaudeIcon, CodexIcon, type BrandIconProps } from '../icons'
 import {
   OPEN_ACTIONS,
   SUPPORTED_AGENTS,
@@ -26,410 +43,137 @@ import {
   parseArgsString,
   providerLabel
 } from '@shared/types'
-import { ModalShell, primaryBtn, ghostBtn, sectionLabel, fieldLabel, inputBase } from './ModalRoot'
-import { AgentChatPanel, AgentDefaultViewRow } from './ChatSettings'
-import { isWindows } from '@renderer/lib/platform'
+import { primaryBtn, ghostBtn } from './ModalRoot'
+import { AgentChatPanel } from './ChatSettings'
+import { InstallPanel, PROVIDER_INSTALLS, ProfileDirNote } from './settings/installs'
+import {
+  Block,
+  ChoiceCards,
+  FOCUS,
+  Hl,
+  Page,
+  Row,
+  SearchProvider,
+  Section,
+  SelectControl,
+  Toggle,
+  textControl
+} from './settings/kit'
+
+export { Toggle } from './settings/kit'
+
+/**
+ * Settings: one window, a page per area, and a search across all of them.
+ *
+ * Every field except the look (theme, accent, ligatures, which apply on click)
+ * is a working copy: committed together on Save, dropped on Cancel. All pages
+ * stay mounted, so switching pages or searching never loses a half-typed edit.
+ */
 
 /** Common shells for this OS, offered in the default-shell picker. */
 const SHELL_OPTIONS = isWindows
   ? ['pwsh.exe', 'powershell.exe', 'cmd.exe', 'wsl.exe', 'bash.exe', 'git-bash.exe']
   : ['/bin/zsh', '/bin/bash', '/bin/sh', 'fish', 'pwsh']
 
-/** A 34×19 pill switch — accent track + white knob when on, dim otherwise. */
-export function Toggle({
-  checked,
-  onChange,
-  label
-}: {
-  checked: boolean
-  onChange: (value: boolean) => void
-  label: string
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative h-[19px] w-[34px] flex-none rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent/60 outline-none ${
-        checked ? 'bg-accent' : 'bg-line-strong'
-      }`}
-    >
-      <span
-        className={`absolute top-[2px] size-[15px] rounded-full transition-all ${
-          checked ? 'left-[17px] bg-white' : 'left-[2px] bg-text-3'
-        }`}
-      />
-    </button>
-  )
-}
-
-/** One labelled alert row with a trailing toggle. */
-function AlertRow({
-  title,
-  desc,
-  checked,
-  onChange
-}: {
-  title: string
-  desc: string
-  checked: boolean
-  onChange: (value: boolean) => void
-}): React.JSX.Element {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5">
-      <div className="min-w-0">
-        <div className="text-[12.5px] font-semibold text-text-2">{title}</div>
-        <div className="mt-px text-[11px] text-dim">{desc}</div>
-      </div>
-      <Toggle checked={checked} onChange={onChange} label={title} />
-    </div>
-  )
-}
-
 const envChip =
   'inline-flex items-center gap-2 rounded-[7px] bg-accent/10 border border-accent/25 pl-[11px] pr-[9px] py-[5px] font-mono text-[11.5px] text-blue'
+const dashedChip =
+  'inline-flex items-center gap-1 rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] text-[11.5px] text-faint hover:text-text-3'
+
+/** The permission modes a new chat can start in, as the chat header names them. */
+const PERMISSION_DEFAULTS: { value: AgentPermissionDefault; label: string; description: string; icon: ReactNode }[] = [
+  {
+    value: 'default',
+    label: 'Ask first',
+    description: 'Asks before it edits a file or runs a command.',
+    icon: <ShieldQuestion size={15} strokeWidth={1.5} />
+  },
+  {
+    value: 'acceptEdits',
+    label: 'Accept edits',
+    description: 'Edits files without asking. Still asks before commands.',
+    icon: <ShieldCheck size={15} strokeWidth={1.5} />
+  },
+  {
+    value: 'plan',
+    label: 'Plan only',
+    description: 'Reads and proposes a plan. Changes nothing until you approve it.',
+    icon: <MapIcon size={15} strokeWidth={1.5} />
+  },
+  {
+    value: 'auto',
+    label: 'Auto',
+    description: 'Approves safe actions and blocks risky ones. Asks only when it can’t tell.',
+    icon: <Sparkles size={15} strokeWidth={1.5} />
+  }
+]
+
+const VIEW_OPTIONS = [
+  { value: 'chat' as AgentView, label: 'Chat' },
+  { value: 'terminal' as AgentView, label: 'Terminal' }
+]
+
+const CHILD_MODES: { value: SettingsModel['delegation']['childPermissionMode']; label: string }[] = [
+  { value: 'auto', label: 'Auto (Codex: Accept edits)' },
+  { value: 'acceptEdits', label: 'Accept edits' },
+  { value: 'default', label: 'Ask first' }
+]
+
+const DELEGATION_LIMITS: { key: Exclude<keyof SettingsModel['delegation'], 'childPermissionMode'>; title: string; description: string }[] = [
+  { key: 'maxDepth', title: 'Deepest tree', description: 'How many levels of agents may delegate. 1 means children may not delegate themselves.' },
+  { key: 'maxChildrenPerRoot', title: 'Open children per tree', description: 'Agents one conversation’s tree may have working at once.' },
+  { key: 'maxWakesPerDelegation', title: 'Wakes per child', description: 'Times one child’s reports may start a parent turn on their own.' },
+  { key: 'maxWakesPerRoot', title: 'Wakes per tree', description: 'Times a whole tree may wake its agents before it waits for you.' }
+]
+
+const PROVIDER_ICON: Record<string, ComponentType<BrandIconProps>> = { claude: ClaudeIcon, codex: CodexIcon }
+
+function ProviderGlyph({ provider, size = 14 }: { provider: string; size?: number }): JSX.Element {
+  const Icon = PROVIDER_ICON[provider]
+  return Icon ? <Icon size={size} /> : <Bot size={size} strokeWidth={1.5} />
+}
+
+type StaticPage = 'general' | 'appearance' | 'agents' | 'delegation' | 'terminal' | 'git' | 'notifications' | 'advanced'
+/** A static page, or one agent profile's. */
+export type SettingsPageId = StaticPage | `profile:${string}`
+
+const PAGES: { id: StaticPage; label: string; Icon: LucideIcon }[] = [
+  { id: 'general', label: 'General', Icon: SlidersHorizontal },
+  { id: 'appearance', label: 'Appearance', Icon: Palette },
+  { id: 'agents', label: 'Agents', Icon: Bot },
+  { id: 'delegation', label: 'Delegation', Icon: Network },
+  { id: 'terminal', label: 'Terminal', Icon: SquareTerminal },
+  { id: 'git', label: 'Git & Worktrees', Icon: GitBranch },
+  { id: 'notifications', label: 'Notifications', Icon: Bell },
+  { id: 'advanced', label: 'Advanced', Icon: Wrench }
+]
 
 /**
  * Reduce the modal's form values to just the ones that differ from `seeded`,
  * so Save writes a patch of what the user actually touched.
  *
  * `seeded` is the snapshot the working copies were initialised from — pointedly
- * NOT the live store. The distinction is the whole point of this function. The
- * working copies are seeded when the modal opens and never resync, while the
- * store behind them is replaced by every state broadcast, and those are constant
- * (appState() re-reads settings, and main broadcasts from dozens of places). Some
- * of those broadcasts carry a setting changed elsewhere meanwhile — the View
- * menu, the palette, an agent through the CLI. Diffing against the live store therefore reports "the user
- * changed this" for a field the user never touched and someone else did, and Save
- * hands that field back to this modal's opening snapshot — the exact lost update
- * this modal exists to avoid. Diffed against the seed instead, an untouched field
- * is never in the patch no matter what arrived meanwhile, while a field the user
- * genuinely edited still goes out and wins (last writer, which is what a person
- * typing into a form means).
+ * NOT the live store. The working copies are seeded when the modal opens and
+ * never resync, while the store behind them is replaced by every state
+ * broadcast, and some of those carry a setting changed elsewhere meanwhile (the
+ * View menu, the palette, an agent through the CLI). Diffing against the live
+ * store would report "the user changed this" for a field someone else changed,
+ * and Save would hand it back to this modal's opening snapshot. Diffed against
+ * the seed, an untouched field is never in the patch, while a field the user
+ * edited still goes out and wins (last writer, which is what typing into a
+ * form means).
  *
- * Values are compared as JSON so nested ones (the alerts object, the agent-profile
- * array) match by content rather than identity; every settings field is a plain
- * JSON value, which is also how they are persisted. A false difference (same
- * content, different key order) is harmless: the patch then writes a value that
- * already equals the stored one.
+ * Values are compared as JSON so nested ones match by content. A key missing
+ * from the seed is compared as its default, which is what the form showed.
  */
 function changedOnly(edited: SettingsPatch, seeded: SettingsModel | null): SettingsPatch {
   // Nothing loaded to diff against — send the form as-is rather than nothing.
   if (!seeded) return edited
   const patch: Record<string, unknown> = {}
   for (const key of Object.keys(edited) as (keyof SettingsModel)[]) {
-    if (JSON.stringify(edited[key]) !== JSON.stringify(seeded[key])) patch[key] = edited[key]
+    if (JSON.stringify(edited[key]) !== JSON.stringify(settingOf(seeded, key))) patch[key] = edited[key]
   }
   return patch as SettingsPatch
-}
-
-/** Normalized view of one installable file, whichever kind it is. */
-interface InstallState {
-  installed: boolean
-  /** Absolute path of the file Orbital manages for this profile. */
-  path: string
-  /** Exists but was not written by Orbital — we refuse to overwrite it (skill only). */
-  foreign?: boolean
-  /** Installed, but an older Orbital's copy — offer Update rather than nothing. */
-  outdated?: boolean
-}
-
-/**
- * The three things Orbital can install into an agent profile's directory. Each
- * call names the profile, so a workspace running two Claude profiles installs
- * (and reports) them independently.
- */
-const INSTALLABLES = {
-  hooks: {
-    title: 'Claude status hooks',
-    describe: (path: string) => (
-      <>
-        Let Worktrees report status from Claude&apos;s own lifecycle events — no agent self-reporting
-        needed. Writes only to <span className="break-all font-mono text-text-2">{path}</span>, and
-        leaves any hooks already there untouched.
-      </>
-    ),
-    installLabel: 'Set up Claude status hooks',
-    updateLabel: 'Update the hooks',
-    removeLabel: 'Remove Claude hooks',
-    confirmLabel: 'Confirm & write',
-    removeConfirmLabel: 'Remove hooks',
-    /* Hooks run shell commands with the user's permissions — the one preview that warns. */
-    warn: true,
-    previewIntro: 'Hooks run shell commands with your full permissions. Review before writing:',
-    removeIntro: "Remove Orbital's hook entries from settings.json? Other hooks stay intact.",
-    status: async (id: string): Promise<InstallState> => {
-      const s = await window.orbital.claudeHooksStatus(id)
-      return { installed: s.installed, path: s.settingsPath, outdated: s.outdated }
-    },
-    preview: async (id: string): Promise<string> => (await window.orbital.claudeHooksPlan(id)).json,
-    install: (id: string) => window.orbital.installClaudeHooks(id),
-    remove: (id: string) => window.orbital.removeClaudeHooks(id)
-  },
-  skill: {
-    title: 'The orbital skill for Claude',
-    describe: (path: string) => (
-      <>
-        Teach Claude the <span className="font-mono text-text-2">orbital</span> CLI — reporting status,
-        filing tasks, opening tabs — in sessions Orbital did not boot as an agent tab (a{' '}
-        <span className="font-mono text-text-2">claude</span> you start yourself with this profile).
-        Agent tabs are already briefed. Writes one file:{' '}
-        <span className="break-all font-mono text-text-2">{path}</span>
-      </>
-    ),
-    installLabel: 'Install the orbital skill',
-    updateLabel: 'Update the skill',
-    removeLabel: 'Remove the orbital skill',
-    confirmLabel: 'Confirm & write',
-    removeConfirmLabel: 'Remove skill',
-    warn: false,
-    previewIntro: 'Review the skill before writing it:',
-    removeIntro: 'Delete the skill Orbital installed? Nothing else in the profile is touched.',
-    foreignNote: (
-      <>
-        A skill named <span className="font-mono">orbital</span> already exists there and was not
-        written by Orbital — move or delete it first.
-      </>
-    ),
-    status: async (id: string): Promise<InstallState> => {
-      const s = await window.orbital.claudeSkillStatus(id)
-      return { installed: s.installed, path: s.skillPath, foreign: s.foreign, outdated: s.outdated }
-    },
-    preview: async (id: string): Promise<string> => (await window.orbital.claudeSkillPlan(id)).markdown,
-    install: (id: string) => window.orbital.installClaudeSkill(id),
-    remove: (id: string) => window.orbital.removeClaudeSkill(id)
-  },
-  codex: {
-    title: 'Orbital instructions for Codex',
-    describe: (path: string) => (
-      <>
-        Codex takes no per-launch briefing, so it learns the{' '}
-        <span className="font-mono text-text-2">orbital</span> CLI from its own always-loaded
-        instructions. Orbital merges a short marked block into{' '}
-        <span className="break-all font-mono text-text-2">{path}</span>, leaving whatever else is in
-        that file alone.
-      </>
-    ),
-    installLabel: 'Install the Codex instructions',
-    updateLabel: 'Update the instructions',
-    removeLabel: 'Remove the Codex instructions',
-    confirmLabel: 'Confirm & write',
-    removeConfirmLabel: 'Remove block',
-    warn: false,
-    previewIntro: 'Every Codex session using this profile loads this. Review it before writing:',
-    removeIntro: "Remove Orbital's block from AGENTS.md? The rest of the file stays intact.",
-    status: async (id: string): Promise<InstallState> => {
-      const s = await window.orbital.codexInstructionsStatus(id)
-      return { installed: s.installed, path: s.path, outdated: s.outdated }
-    },
-    preview: async (id: string): Promise<string> => (await window.orbital.codexInstructionsPlan(id)).markdown,
-    install: (id: string) => window.orbital.installCodexInstructions(id),
-    remove: (id: string) => window.orbital.removeCodexInstructions(id)
-  }
-} as const
-
-type InstallKind = keyof typeof INSTALLABLES
-
-/** Which installs each provider offers, in card order. */
-const PROVIDER_INSTALLS: Record<string, InstallKind[]> = {
-  claude: ['hooks', 'skill'],
-  codex: ['codex']
-}
-
-/**
- * What the typed profile directory really points at. Nothing expands `~` or
- * `%VAR%` on the way to the agent (it is spawned without a shell), so Orbital
- * expands them itself — and shows the result here, because a path that resolves
- * somewhere unexpected looks exactly like "my profile was ignored": the agent
- * launches into a brand-new profile and asks you to sign in again.
- */
-function ProfileDirNote({ provider, configDir }: { provider: string; configDir: string }): React.JSX.Element | null {
-  const [info, setInfo] = useState<ProfileDirInfo | null>(null)
-  const typed = configDir.trim()
-
-  useEffect(() => {
-    let live = true
-    setInfo(null)
-    if (!typed) return
-    // Debounced: this runs on every keystroke in the field, and each call stats a disk path.
-    const timer = setTimeout(() => {
-      void window.orbital
-        .inspectProfileDir(provider, typed)
-        .then((r) => live && setInfo(r))
-        .catch(() => undefined)
-    }, 300)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [provider, typed])
-
-  if (!info) return null
-  const expanded = info.path !== typed
-  if (info.exists && !expanded) return null // says nothing the field doesn't already
-  return (
-    <div className={`mt-1.5 text-[11px] ${info.exists ? 'text-dim' : 'text-amber-2'}`}>
-      {expanded && (
-        <span>
-          Resolves to <span className="break-all font-mono">{info.path}</span>
-          {info.exists ? '' : ' · '}
-        </span>
-      )}
-      {!info.exists && <span>no directory there yet — the agent would start a fresh profile</span>}
-    </div>
-  )
-}
-
-/**
- * One install/remove panel for a profile — status badge, a preview the user must
- * confirm, and the button. Everything it writes lands in that profile's own
- * directory, so it always reads its state back from disk rather than trusting a
- * stored flag.
- */
-function InstallPanel({ agentId, kind }: { agentId: string; kind: InstallKind }): React.JSX.Element {
-  const spec = INSTALLABLES[kind]
-  const [state, setState] = useState<InstallState | null>(null)
-  const [confirm, setConfirm] = useState<{ mode: 'install'; preview: string } | { mode: 'remove' } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let live = true
-    setConfirm(null)
-    void spec
-      .status(agentId)
-      .then((s) => live && setState(s))
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [agentId, spec])
-
-  // Install and update are the same write — every install() here is already
-  // idempotent and rewrites only Orbital's own file or block — so they are the
-  // same confirm flow, differing in what the buttons say.
-  const startInstall = async (): Promise<void> => {
-    setError(null)
-    try {
-      setConfirm({ mode: 'install', preview: await spec.preview(agentId) })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not build the preview.')
-    }
-  }
-
-  const apply = async (): Promise<void> => {
-    if (!confirm) return
-    setBusy(true)
-    setError(null)
-    try {
-      // install() refuses to touch a file Orbital does not own (or cannot parse),
-      // so these can reject — surface that rather than silently failing.
-      if (confirm.mode === 'install') await spec.install(agentId)
-      else await spec.remove(agentId)
-      setState(await spec.status(agentId))
-      setConfirm(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update the files.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const foreignNote = 'foreignNote' in spec ? spec.foreignNote : null
-
-  return (
-    <div className="mt-3 rounded-card border border-line-2 bg-bg/40 p-3.5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-semibold text-text-2">{spec.title}</div>
-          <p className="mt-1 text-[11.5px] leading-relaxed text-text-3 text-pretty">
-            {spec.describe(state?.path ?? '…')}
-          </p>
-        </div>
-        <span
-          className={`mt-0.5 flex-none rounded-chip px-2 py-0.5 text-[10px] font-bold ${
-            state?.outdated
-              ? 'bg-amber/15 text-amber-2'
-              : state?.installed
-                ? 'bg-green/15 text-green-2'
-                : 'bg-hover text-dim'
-          }`}
-        >
-          {state?.outdated ? 'Update available' : state?.installed ? 'Installed' : 'Not installed'}
-        </span>
-      </div>
-
-      {confirm ? (
-        <div className="mt-3">
-          {confirm.mode === 'install' ? (
-            <>
-              <div
-                className={`flex items-center gap-2 text-[11.5px] ${spec.warn ? 'text-amber-2' : 'text-text-3'}`}
-              >
-                {spec.warn && <AlertTriangle size={13} strokeWidth={1.5} className="flex-none" />}
-                {/* An update overwrites what is already there, which the install
-                    wording ("before writing it") does not quite say. */}
-                {state?.outdated ? 'This replaces what is there now. Review it first:' : spec.previewIntro}
-              </div>
-              {/* Fixed dark code block: pin a light foreground (not a theme token) so
-                  the preview stays readable in light mode too. */}
-              <pre className="mt-2 max-h-44 overflow-auto rounded-btn border border-line-2 bg-[#0a0d12] p-2.5 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-[#aab2c0]">
-                {confirm.preview}
-              </pre>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 text-[11.5px] text-text-3">
-              <AlertTriangle size={13} strokeWidth={1.5} className="flex-none text-amber-2" />
-              {spec.removeIntro}
-            </div>
-          )}
-          <div className="mt-2.5 flex items-center justify-end gap-2">
-            <button type="button" className={ghostBtn} onClick={() => setConfirm(null)} disabled={busy}>
-              Cancel
-            </button>
-            <button type="button" className={primaryBtn} onClick={apply} disabled={busy}>
-              {confirm.mode === 'remove'
-                ? spec.removeConfirmLabel
-                : state?.outdated
-                  ? 'Confirm & update'
-                  : spec.confirmLabel}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="mt-3">
-          {state?.installed ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Update leads when there is one: the alternative used to be
-                  remove-then-reinstall, which is two confirmations and a window
-                  in which the agent has no skill at all. */}
-              {state.outdated && (
-                <button type="button" className={primaryBtn} onClick={startInstall}>
-                  {spec.updateLabel}
-                </button>
-              )}
-              <button type="button" className={ghostBtn} onClick={() => setConfirm({ mode: 'remove' })}>
-                {spec.removeLabel}
-              </button>
-            </div>
-          ) : (
-            <button type="button" className={ghostBtn} onClick={startInstall} disabled={state?.foreign}>
-              {spec.installLabel}
-            </button>
-          )}
-          {state?.outdated && (
-            <div className="mt-2 text-[11px] text-dim">
-              Written by an older Orbital — updating rewrites only what Orbital manages.
-            </div>
-          )}
-          {state?.foreign && foreignNote && <div className="mt-2 text-[11px] text-amber-2">{foreignNote}</div>}
-        </div>
-      )}
-      {error && <div className="mt-2.5 text-[11px] text-red-2">{error}</div>}
-    </div>
-  )
 }
 
 export default function Settings(): React.JSX.Element {
@@ -437,17 +181,18 @@ export default function Settings(): React.JSX.Element {
   const settings = useStore((s) => s.settings)
   const workspace = useStore((s) => s.workspace)
   const closeModal = useStore((s) => s.closeModal)
+  const modalData = useStore((s) => s.modalStack.find((m) => m.type === 'settings')?.data) as { page?: SettingsPageId } | null
 
-  // The exact settings snapshot the working copies below were seeded from, kept
-  // for the lifetime of the modal because Save diffs against it (see changedOnly)
-  // rather than against `settings`, which keeps moving as broadcasts arrive.
-  // A ref rather than state: it must be captured once and must not itself cause a
-  // render. The only value ever replaced is a null one — settings land before the
-  // app is usable, but were this modal somehow rendered first there would be no
-  // snapshot worth protecting, and the first real settings to arrive are the
-  // closest thing to what the (fallback-seeded) form is showing.
+  // The settings snapshot the working copies below were seeded from; Save
+  // diffs against it (see changedOnly). Replaced only while still null.
   const seededRef = useRef<SettingsModel | null>(settings)
   if (seededRef.current === null && settings !== null) seededRef.current = settings
+
+  const [page, setPage] = useState<SettingsPageId>(() => modalData?.page ?? 'general')
+  const [query, setQuery] = useState('')
+  const searching = query.trim() !== ''
+  const searchRef = useRef<HTMLInputElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
 
   // Editable working copies seeded from the current store state.
   const [workspaceName, setWorkspaceName] = useState(() => workspace?.name ?? '')
@@ -457,22 +202,19 @@ export default function Settings(): React.JSX.Element {
   const [branchPrefix, setBranchPrefix] = useState(() => settingOf(settings, 'worktreeBranchPrefix'))
   const [alerts, setAlerts] = useState<SettingsModel['alerts']>(() => settingOf(settings, 'alerts'))
   const [periodicFetch, setPeriodicFetch] = useState(() => settingOf(settings, 'periodicFetch'))
-  const [defaultOpenAction, setDefaultOpenAction] = useState<OpenAction>(() =>
-    settingOf(settings, 'defaultOpenAction')
-  )
+  const [defaultOpenAction, setDefaultOpenAction] = useState<OpenAction>(() => settingOf(settings, 'defaultOpenAction'))
   const [debugLogging, setDebugLogging] = useState(() => settingOf(settings, 'debugLogging'))
   const [agentDefaultView, setAgentDefaultView] = useState(() => settingOf(settings, 'agentDefaultView'))
-  // Read live from the store rather than copied into a working copy, for the
-  // same reason the theme is: it applies on click, so a Save that wrote this
-  // modal's opening snapshot back could only ever undo a later change.
+  const [permissionDefault, setPermissionDefault] = useState(() => settingOf(settings, 'agentPermissionMode'))
+  const [delegation, setDelegation] = useState(() => settingOf(settings, 'delegation'))
+  // The limits edit as text, so a field can be emptied on the way to a new number.
+  const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(DELEGATION_LIMITS.map((l) => [l.key, String(settingOf(settings, 'delegation')[l.key])]))
+  )
+  // The look applies on click, so it is read live rather than held as a copy:
+  // a Save that wrote the opening snapshot back could only undo a later change.
   const fontLigatures = useFontLigatures()
-  // Ties the theme row's "applies immediately" note to the control via
-  // aria-describedby. Generated rather than hard-coded so the id stays unique
-  // even if this modal is ever rendered twice.
   const themeHintId = useId()
-  // The accent is applied and persisted on selection exactly like the theme —
-  // a colour you have to Save to see is no way to choose one — and for the same
-  // reason is read live from the store rather than held as a working copy.
   const accentColor = useAccentColor()
   const accentHintId = useId()
   // The workspace's agent profiles. Existing installs lack the key -> default lineup.
@@ -481,20 +223,16 @@ export default function Settings(): React.JSX.Element {
   const [argsDrafts, setArgsDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries((settings?.agents ?? []).map((a) => [a.id, formatArgsString(a.args ?? [])]))
   )
-  // The in-progress "KEY=value" env-var input per profile card.
+  // The in-progress "KEY=value" env-var input per profile.
   const [envDrafts, setEnvDrafts] = useState<Record<string, string>>({})
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
-  // Why the last Save failed, shown in the footer. Deliberately separate from
-  // InstallPanel's own `error`: that one belongs to a single agent profile's
-  // install and is rendered inside that card.
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  // Per-repo agent config. A default stored before profiles had ids names a
-  // provider — resolve it to the profile it refers to. The fallback is the first
-  // CONFIGURED profile, never a hard-coded id: a workspace that dropped Claude
-  // would otherwise show (and save) a default pointing at nothing.
+  // Per-repo agent config. The fallback is the first CONFIGURED profile, never
+  // a hard-coded id: a workspace that dropped Claude would otherwise show (and
+  // save) a default pointing at nothing.
   const [agentId, setAgentId] = useState(() => {
     const configured = settings?.agents ?? defaultAgentConfigs()
     return findAgentConfig(configured, repo?.defaultAgentId)?.id ?? configured[0]?.id ?? 'claude'
@@ -503,43 +241,43 @@ export default function Settings(): React.JSX.Element {
 
   const shellOptions = SHELL_OPTIONS.includes(defaultShell) ? SHELL_OPTIONS : [defaultShell, ...SHELL_OPTIONS]
 
+  // A profile page whose profile was removed falls back to the list.
+  const activePage: SettingsPageId =
+    page.startsWith('profile:') && !agents.some((a) => `profile:${a.id}` === page) ? 'agents' : page
+
   const updateAgent = (id: string, patch: Partial<AgentConfig>): void =>
     setAgents((cur) => cur.map((a) => (a.id === id ? { ...a, ...patch } : a)))
 
-  /** Add a profile for `provider`, named and keyed so it collides with nothing. */
-  const addAgent = (provider: string): void =>
-    setAgents((cur) => [
-      ...cur,
-      {
-        id: nextAgentId(
-          provider,
-          cur.map((a) => a.id)
-        ),
-        name: nextAgentName(
-          provider,
-          cur.map((a) => a.name)
-        ),
-        provider
-      }
-    ])
+  /** Add a profile for `provider`, named and keyed so it collides with nothing, and open it. */
+  const addAgent = (provider: string): void => {
+    const id = nextAgentId(
+      provider,
+      agents.map((a) => a.id)
+    )
+    const name = nextAgentName(
+      provider,
+      agents.map((a) => a.name)
+    )
+    setAgents([...agents, { id, name, provider }])
+    setQuery('')
+    setPage(`profile:${id}`)
+  }
 
-  // Never allow emptying the list — there must always be at least one agent
-  // available in the new-tab menus. Computed from the current list rather than
-  // inside a setAgents updater: those must stay pure (React may run them twice).
+  // Never empty the list: the new-tab menus need at least one agent.
   const removeAgent = (id: string): void => {
     if (agents.length <= 1) return
     const next = agents.filter((a) => a.id !== id)
     setAgents(next)
     // The repo's default cannot point at a profile that no longer exists.
     if (id === agentId) setAgentId(next[0].id)
+    setPage('agents')
   }
 
-  // Commit a card's "KEY=value" env input into its entry's env map.
   const commitEnvDraft = (id: string): void => {
-    const draft = envDrafts[id] ?? ''
-    const eq = draft.indexOf('=')
-    const key = (eq === -1 ? draft : draft.slice(0, eq)).trim()
-    const value = eq === -1 ? '' : draft.slice(eq + 1).trim()
+    const text = envDrafts[id] ?? ''
+    const eq = text.indexOf('=')
+    const key = (eq === -1 ? text : text.slice(0, eq)).trim()
+    const value = eq === -1 ? '' : text.slice(eq + 1).trim()
     setEnvDrafts((cur) => ({ ...cur, [id]: '' }))
     if (!key) return
     setAgents((cur) => cur.map((a) => (a.id === id ? { ...a, env: { ...a.env, [key]: value } } : a)))
@@ -555,14 +293,55 @@ export default function Settings(): React.JSX.Element {
       })
     )
 
-  const removePattern = (p: string): void => setPatterns((cur) => cur.filter((x) => x !== p))
-
   const commitDraft = (): void => {
     const value = draft.trim()
     setPatterns((cur) => (value && !cur.includes(value) ? [...cur, value] : cur))
     setDraft('')
     setAdding(false)
   }
+
+  /** The limits as numbers: a field left empty or invalid keeps its value. */
+  const delegationOut = useMemo(() => {
+    const out = { ...delegation }
+    for (const { key } of DELEGATION_LIMITS) {
+      const n = Number(limitDrafts[key])
+      if (Number.isInteger(n) && n > 0) out[key] = n
+    }
+    return out
+  }, [delegation, limitDrafts])
+
+  const cleanedAgents = useMemo(
+    () =>
+      normalizeAgentConfigs(
+        agents.map((a) => ({ ...a, args: parseArgsString(argsDrafts[a.id] ?? formatArgsString(a.args ?? [])) }))
+      ) ?? [],
+    [agents, argsDrafts]
+  )
+
+  // `theme` and the accent are deliberately absent: they persist the moment
+  // they are picked, so including them would only let Save write a stale
+  // value back over a later View-menu change.
+  const edited: SettingsPatch = {
+    defaultShell,
+    alerts,
+    envSyncPatterns: patterns,
+    periodicFetch,
+    debugLogging,
+    defaultOpenAction,
+    externalEditor: externalEditor.trim(),
+    worktreeBranchPrefix: cleanBranchPrefix(branchPrefix),
+    agentDefaultView,
+    agentPermissionMode: permissionDefault,
+    delegation: delegationOut,
+    agents: cleanedAgents
+  }
+  const patch = changedOnly(edited, seededRef.current)
+  const repoChanged =
+    !!repo &&
+    (agentId !== (findAgentConfig(settings?.agents ?? defaultAgentConfigs(), repo.defaultAgentId)?.id ?? agentId) ||
+      agentExecPath.trim() !== (repo.agentExecPath ?? ''))
+  const nameChanged = !!workspace && workspaceName.trim() !== '' && workspaceName.trim() !== workspace.name
+  const unsaved = Object.keys(patch).length > 0 || repoChanged || nameChanged
 
   const save = async (): Promise<void> => {
     setSaving(true)
@@ -573,67 +352,660 @@ export default function Settings(): React.JSX.Element {
         await window.orbital.renameWorkspace(workspace.id, wsName)
       }
       if (repo) {
-        await window.orbital.setRepoAgent(repo.id, {
-          defaultAgentId: agentId,
-          agentExecPath: agentExecPath.trim()
-        })
+        await window.orbital.setRepoAgent(repo.id, { defaultAgentId: agentId, agentExecPath: agentExecPath.trim() })
       }
-      // Fold each card's raw args text back into its entry, then scrub empty
-      // fields (blank configDir/execPath, empty args/env) via the normalizer,
-      // which also fills a blank name back in.
-      const cleanedAgents =
-        normalizeAgentConfigs(
-          agents.map((a) => ({
-            ...a,
-            args: parseArgsString(argsDrafts[a.id] ?? formatArgsString(a.args ?? []))
-          }))
-        ) ?? []
-      // `theme` is deliberately absent: it is persisted the moment it is clicked
-      // (see the Appearance control), so including it here would only give Save a
-      // chance to write a stale value back over a later View-menu change.
-      const edited = {
-        defaultShell,
-        alerts,
-        envSyncPatterns: patterns,
-        periodicFetch,
-        debugLogging,
-        defaultOpenAction,
-        externalEditor: externalEditor.trim(),
-        worktreeBranchPrefix: cleanBranchPrefix(branchPrefix),
-        agentDefaultView,
-        agents: cleanedAgents
-      }
-      await window.orbital.setSettings(changedOnly(edited, seededRef.current))
+      await window.orbital.setSettings(patch)
       closeModal()
     } catch (e) {
-      // Every await above can reject — the settings write itself takes SQLite's
-      // write lock, and with the DB shared by every workspace instance it can
-      // give up with SQLITE_BUSY. Without this catch the rejection escaped
-      // unhandled, closeModal() never ran, and the modal just sat there looking
-      // busy with no hint that nothing had been saved. Keep it open with the
-      // user's edits intact — they are the only remaining copy — and say so, so
-      // Save can simply be pressed again.
+      // Every await above can reject (the settings write takes SQLite's write
+      // lock, shared by every workspace window). Keep the modal open with the
+      // edits intact, they are the only copy, and say so.
       setSaveError(`Couldn't save settings — ${e instanceof Error ? e.message : 'the write failed'}`)
     } finally {
       setSaving(false)
     }
   }
 
+  // How many settings each page has that match the search, read from what
+  // rendered, so the nav can say where the results are.
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  useLayoutEffect(() => {
+    if (!searching || !contentRef.current) {
+      setCounts({})
+      return
+    }
+    const next: Record<string, number> = {}
+    contentRef.current.querySelectorAll<HTMLElement>('[data-settings-page]').forEach((el) => {
+      next[el.dataset.settingsPage!] = el.querySelectorAll('[data-setting-match]').length
+    })
+    setCounts(next)
+  }, [query, searching, agents])
+  const total = Object.values(counts).reduce((a, b) => a + b, 0)
+
+  // Ctrl+F (Cmd+F) finds a setting, as it finds text everywhere else.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // A new page starts at its top.
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0
+  }, [activePage, searching])
+
+  const go = (id: SettingsPageId): void => {
+    setQuery('')
+    setPage(id)
+  }
+
+  const navItem = (id: SettingsPageId, label: ReactNode, icon: ReactNode, indent = false): JSX.Element => {
+    const selected = !searching && activePage === id
+    const count = counts[id] ?? 0
+    const dim = searching && count === 0
+    return (
+      <button
+        key={id}
+        type="button"
+        role="tab"
+        id={`settings-tab-${id}`}
+        aria-selected={selected}
+        aria-controls={`settings-page-${id}`}
+        onClick={() => go(id)}
+        className={`group flex w-full items-center gap-2.5 rounded-btn py-[7px] pr-2.5 text-left text-[12.5px] transition-colors ${FOCUS} ${
+          indent ? 'pl-[30px]' : 'pl-2.5'
+        } ${
+          selected
+            ? 'bg-accent/[0.12] font-semibold text-text'
+            : dim
+              ? 'text-faint hover:bg-hover'
+              : 'text-text-3 hover:bg-hover hover:text-text-2'
+        }`}
+      >
+        <span className={`flex-none ${selected ? 'text-accent' : 'text-muted'}`}>{icon}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {searching && count > 0 && (
+          <span className="flex-none rounded-chip bg-accent/15 px-1.5 text-[10.5px] font-bold text-accent">{count}</span>
+        )}
+      </button>
+    )
+  }
+
   return (
-    <ModalShell
-      title="Settings"
-      subtitle={`Repo · ${repo?.name ?? '—'}`}
-      width={540}
-      onClose={closeModal}
-      footer={
-        <>
-          {/* Beside the button that produced it, and announced: a failed save
-              leaves the modal open and unchanged, which on its own looks
-              indistinguishable from a click that missed. */}
-          {saveError && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      style={{ width: 'min(1100px, 94vw)', height: 'min(780px, 90vh)', animation: 'panelIn .16s ease-out' }}
+      className="flex overflow-hidden rounded-modal border border-line-strong bg-panel elev-modal"
+    >
+      {/* Sidebar: search, then a tab per page. */}
+      <nav className="flex w-[232px] flex-none flex-col border-r border-soft bg-panel-2/60">
+        <div className="px-4 pb-3 pt-4">
+          <div className="text-[15px] font-bold text-text">Settings</div>
+          <div className="mt-0.5 truncate text-[11.5px] text-dim">
+            {workspace?.name ?? 'Workspace'}
+            {repo ? ` · ${repo.name}` : ''}
+          </div>
+        </div>
+        <div className="px-3 pb-2">
+          <div className="relative">
+            <Search size={13} strokeWidth={1.75} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Escape clears a search before it closes the window.
+                if (e.key === 'Escape' && query) {
+                  e.preventDefault()
+                  setQuery('')
+                }
+              }}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              title={`Search settings (${shortcutLabel('Ctrl+F')})`}
+              spellCheck={false}
+              autoFocus
+              className={`w-full rounded-btn border border-line-2 bg-bg py-[7px] pl-8 pr-7 text-[12.5px] text-text-2 placeholder:text-faint focus:border-accent/40 [&::-webkit-search-cancel-button]:hidden ${FOCUS}`}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery('')
+                  searchRef.current?.focus()
+                }}
+                className={`absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:text-text-2 ${FOCUS}`}
+              >
+                <X size={12} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        </div>
+        <div role="tablist" aria-orientation="vertical" aria-label="Settings pages" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          {PAGES.map(({ id, label, Icon }) => (
+            <div key={id}>
+              {navItem(id, label, <Icon size={14} strokeWidth={1.6} />)}
+              {id === 'agents' &&
+                agents.map((a) =>
+                  navItem(`profile:${a.id}`, a.name || providerLabel(a.provider), <ProviderGlyph provider={a.provider} size={12} />, true)
+                )}
+            </div>
+          ))}
+        </div>
+      </nav>
+
+      {/* The page, and the actions that apply to every page. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-none justify-end px-3 pt-3">
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={closeModal}
+            className={`grid size-7 place-items-center rounded-[7px] text-muted transition-colors hover:bg-hover hover:text-text ${FOCUS}`}
+          >
+            <X size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+        <div ref={contentRef} className="@container min-h-0 flex-1 overflow-y-auto px-10 pb-10">
+          <div className="mx-auto max-w-[760px]">
+            {searching && total === 0 && (
+              <div className="pt-16 text-center text-[13px] text-dim">
+                No settings match <span className="font-semibold text-text-2">&ldquo;{query.trim()}&rdquo;</span>
+              </div>
+            )}
+            <SearchProvider query={query}>
+              {/* General */}
+              <Page id="general" title="General" description="This workspace, and where things open." active={activePage === 'general'} searching={searching} empty={counts.general === 0}>
+                <Section title="Workspace">
+                  <Row
+                    title="Name"
+                    description="Shown in the title bar and the workspace picker."
+                    keywords="workspace rename title"
+                    labelFor="workspace-name"
+                    control={
+                      <input
+                        id="workspace-name"
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder={workspace?.name ?? 'Workspace name'}
+                        spellCheck={false}
+                        className={`w-[240px] ${textControl}`}
+                      />
+                    }
+                  />
+                </Section>
+                <Section
+                  title="Opening tabs"
+                  description="Where a tab opened from outside the pane area lands: the command palette, a file in the git panel, a dev-server link."
+                >
+                  <Row
+                    title="Default open action"
+                    description="A single pane is split to make the side you pick. Once split, a side with nothing there falls back to the pane you were in."
+                    keywords="split pane right below tab open"
+                    control={
+                      <SelectControl
+                        label="Default open action"
+                        value={defaultOpenAction}
+                        onChange={setDefaultOpenAction}
+                        options={OPEN_ACTIONS}
+                      />
+                    }
+                  />
+                  <Row
+                    title="External editor"
+                    description="The command Open in External Editor runs, like code, cursor or subl. Empty uses VS Code."
+                    keywords="vscode cursor sublime editor open"
+                    control={
+                      <input
+                        value={externalEditor}
+                        onChange={(e) => setExternalEditor(e.target.value)}
+                        placeholder="code"
+                        spellCheck={false}
+                        aria-label="External editor"
+                        className={`w-[200px] font-mono ${textControl}`}
+                      />
+                    }
+                  />
+                </Section>
+              </Page>
+
+              {/* Appearance */}
+              <Page
+                id="appearance"
+                title="Appearance"
+                description="How this workspace's window looks. These apply as you pick them; Cancel doesn't undo them."
+                active={activePage === 'appearance'}
+                searching={searching}
+                empty={counts.appearance === 0}
+              >
+                <Section title="Theme">
+                  <Row
+                    title="Color theme"
+                    keywords="dark light system dracula colors"
+                    stacked
+                    control={
+                      <div>
+                        <ThemePicker describedBy={themeHintId} />
+                        <div id={themeHintId} className="mt-2.5 text-[11px] text-dim">
+                          Applies immediately — Cancel won&apos;t undo it.
+                        </div>
+                      </div>
+                    }
+                  />
+                </Section>
+                <Section title="Window">
+                  <Row
+                    title="Accent color"
+                    description="Tints this workspace's window so it can be told apart at a glance."
+                    keywords="color tint highlight"
+                    stacked
+                    control={
+                      <div>
+                        <AccentPicker value={accentColor} onPreview={previewAccentColor} onChange={setAccentColor} describedBy={accentHintId} />
+                        <div id={accentHintId} className="mt-2 text-[11px] text-dim">
+                          Applies immediately — Cancel won&apos;t undo it.
+                        </div>
+                      </div>
+                    }
+                  />
+                  <Row
+                    title="Code ligatures"
+                    description="Draw != and => as one glyph, in the editor and the terminal."
+                    keywords="font glyph"
+                    control={<Toggle checked={fontLigatures} onChange={setFontLigatures} label="Code ligatures" />}
+                  />
+                </Section>
+              </Page>
+
+              {/* Agents */}
+              <Page
+                id="agents"
+                title="Agents"
+                description="How new agent conversations start, and the agent profiles the new-tab menus offer."
+                active={activePage === 'agents'}
+                searching={searching}
+                empty={counts.agents === 0}
+              >
+                <Section title="New conversations">
+                  <Row
+                    title="Default permission level"
+                    description="The mode a new chat starts in. Change it for one chat from its header; that chat keeps its own choice from then on. Codex has no Plan or Auto, and starts in the nearest mode that asks no less."
+                    keywords="permissions mode auto accept edits plan ask approve bypass"
+                    stacked
+                    control={
+                      <ChoiceCards
+                        name="permission-default"
+                        label="Default permission level"
+                        value={permissionDefault}
+                        onChange={setPermissionDefault}
+                        options={PERMISSION_DEFAULTS}
+                      />
+                    }
+                  />
+                  <Row
+                    title="New agent tabs open in"
+                    description="A profile that can't chat yet opens in the terminal and says why. Either view can be switched per tab."
+                    keywords="chat terminal view"
+                    control={
+                      <SegmentedControl
+                        label="Default view for new agent tabs"
+                        options={VIEW_OPTIONS}
+                        value={agentDefaultView}
+                        onChange={setAgentDefaultView}
+                      />
+                    }
+                  />
+                </Section>
+
+                {repo && (
+                  <Section title={`This repo · ${repo.name}`}>
+                    <Row
+                      title="Default agent"
+                      description="The profile a new agent tab in this repo uses."
+                      keywords="repo profile"
+                      control={
+                        <SelectControl
+                          label="Default agent"
+                          value={agentId}
+                          onChange={setAgentId}
+                          options={agents.map((a) => ({ value: a.id, label: a.name }))}
+                        />
+                      }
+                    />
+                    <Row
+                      title="Executable path"
+                      description="Optional, this repo only. Wins over the profile's own path."
+                      keywords="exe binary cli path repo"
+                      labelFor="agent-exec"
+                      stacked
+                      control={
+                        <input
+                          id="agent-exec"
+                          value={agentExecPath}
+                          onChange={(e) => setAgentExecPath(e.target.value)}
+                          placeholder="auto-detect via where / which"
+                          spellCheck={false}
+                          className={`w-full font-mono ${textControl}`}
+                        />
+                      }
+                    />
+                  </Section>
+                )}
+
+                <Section
+                  title="Profiles"
+                  description="Each profile appears in the new-tab menus and launches with its own config directory and tweaks. Keep a personal and a work Claude side by side."
+                >
+                  {agents.map((a) => {
+                    const meta = SUPPORTED_AGENTS.find((s) => s.id === a.provider)
+                    return (
+                      <Block key={a.id} keywords={`${a.name} ${providerLabel(a.provider)} profile agent`}>
+                        <button
+                          type="button"
+                          onClick={() => go(`profile:${a.id}`)}
+                          className={`flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover ${FOCUS}`}
+                        >
+                          <span className="grid size-8 flex-none place-items-center rounded-btn border border-line-2 bg-panel text-text-2">
+                            <ProviderGlyph provider={a.provider} size={15} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12.5px] font-semibold text-text-2">
+                              <Hl text={a.name || providerLabel(a.provider)} />
+                            </span>
+                            <span className="block truncate font-mono text-[11px] text-dim">
+                              {a.configDir?.trim() || (meta ? `default profile (${meta.defaultConfigDir})` : 'default profile')}
+                            </span>
+                          </span>
+                          <span className="flex-none text-[11px] text-dim">{providerLabel(a.provider)}</span>
+                          <ChevronRight size={14} strokeWidth={1.5} className="flex-none text-faint" />
+                        </button>
+                      </Block>
+                    )
+                  })}
+                  <Block keywords="add profile new agent claude codex">
+                    <div className="flex flex-wrap gap-[7px] px-4 py-3">
+                      {SUPPORTED_AGENTS.map((a) => (
+                        <button key={a.id} type="button" onClick={() => addAgent(a.id)} className={`${dashedChip} ${FOCUS}`}>
+                          <Plus size={12} strokeWidth={1.5} /> add {a.label}
+                        </button>
+                      ))}
+                    </div>
+                  </Block>
+                </Section>
+              </Page>
+
+              {/* One page per agent profile. */}
+              {agents.map((agent) => (
+                <ProfilePage
+                  key={agent.id}
+                  agent={agent}
+                  saved={(settings?.agents ?? []).find((a) => a.id === agent.id)}
+                  active={activePage === `profile:${agent.id}`}
+                  searching={searching}
+                  empty={counts[`profile:${agent.id}`] === 0}
+                  canRemove={agents.length > 1}
+                  argsDraft={argsDrafts[agent.id] ?? formatArgsString(agent.args ?? [])}
+                  envDraft={envDrafts[agent.id] ?? ''}
+                  onChange={(p) => updateAgent(agent.id, p)}
+                  onArgsDraft={(v) => setArgsDrafts((cur) => ({ ...cur, [agent.id]: v }))}
+                  onEnvDraft={(v) => setEnvDrafts((cur) => ({ ...cur, [agent.id]: v }))}
+                  onCommitEnv={() => commitEnvDraft(agent.id)}
+                  onRemoveEnv={(key) => removeEnvVar(agent.id, key)}
+                  onRemove={() => removeAgent(agent.id)}
+                />
+              ))}
+
+              {/* Delegation */}
+              <Page
+                id="delegation"
+                title="Delegation"
+                description="Limits on agents handing work to agents in their own worktrees, so a tree of them can't run away while you're not looking."
+                active={activePage === 'delegation'}
+                searching={searching}
+                empty={counts.delegation === 0}
+              >
+                <Section title="Limits">
+                  {DELEGATION_LIMITS.map((l) => (
+                    <Row
+                      key={l.key}
+                      title={l.title}
+                      description={l.description}
+                      keywords="delegate children subagents limit wake depth"
+                      control={
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={limitDrafts[l.key]}
+                          onChange={(e) => setLimitDrafts((cur) => ({ ...cur, [l.key]: e.target.value }))}
+                          aria-label={l.title}
+                          className={`w-[90px] text-right font-mono ${textControl}`}
+                        />
+                      }
+                    />
+                  ))}
+                </Section>
+                <Section title="Children">
+                  <Row
+                    title="Child permission ceiling"
+                    description="The most a delegated agent may do without asking. Children run unattended, so they never skip permissions."
+                    keywords="delegate child permission mode auto accept"
+                    control={
+                      <SelectControl
+                        label="Child permission ceiling"
+                        value={delegation.childPermissionMode}
+                        onChange={(v) => setDelegation((d) => ({ ...d, childPermissionMode: v }))}
+                        options={CHILD_MODES}
+                      />
+                    }
+                  />
+                </Section>
+              </Page>
+
+              {/* Terminal */}
+              <Page id="terminal" title="Terminal" description="Terminal tabs and the shells they run." active={activePage === 'terminal'} searching={searching} empty={counts.terminal === 0}>
+                <Section title="Shell">
+                  <Row
+                    title="Default shell"
+                    description="What a new terminal tab runs."
+                    keywords="pwsh powershell bash zsh cmd wsl"
+                    control={
+                      <SelectControl
+                        label="Default shell"
+                        value={defaultShell}
+                        onChange={setDefaultShell}
+                        options={shellOptions.map((sh) => ({ value: sh, label: sh }))}
+                        mono
+                      />
+                    }
+                  />
+                </Section>
+              </Page>
+
+              {/* Git & Worktrees */}
+              <Page
+                id="git"
+                title="Git & Worktrees"
+                description="Fetching, the branches new Worktrees get, and the files copied into them."
+                active={activePage === 'git'}
+                searching={searching}
+                empty={counts.git === 0}
+              >
+                <Section title="Git">
+                  <Row
+                    title="Periodic fetch"
+                    description="Fetch each repo in the background to keep ahead/behind current."
+                    keywords="fetch remote background"
+                    control={<Toggle checked={periodicFetch} onChange={setPeriodicFetch} label="Periodic fetch" />}
+                  />
+                </Section>
+                <Section title="Worktrees">
+                  <Row
+                    title="Worktree branch prefix"
+                    keywords="branch name prefix feature"
+                    description={
+                      <span id="branch-prefix-desc">
+                        {cleanBranchPrefix(branchPrefix) ? (
+                          <>
+                            A Worktree named &ldquo;Login flow&rdquo; gets the branch{' '}
+                            <span className="font-mono text-text-3">{prefixedBranch(cleanBranchPrefix(branchPrefix), 'login-flow')}</span>
+                          </>
+                        ) : (
+                          <>
+                            No prefix: &ldquo;Login flow&rdquo; gets the branch <span className="font-mono text-text-3">login-flow</span>
+                          </>
+                        )}
+                      </span>
+                    }
+                    control={
+                      <input
+                        value={branchPrefix}
+                        onChange={(e) => setBranchPrefix(e.target.value)}
+                        placeholder="none"
+                        spellCheck={false}
+                        maxLength={WORKTREE_BRANCH_PREFIX_MAX}
+                        aria-label="Worktree branch prefix"
+                        aria-describedby="branch-prefix-desc"
+                        title="Put in front of the branch made for a new Worktree. Include the separator: feature/ or jb-. Empty for none."
+                        className={`w-[170px] font-mono ${textControl}`}
+                      />
+                    }
+                  />
+                  <Row
+                    title="Environment file sync"
+                    description="Files matching these patterns are copied from the root checkout into a Worktree when it is created. Copy them again any time from the Worktree's menu or with orbital worktree sync. Applies to all repos."
+                    keywords="env dotenv copy patterns sync"
+                    stacked
+                    control={
+                      <div className="flex flex-wrap gap-[7px]">
+                        {patterns.map((p) => (
+                          <span key={p} className={envChip}>
+                            {p}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${p}`}
+                              onClick={() => setPatterns((cur) => cur.filter((x) => x !== p))}
+                              className={`rounded-sm opacity-55 hover:opacity-100 ${FOCUS}`}
+                            >
+                              <X size={11} strokeWidth={1.5} />
+                            </button>
+                          </span>
+                        ))}
+                        {adding ? (
+                          <input
+                            autoFocus
+                            value={draft}
+                            onChange={(e) => setDraft(e.target.value)}
+                            onBlur={commitDraft}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitDraft()
+                              else if (e.key === 'Escape') {
+                                // Cancels the add only, not the whole window (see ModalRoot).
+                                e.preventDefault()
+                                setDraft('')
+                                setAdding(false)
+                              }
+                            }}
+                            placeholder="**/.env.local"
+                            className={`w-[150px] rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] font-mono text-[11.5px] text-text-2 placeholder:text-faint ${FOCUS}`}
+                          />
+                        ) : (
+                          <button type="button" onClick={() => setAdding(true)} className={`${dashedChip} font-mono ${FOCUS}`}>
+                            <Plus size={12} strokeWidth={1.5} /> add pattern
+                          </button>
+                        )}
+                      </div>
+                    }
+                  />
+                </Section>
+              </Page>
+
+              {/* Notifications */}
+              <Page
+                id="notifications"
+                title="Notifications"
+                description="How Orbital gets your attention when a Worktree needs you."
+                active={activePage === 'notifications'}
+                searching={searching}
+                empty={counts.notifications === 0}
+              >
+                <Section title="Needs-attention alerts">
+                  <Row
+                    title="Global indicator"
+                    description="Banner when any Worktree needs you."
+                    keywords="alert banner"
+                    control={<Toggle checked={alerts.indicator} onChange={(v) => setAlerts((a) => ({ ...a, indicator: v }))} label="Global indicator" />}
+                  />
+                  <Row
+                    title="Sound"
+                    description="Chime on a new needs-attention."
+                    keywords="alert chime audio"
+                    control={<Toggle checked={alerts.sound} onChange={(v) => setAlerts((a) => ({ ...a, sound: v }))} label="Sound" />}
+                  />
+                  <Row
+                    title="Taskbar badge"
+                    description="The taskbar icon's satellite glows amber."
+                    keywords="alert dock icon"
+                    control={<Toggle checked={alerts.taskbarBadge} onChange={(v) => setAlerts((a) => ({ ...a, taskbarBadge: v }))} label="Taskbar badge" />}
+                  />
+                  <Row
+                    title="Taskbar flash"
+                    description="Flash the taskbar button while Orbital is in the background."
+                    keywords="alert dock bounce"
+                    control={<Toggle checked={alerts.taskbarFlash} onChange={(v) => setAlerts((a) => ({ ...a, taskbarFlash: v }))} label="Taskbar flash" />}
+                  />
+                </Section>
+              </Page>
+
+              {/* Advanced */}
+              <Page id="advanced" title="Advanced" description="Diagnostics." active={activePage === 'advanced'} searching={searching} empty={counts.advanced === 0}>
+                <Section title="Diagnostics">
+                  <Row
+                    title="Debug logging"
+                    description="Record CLI calls, UI actions and errors to a rotating log file, for diagnosing crashes."
+                    keywords="log debug diagnostics crash"
+                    control={<Toggle checked={debugLogging} onChange={setDebugLogging} label="Debug logging" />}
+                  />
+                  <Row
+                    title="Log folder"
+                    description="Where the log files are kept."
+                    keywords="log files folder"
+                    control={
+                      <button type="button" className={ghostBtn} onClick={() => void window.orbital.openLogFolder()}>
+                        Open log folder
+                      </button>
+                    }
+                  />
+                </Section>
+              </Page>
+            </SearchProvider>
+          </div>
+        </div>
+
+        <footer className="flex flex-none items-center justify-end gap-[9px] border-t border-soft px-5 py-3">
+          {/* A failed save leaves the window open and unchanged, which on its
+              own looks like a click that missed, so it says so here. */}
+          {saveError ? (
             <div role="alert" className="mr-auto min-w-0 text-[11px] text-red-2 text-pretty">
               {saveError}
             </div>
+          ) : (
+            unsaved && (
+              <div className="mr-auto flex items-center gap-1.5 text-[11.5px] text-text-3">
+                <span className="size-1.5 rounded-full bg-amber" aria-hidden />
+                Unsaved changes
+              </div>
+            )
           )}
           <button type="button" className={ghostBtn} onClick={closeModal}>
             Cancel
@@ -641,490 +1013,216 @@ export default function Settings(): React.JSX.Element {
           <button type="button" className={primaryBtn} onClick={save} disabled={saving}>
             Save changes
           </button>
-        </>
-      }
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+/** One agent profile: what it is, how it launches, its chat, and what Orbital installs into it. */
+function ProfilePage({
+  agent,
+  saved,
+  active,
+  searching,
+  empty,
+  canRemove,
+  argsDraft,
+  envDraft,
+  onChange,
+  onArgsDraft,
+  onEnvDraft,
+  onCommitEnv,
+  onRemoveEnv,
+  onRemove
+}: {
+  agent: AgentConfig
+  saved: AgentConfig | undefined
+  active: boolean
+  searching: boolean
+  empty: boolean
+  canRemove: boolean
+  argsDraft: string
+  envDraft: string
+  onChange: (patch: Partial<AgentConfig>) => void
+  onArgsDraft: (value: string) => void
+  onEnvDraft: (value: string) => void
+  onCommitEnv: () => void
+  onRemoveEnv: (key: string) => void
+  onRemove: () => void
+}): JSX.Element {
+  const meta = SUPPORTED_AGENTS.find((s) => s.id === agent.provider)
+  // The chat panel and installs act on the SAVED profile: offering them for an
+  // unsaved one (or one whose directory was just retyped) would write into a
+  // directory this agent never reads.
+  const dirty = !saved || saved.provider !== agent.provider || (saved.configDir ?? '') !== (agent.configDir ?? '')
+  const installs = PROVIDER_INSTALLS[agent.provider] ?? []
+  const name = agent.name || providerLabel(agent.provider)
+  const id = `profile:${agent.id}`
+  return (
+    <Page
+      id={id}
+      title={searching ? `Agents · ${name}` : name}
+      description={`A ${providerLabel(agent.provider)} profile. Changes to where it points take effect for tabs opened after you save.`}
+      active={active}
+      searching={searching}
+      empty={empty}
     >
-      {/* Workspace */}
-      <div className={sectionLabel}>Workspace</div>
-      <label className={`${fieldLabel} mt-2.5 block`} htmlFor="workspace-name">
-        Name <span className="font-normal text-faint">· shown in the title bar and workspace picker</span>
-      </label>
-      <input
-        id="workspace-name"
-        value={workspaceName}
-        onChange={(e) => setWorkspaceName(e.target.value)}
-        placeholder={workspace?.name ?? 'Workspace name'}
-        spellCheck={false}
-        className={`mt-1.5 ${inputBase}`}
-      />
-      <div className={`${fieldLabel} mt-3.5`}>
-        Accent color{' '}
-        <span className="font-normal text-faint">· tints this workspace&apos;s window so it can be told apart at a glance</span>
-      </div>
-      <div className="mt-2">
-        <AccentPicker
-          value={accentColor}
-          onPreview={previewAccentColor}
-          onChange={setAccentColor}
-          describedBy={accentHintId}
-        />
-      </div>
-      {/* Same treatment as the theme row's note, for the same reason: this is
-          the other control in the modal that Cancel does not undo. */}
-      <div id={accentHintId} className="mt-1.5 text-[11px] text-dim">
-        Applies immediately — Cancel won&apos;t undo it.
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Environment file sync */}
-      <div className={sectionLabel}>Environment file sync</div>
-      <p className="mt-1.5 text-[12px] leading-relaxed text-text-3 text-pretty">
-        Files matching these patterns are copied from the root checkout into a Worktree when it is created.
-        Copy them again any time from the Worktree&apos;s menu or with <code>orbital worktree sync</code>. Applies
-        to all repos.
-      </p>
-      <div className="mt-3 flex flex-wrap gap-[7px]">
-        {patterns.map((p) => (
-          <span key={p} className={envChip}>
-            {p}
+      <Section
+        title="Profile"
+        aside={
+          canRemove && (
             <button
               type="button"
-              aria-label={`Remove ${p}`}
-              onClick={() => removePattern(p)}
-              className="rounded-sm opacity-55 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
+              onClick={onRemove}
+              className={`inline-flex items-center gap-1.5 rounded-btn px-2 py-1 text-[11.5px] font-semibold text-dim hover:bg-red/10 hover:text-red-2 ${FOCUS}`}
             >
-              <X size={11} strokeWidth={1.5} />
+              <Trash2 size={12} strokeWidth={1.6} /> Remove {name}
             </button>
-          </span>
-        ))}
-        {adding ? (
-          <input
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitDraft}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitDraft()
-              else if (e.key === 'Escape') {
-                // Cancels the add only — not the whole Settings modal (see ModalRoot).
-                e.preventDefault()
-                setDraft('')
-                setAdding(false)
-              }
-            }}
-            placeholder="**/.env.local"
-            className="w-[140px] rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] font-mono text-[11.5px] text-text-2 placeholder:text-faint focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-1 rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] font-mono text-[11.5px] text-faint hover:text-text-3 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          >
-            <Plus size={12} strokeWidth={1.5} /> add pattern
-          </button>
-        )}
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Appearance */}
-      <div className={sectionLabel}>Appearance</div>
-      <div className="mt-2.5">
-        <div className="text-[12.5px] text-text-2">Theme</div>
-        {/* Every other field in this modal is a working copy: committed on Save,
-            thrown away on Cancel. Theme is not, and nothing about a grid of
-            swatches says so — a user who previews Dracula and then hits Cancel
-            is entitled to expect the old theme back, and gets Dracula. The
-            behaviour is right (see ThemePicker), so the fix is to say it, in the
-            same muted-hint treatment the alert rows use rather than a callout
-            that would shout about the quietest row on the page. */}
-        <div id={themeHintId} className="mt-px text-[11px] text-dim">
-          Applies immediately — Cancel won&apos;t undo it.
-        </div>
-        {/* Bounded and scrollable: twenty themes is a gallery worth browsing,
-            not a reason for the Appearance section to run six screens long. */}
-        <ThemePicker describedBy={themeHintId} className="mt-2.5 max-h-[248px] overflow-y-auto pr-1" />
-      </div>
-
-      {/* Applied on click like the rest of Appearance, so it points at the same
-          note; a preference about how code LOOKS that you have to Save to see
-          is no preference at all. */}
-      <div className="mt-3.5 flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="text-[12.5px] text-text-2">Code ligatures</div>
-          <div className="mt-px text-[11px] text-dim">
-            Draw <span className="font-mono">!=</span> and <span className="font-mono">=&gt;</span> as one glyph,
-            in the editor and the terminal.
-          </div>
-        </div>
-        <Toggle checked={fontLigatures} onChange={setFontLigatures} label="Code ligatures" />
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Opening tabs */}
-      <div className={sectionLabel}>Opening tabs</div>
-      <p className="mt-1.5 text-[12px] leading-relaxed text-text-3 text-pretty">
-        Where a tab opened from outside the pane area lands — the command palette, a file in the git
-        panel, a dev-server link. A Worktree with a single pane is split to create the pane you
-        picked; once it is already split, a direction with nothing on that side falls back to the
-        pane you were working in.
-      </p>
-      <div className="mt-2.5 flex items-center justify-between gap-4">
-        <span className="text-[12.5px] text-text-2">Default open action</span>
-        <div className="relative">
-          <select
-            value={defaultOpenAction}
-            onChange={(e) => setDefaultOpenAction(e.target.value as OpenAction)}
-            aria-label="Default open action"
-            className="appearance-none rounded-btn border border-line-2 bg-bg py-[7px] pl-3 pr-9 text-[12px] text-text-2 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          >
-            {OPEN_ACTIONS.map((a) => (
-              <option key={a.value} value={a.value} className="bg-panel text-text-2">
-                {a.label}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            size={13}
-            strokeWidth={1.5}
-            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint"
-          />
-        </div>
-      </div>
-
-      <div className="mt-2.5 flex items-center justify-between gap-4">
-        <span className="text-[12.5px] text-text-2">External editor</span>
-        <input
-          value={externalEditor}
-          onChange={(e) => setExternalEditor(e.target.value)}
-          placeholder="code"
-          spellCheck={false}
-          aria-label="External editor"
-          title="Command or path used by Open in External Editor — e.g. code, cursor, subl. Empty uses VS Code."
-          className="w-[180px] rounded-btn border border-line-2 bg-bg px-3 py-[7px] font-mono text-[12px] text-text-2 outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-accent/60"
-        />
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Terminal */}
-      <div className={sectionLabel}>Terminal</div>
-      <div className="mt-2.5 flex items-center justify-between gap-4">
-        <span className="text-[12.5px] text-text-2">Default shell</span>
-        <div className="relative">
-          <select
-            value={defaultShell}
-            onChange={(e) => setDefaultShell(e.target.value)}
-            aria-label="Default shell"
-            className="appearance-none rounded-btn border border-line-2 bg-bg py-[7px] pl-3 pr-9 text-[12px] text-text-2 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          >
-            {shellOptions.map((sh) => (
-              <option key={sh} value={sh} className="bg-panel text-text-2">
-                {sh}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            size={13}
-            strokeWidth={1.5}
-            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint"
-          />
-        </div>
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Git */}
-      <div className={sectionLabel}>Git</div>
-      <div className="mt-1">
-        <AlertRow
-          title="Periodic fetch"
-          desc="Fetch each repo in the background to keep ahead/behind current"
-          checked={periodicFetch}
-          onChange={setPeriodicFetch}
-        />
-        {/* Shown as it will be saved, on a real name, since whether the prefix
-            ends in a separator is the whole difference between feature/login
-            and featurelogin. */}
-        <div className="flex items-center justify-between gap-4 py-2.5">
-          <div className="min-w-0">
-            <div className="text-[12.5px] font-semibold text-text-2">Worktree branch prefix</div>
-            <div id="branch-prefix-desc" className="mt-px text-[11px] text-dim">
-              {cleanBranchPrefix(branchPrefix) ? (
-                <>
-                  A Worktree named &ldquo;Login flow&rdquo; gets the branch{' '}
-                  <span className="font-mono text-text-3">
-                    {prefixedBranch(cleanBranchPrefix(branchPrefix), 'login-flow')}
-                  </span>
-                </>
-              ) : (
-                <>
-                  No prefix: &ldquo;Login flow&rdquo; gets the branch{' '}
-                  <span className="font-mono text-text-3">login-flow</span>
-                </>
-              )}
-            </div>
-          </div>
-          <input
-            value={branchPrefix}
-            onChange={(e) => setBranchPrefix(e.target.value)}
-            placeholder="none"
-            spellCheck={false}
-            maxLength={WORKTREE_BRANCH_PREFIX_MAX}
-            aria-label="Worktree branch prefix"
-            aria-describedby="branch-prefix-desc"
-            title="Put in front of the branch made for a new Worktree. Include the separator: feature/ or jb-. Empty for none."
-            className="w-[150px] flex-none rounded-btn border border-line-2 bg-bg px-3 py-[7px] font-mono text-[12px] text-text-2 outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-accent/60"
-          />
-        </div>
-      </div>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Agents */}
-      <div className={sectionLabel}>Agents</div>
-      <p className="mt-1.5 text-[12px] leading-relaxed text-text-3 text-pretty">
-        An agent tab boots the coding CLI straight into the Worktree&apos;s working directory. Each
-        profile below appears in the new-tab menus and launches with its own config directory and
-        tweaks — add several of the same agent to keep, say, a personal and a work Claude side by side.
-      </p>
-      {agents.map((agent) => {
-        const meta = SUPPORTED_AGENTS.find((s) => s.id === agent.provider)
-        // The install panels write to disk immediately, so they act on the SAVED
-        // profile: offering them for an unsaved card (or one whose directory the
-        // user just retyped) would write into a directory this agent never reads.
-        const saved = (settings?.agents ?? []).find((a) => a.id === agent.id)
-        const dirty =
-          !saved || saved.provider !== agent.provider || (saved.configDir ?? '') !== (agent.configDir ?? '')
-        const installs = PROVIDER_INSTALLS[agent.provider] ?? []
-        return (
-          <div key={agent.id} className="mt-2.5 rounded-card border border-line-2 bg-bg/40 p-3.5">
-            <div className="flex items-center gap-2">
-              <input
-                value={agent.name}
-                onChange={(e) => updateAgent(agent.id, { name: e.target.value })}
-                aria-label="Profile name"
-                placeholder={providerLabel(agent.provider)}
-                spellCheck={false}
-                className="min-w-0 flex-1 rounded-btn border border-line-2 bg-bg px-2.5 py-[6px] text-[12.5px] font-semibold text-text-2 placeholder:font-normal placeholder:text-faint focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-              />
-              <div className="relative flex-none">
-                <select
-                  value={agent.provider}
-                  onChange={(e) => updateAgent(agent.id, { provider: e.target.value })}
-                  aria-label={`CLI for ${agent.name}`}
-                  className="appearance-none rounded-btn border border-line-2 bg-bg py-[6px] pl-2.5 pr-8 text-[12px] text-text-2 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-                >
-                  {SUPPORTED_AGENTS.map((s) => (
-                    <option key={s.id} value={s.id} className="bg-panel text-text-2">
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={13}
-                  strokeWidth={1.5}
-                  className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint"
-                />
-              </div>
-              {agents.length > 1 && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${agent.name}`}
-                  onClick={() => removeAgent(agent.id)}
-                  className="flex-none rounded-sm text-dim opacity-70 hover:text-red-2 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-                >
-                  <X size={13} strokeWidth={1.5} />
-                </button>
-              )}
-            </div>
-
-            <label className={`${fieldLabel} mt-2.5 block`} htmlFor={`agent-config-dir-${agent.id}`}>
-              Profile directory{' '}
-              <span className="font-normal text-faint">
-                · optional, sets {meta?.configDirEnvVar ?? 'the CLI’s config-dir variable'}
-              </span>
-            </label>
+          )
+        }
+      >
+        <Row
+          title="Name"
+          description="How it reads in the new-tab menus."
+          keywords="profile name"
+          control={
             <input
-              id={`agent-config-dir-${agent.id}`}
-              value={agent.configDir ?? ''}
-              onChange={(e) => updateAgent(agent.id, { configDir: e.target.value })}
-              placeholder={meta ? `default profile (${meta.defaultConfigDir})` : 'default profile'}
+              value={agent.name}
+              onChange={(e) => onChange({ name: e.target.value })}
+              aria-label="Profile name"
+              placeholder={providerLabel(agent.provider)}
               spellCheck={false}
-              className={`mt-1.5 font-mono ${inputBase}`}
+              className={`w-[220px] ${textControl}`}
             />
-            <ProfileDirNote provider={agent.provider} configDir={agent.configDir ?? ''} />
+          }
+        />
+        <Row
+          title="CLI"
+          description="The agent this profile runs."
+          keywords="provider claude codex agent"
+          control={
+            <SelectControl
+              label={`CLI for ${agent.name}`}
+              value={agent.provider}
+              onChange={(v) => onChange({ provider: v })}
+              options={SUPPORTED_AGENTS.map((s) => ({ value: s.id, label: s.label }))}
+            />
+          }
+        />
+      </Section>
 
-            <label className={`${fieldLabel} mt-3 block`} htmlFor={`agent-exec-${agent.id}`}>
-              Executable path <span className="font-normal text-faint">· optional, overrides PATH lookup</span>
-            </label>
+      <Section title="Launch">
+        <Row
+          title="Profile directory"
+          description={`Optional. Sets ${meta?.configDirEnvVar ?? 'the CLI’s config-dir variable'}, so this profile keeps its own sign-in and config.`}
+          keywords="config dir directory claude_config_dir codex_home profile"
+          labelFor={`agent-config-dir-${agent.id}`}
+          stacked
+          control={
+            <>
+              <input
+                id={`agent-config-dir-${agent.id}`}
+                value={agent.configDir ?? ''}
+                onChange={(e) => onChange({ configDir: e.target.value })}
+                placeholder={meta ? `default profile (${meta.defaultConfigDir})` : 'default profile'}
+                spellCheck={false}
+                className={`w-full font-mono ${textControl}`}
+              />
+              <ProfileDirNote provider={agent.provider} configDir={agent.configDir ?? ''} />
+            </>
+          }
+        />
+        <Row
+          title="Executable path"
+          description="Optional. Overrides the PATH lookup."
+          keywords="exe binary path cli"
+          labelFor={`agent-exec-${agent.id}`}
+          stacked
+          control={
             <input
               id={`agent-exec-${agent.id}`}
               value={agent.execPath ?? ''}
-              onChange={(e) => updateAgent(agent.id, { execPath: e.target.value })}
+              onChange={(e) => onChange({ execPath: e.target.value })}
               placeholder="auto-detect via where / which"
               spellCheck={false}
-              className={`mt-1.5 font-mono ${inputBase}`}
+              className={`w-full font-mono ${textControl}`}
             />
-
-            <label className={`${fieldLabel} mt-3 block`} htmlFor={`agent-args-${agent.id}`}>
-              Extra CLI arguments <span className="font-normal text-faint">· optional, appended at launch</span>
-            </label>
+          }
+        />
+        <Row
+          title="Extra CLI arguments"
+          description="Optional. Appended at launch."
+          keywords="args flags arguments"
+          labelFor={`agent-args-${agent.id}`}
+          stacked
+          control={
             <input
               id={`agent-args-${agent.id}`}
-              value={argsDrafts[agent.id] ?? formatArgsString(agent.args ?? [])}
-              onChange={(e) => setArgsDrafts((cur) => ({ ...cur, [agent.id]: e.target.value }))}
+              value={argsDraft}
+              onChange={(e) => onArgsDraft(e.target.value)}
               placeholder="--flag value"
               spellCheck={false}
-              className={`mt-1.5 font-mono ${inputBase}`}
+              className={`w-full font-mono ${textControl}`}
             />
-
-            <div className={`${fieldLabel} mt-3`}>
-              Environment variables <span className="font-normal text-faint">· optional, set in the agent&apos;s terminal</span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap gap-[7px]">
+          }
+        />
+        <Row
+          title="Environment variables"
+          description="Optional. Set in the agent's environment."
+          keywords="env environment variables"
+          stacked
+          control={
+            <div className="flex flex-wrap gap-[7px]">
               {Object.entries(agent.env ?? {}).map(([key, value]) => (
                 <span key={key} className={envChip}>
                   {key}={value}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${key}`}
-                    onClick={() => removeEnvVar(agent.id, key)}
-                    className="rounded-sm opacity-55 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-                  >
+                  <button type="button" aria-label={`Remove ${key}`} onClick={() => onRemoveEnv(key)} className={`rounded-sm opacity-55 hover:opacity-100 ${FOCUS}`}>
                     <X size={11} strokeWidth={1.5} />
                   </button>
                 </span>
               ))}
               <input
-                value={envDrafts[agent.id] ?? ''}
-                onChange={(e) => setEnvDrafts((cur) => ({ ...cur, [agent.id]: e.target.value }))}
-                onBlur={() => commitEnvDraft(agent.id)}
+                value={envDraft}
+                onChange={(e) => onEnvDraft(e.target.value)}
+                onBlur={onCommitEnv}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitEnvDraft(agent.id)
+                  if (e.key === 'Enter') onCommitEnv()
                 }}
                 aria-label={`Add environment variable for ${agent.name}`}
                 placeholder="KEY=value"
                 spellCheck={false}
-                className="w-[140px] rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] font-mono text-[11.5px] text-text-2 placeholder:text-faint focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
+                className={`w-[160px] rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] font-mono text-[11.5px] text-text-2 placeholder:text-faint ${FOCUS}`}
               />
             </div>
+          }
+        />
+      </Section>
 
-            {/* Chat readiness and the API key are read from, and written for, the
-                SAVED profile, for the same reason the installs below are. */}
-            {!dirty && <AgentChatPanel agentId={agent.id} provider={agent.provider} />}
-
-            {/* What Orbital can install into THIS profile's directory. */}
-            {installs.length > 0 &&
-              (dirty ? (
-                <div className="mt-3 rounded-card border border-dashed border-line-2 p-3 text-[11.5px] text-dim">
+      {/* The chat panel and installs bring their own cards, so they sit bare. */}
+      {(!dirty || installs.length > 0) && (
+        <Section title="Chat & Orbital files" bare>
+          {!dirty && (
+            <Block keywords="chat api key sign in login billing subscription setup check" className="[&>*:first-child]:mt-0">
+              <AgentChatPanel agentId={agent.id} provider={agent.provider} />
+            </Block>
+          )}
+          {installs.length > 0 &&
+            (dirty ? (
+              <Block keywords="hooks skill instructions install">
+                <div className="rounded-card border border-dashed border-line-2 p-3 text-[11.5px] text-dim">
                   Save changes to set up Orbital&apos;s {providerLabel(agent.provider)} files for this profile.
                 </div>
-              ) : (
-                installs.map((kind) => <InstallPanel key={kind} agentId={agent.id} kind={kind} />)
-              ))}
-          </div>
-        )
-      })}
-      <div className="mt-2.5 flex flex-wrap gap-[7px]">
-        {SUPPORTED_AGENTS.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            onClick={() => addAgent(a.id)}
-            className="inline-flex items-center gap-1 rounded-[7px] border border-dashed border-line-2 bg-bg px-[11px] py-[5px] text-[11.5px] text-faint hover:text-text-3 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          >
-            <Plus size={12} strokeWidth={1.5} /> add {a.label}
-          </button>
-        ))}
-      </div>
-      <AgentDefaultViewRow value={agentDefaultView} onChange={setAgentDefaultView} />
-      <div className="mt-3 flex items-center justify-between gap-4">
-        <span className="text-[12.5px] text-text-2">
-          Default agent <span className="text-faint">· this repo</span>
-        </span>
-        <div className="relative">
-          <select
-            value={agentId}
-            onChange={(e) => setAgentId(e.target.value)}
-            aria-label="Default agent"
-            className="appearance-none rounded-btn border border-line-2 bg-bg py-[7px] pl-3 pr-9 text-[12px] text-text-2 focus-visible:ring-2 focus-visible:ring-accent/60 outline-none"
-          >
-            {agents.map((a) => (
-              <option key={a.id} value={a.id} className="bg-panel text-text-2">
-                {a.name}
-              </option>
+              </Block>
+            ) : (
+              installs.map((kind) => (
+                <Block key={kind} keywords={`${kind} hooks skill instructions install status agents.md`} className="[&>*:first-child]:mt-0">
+                  <InstallPanel agentId={agent.id} kind={kind} />
+                </Block>
+              ))
             ))}
-          </select>
-          <ChevronDown
-            size={13}
-            strokeWidth={1.5}
-            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-faint"
-          />
-        </div>
-      </div>
-      <label className={`${fieldLabel} mt-3.5 block`} htmlFor="agent-exec">
-        Executable path{' '}
-        <span className="font-normal text-faint">· optional, this repo only — wins over the agent&apos;s own path</span>
-      </label>
-      <input
-        id="agent-exec"
-        value={agentExecPath}
-        onChange={(e) => setAgentExecPath(e.target.value)}
-        placeholder="auto-detect via where / which"
-        spellCheck={false}
-        className={`mt-1.5 font-mono ${inputBase}`}
-      />
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Debug logging */}
-      <div className={sectionLabel}>Debug logging</div>
-      <div className="mt-1">
-        <AlertRow
-          title="Debug logging"
-          desc="Record CLI calls, UI actions, and errors to a rotating log file for diagnosing crashes"
-          checked={debugLogging}
-          onChange={setDebugLogging}
-        />
-      </div>
-      <button type="button" className={`${ghostBtn} mt-1.5`} onClick={() => void window.orbital.openLogFolder()}>
-        Open log folder
-      </button>
-
-      <div className="my-[18px] h-px bg-soft" />
-
-      {/* Needs-attention alerts */}
-      <div className={sectionLabel}>Needs-attention alerts</div>
-      <div className="mt-1">
-        <AlertRow
-          title="Global indicator"
-          desc="Banner when any Worktree needs you"
-          checked={alerts.indicator}
-          onChange={(v) => setAlerts((a) => ({ ...a, indicator: v }))}
-        />
-        <AlertRow
-          title="Sound"
-          desc="Chime on a new needs-attention"
-          checked={alerts.sound}
-          onChange={(v) => setAlerts((a) => ({ ...a, sound: v }))}
-        />
-        <AlertRow
-          title="Taskbar badge"
-          desc="The taskbar icon's satellite glows amber"
-          checked={alerts.taskbarBadge}
-          onChange={(v) => setAlerts((a) => ({ ...a, taskbarBadge: v }))}
-        />
-        <AlertRow
-          title="Taskbar flash"
-          desc="Flash the taskbar button while Orbital is in the background"
-          checked={alerts.taskbarFlash}
-          onChange={(v) => setAlerts((a) => ({ ...a, taskbarFlash: v }))}
-        />
-      </div>
-    </ModalShell>
+        </Section>
+      )}
+    </Page>
   )
 }
