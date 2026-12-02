@@ -494,6 +494,24 @@ describe('the composer', () => {
     expect(composer().value).toBe('')
   })
 
+  it('scrolls only past its tallest, and never when empty', async () => {
+    await mount()
+    const box = composer()
+    expect(box.style.overflowY).toBe('hidden')
+    let full = 500
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => full })
+    type('a long message')
+    expect(box.style.height).toBe('240px')
+    expect(box.style.overflowY).toBe('auto')
+    full = 40
+    type('a short one')
+    expect(box.style.height).toBe('40px')
+    expect(box.style.overflowY).toBe('hidden')
+    type('')
+    expect(box.style.height).toBe('')
+    expect(box.style.overflowY).toBe('hidden')
+  })
+
   it('hands the words back when main refuses the send', async () => {
     chatSend.mockRejectedValueOnce(new Error('the session ended'))
     await mount()

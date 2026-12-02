@@ -145,9 +145,18 @@ export function Composer({
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
+    if (!text) {
+      el.style.height = ''
+      el.style.overflowY = 'hidden'
+      return
+    }
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
-  }, [text])
+    const full = el.scrollHeight
+    // Hidden (display: none): nothing to measure; the next change or showing the tab redoes it.
+    if (full === 0) return
+    el.style.height = `${Math.min(full, MAX_HEIGHT)}px`
+    el.style.overflowY = full > MAX_HEIGHT ? 'auto' : 'hidden'
+  }, [text, active])
 
   // Take the keyboard when this tab is shown, or when a request that was
   // blocking the box is answered, unless the user is typing somewhere else.
@@ -421,7 +430,7 @@ export function Composer({
               e.preventDefault()
               addFiles(pasted)
             }}
-            className="allow-select block max-h-[240px] w-full resize-none bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
+            className="allow-select block max-h-[240px] w-full resize-none overflow-y-hidden bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
           />
 
           <div className="flex items-center gap-1.5 pb-2 pl-2.5 pr-2">
