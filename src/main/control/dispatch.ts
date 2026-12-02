@@ -24,6 +24,8 @@ import { activateFileTab, fileTabPath, findFileTab } from '../file-tabs'
 import { createWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from './folders'
 import { hookFired, statusReported } from '../status'
+import { parseHandle, summarize } from '../delegation/service'
+import { tabFacts } from '../delegation/facts'
 import {
   noRepoError,
   normalizeServerUrl,
@@ -482,6 +484,35 @@ const handlers: Record<ControlCommand, Handler> = {
   'folder-move': async (req) => moveToFolder(req, ...projectOrError(req)),
   'folder-rename': async (req) => renameFolder(req, ...projectOrError(req)),
   'folder-remove': async (req) => removeFolder(req, ...projectOrError(req)),
+  // Read-only twins of the delegation MCP tools. A CLI call can claim any tab
+  // id, so it may look but never steer; and it only looks in its own project.
+  agents: async (req) => {
+    const pid = projectIdOf(req)
+    if (!pid) return { ok: false, error: 'no ORBITAL_WORKTREE_ID in environment' }
+    const all = flag(req.args.all)
+    const list = tables.delegations
+      .list(pid)
+      .filter((d) => all || d.outcome === null || d.outcome === 'blocked')
+      .map((d) => summarize(d, { store: tables.delegations, tab: tabFacts }))
+    return { ok: true, data: list }
+  },
+  'agent-show': async (req) => {
+    const pid = projectIdOf(req)
+    if (!pid) return { ok: false, error: 'no ORBITAL_WORKTREE_ID in environment' }
+    const seq = parseHandle(String(req.args.handle ?? ''))
+    if (seq === null) return { ok: false, error: 'an agent handle is required, e.g. @3' }
+    const d = tables.delegations.bySeq(pid, seq)
+    if (!d) return { ok: false, error: `no agent @${seq} in this project (see orbital agents --all)` }
+    const messages = tables.delegations.messages(d.id).map((m) => ({
+      direction: m.direction,
+      kind: m.kind,
+      text: m.text,
+      auto: m.auto,
+      createdAt: m.createdAt,
+      deliveredAt: m.deliveredAt
+    }))
+    return { ok: true, data: { ...summarize(d, { store: tables.delegations, tab: tabFacts }), createdAt: d.createdAt, messages } }
+  },
   'quit-for-update': async () => {
     // Sent by the instance whose Update button was clicked (peer-instances.ts).
     // The pid lets it wait for this process to fully exit, not just the pipe.

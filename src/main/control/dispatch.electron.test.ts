@@ -487,3 +487,47 @@ describe('orbital folder', () => {
     expect(tables.repos.get(other.id)).toMatchObject({ repoPath: 'C:/q', projectId: other.projectId })
   })
 })
+
+describe('agents (read-only)', () => {
+  /** A root agent tab and two children in the test repo's project, one finished. */
+  function delegated() {
+    const wt = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
+    const pane = wt.panes[0].id
+    const tab = (): string => tables.tabs.create({ worktreeId: wt.id, paneId: pane, type: 'agent' }).id
+    const root = tab()
+    const open = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'open work' })
+    tables.delegations.setChild(open.id, tab())
+    const done = tables.delegations.create({ projectId, parentTabId: root, rootTabId: root, depth: 1, brief: 'finished work' })
+    tables.delegations.setChild(done.id, tab())
+    tables.delegations.addMessage({ delegationId: done.id, direction: 'up', kind: 'done', text: 'all good', auto: true })
+    tables.delegations.setOutcome(done.id, 'reported', 'all good')
+    return { wt, root, open, done }
+  }
+
+  it('lists the open delegations of the caller project, or all of them with --all', async () => {
+    delegated()
+    const open = await run('agents')
+    expect(open).toMatchObject({ ok: true, data: [{ handle: '@1', parent: 'root', worktree: 'main', repo: 'p', status: 'idle', outcome: null }] })
+    const all = await run('agents', { all: true })
+    expect((all.data as { handle: string }[]).map((a) => a.handle)).toEqual(['@1', '@2'])
+    expect((all.data as unknown[])[1]).toMatchObject({ outcome: 'reported', lastReport: { kind: 'done', text: 'all good', auto: true } })
+  })
+
+  it('shows one delegation with its messages, by @n or n, only within the caller project', async () => {
+    delegated()
+    const shown = await run('agent-show', { handle: '@2' })
+    expect(shown).toMatchObject({
+      ok: true,
+      data: { handle: '@2', brief: 'finished work', result: 'all good', messages: [{ direction: 'up', kind: 'done', text: 'all good', auto: true, deliveredAt: null }] }
+    })
+    expect((await run('agent-show', { handle: '1' })).ok).toBe(true)
+    expect(await run('agent-show', { handle: '@9' })).toMatchObject({ ok: false, error: expect.stringMatching(/no agent @9 in this project/) })
+    expect(await run('agent-show', {})).toMatchObject({ ok: false, error: expect.stringMatching(/handle is required/) })
+
+    // Another project's @1 is not this one's.
+    const other = tables.repos.create({ name: 'q', repoPath: 'C:/q' })
+    const res = await handleControl({ cmd: 'agent-show', repoId: other.id, args: { handle: '@1' } })
+    expect(res).toMatchObject({ ok: false })
+    expect(await handleControl({ cmd: 'agents', repoId: other.id, args: { all: true } })).toEqual({ ok: true, data: [] })
+  })
+})

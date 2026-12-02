@@ -1280,6 +1280,9 @@ export type ControlCommand =
   | 'folder-move'
   | 'folder-rename'
   | 'folder-remove'
+  /** `orbital agents` / `orbital agent show`: delegations, read-only (control goes through MCP). */
+  | 'agents'
+  | 'agent-show'
   | 'hook'
   /** App-to-app, not a CLI verb: another instance is installing an update. */
   | 'quit-for-update'

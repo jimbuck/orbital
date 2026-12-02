@@ -53,6 +53,8 @@ Usage:
   orbital folder move <repo|folder> (--to <folder> | --top) [--before <repo|folder>] [--rail]
   orbital folder rename <folder> "<name>" [--rail]
   orbital folder remove <folder> [--rail]
+  orbital agents [--all]
+  orbital agent show <@n|n>
   orbital help
 
 Options:
@@ -77,9 +79,16 @@ Options:
                how to hand it back) unless --prompt says otherwise.
   --profile    on \`worktree new\` / \`task start\`: which configured agent to start
                (implies --agent). Without it the repo's default runs.
+  --all        on \`agents\`: every delegated agent of the project, finished ones too.
+               Without it only the open ones (working, waiting, or blocked).
   --rail       on \`folder\` commands: work with the rail's own folders, the ones that
                hold projects, instead of the folders among this project's repos. The
                rows \`folder move\` takes are then projects.
+
+Agents:
+  \`orbital agents\` and \`orbital agent show\` look at the agents that agents in this
+  project started with the \`delegate\` tool (handles like @3). They only read:
+  delegating, reporting and stopping happen through the chat agents' Orbital tools.
 
 Folders:
   \`orbital folder\` arranges the cockpit's left rail and nothing else: no repo moves
@@ -120,6 +129,8 @@ Examples:
   orbital folder move volterra --to Games/Engines
   orbital folder move Engines --top --before api
   orbital folder remove Games
+  orbital agents --all
+  orbital agent show @3
 `
 
 /** Print usage to a stream and exit with the given code. */
@@ -433,6 +444,16 @@ function buildRequest(argv: string[]): ControlRequest {
       return usageError()
     }
 
+    case 'agents':
+      return request('agents', 'all' in parseArgs(rest).flags ? { all: true } : {})
+
+    case 'agent': {
+      if (rest[0] !== 'show') usageError()
+      const handle = parseArgs(rest.slice(1)).positionals[0]
+      if (!handle) usageError()
+      return request('agent-show', { handle })
+    }
+
     case 'help':
     case '--help':
     case '-h':
@@ -676,6 +697,74 @@ function printServers(data: unknown): void {
   for (const url of list) process.stdout.write(`${String(url)}\n`)
 }
 
+/** `orbital agents`: one row per delegated agent. */
+function printAgents(data: unknown, all: boolean): void {
+  const list = Array.isArray(data) ? (data as Record<string, unknown>[]) : []
+  if (list.length === 0) {
+    process.stdout.write(
+      all ? 'No delegated agents in this project.\n' : 'No open delegated agents. (`orbital agents --all` lists finished ones too.)\n'
+    )
+    return
+  }
+  printTable(
+    [
+      { key: 'handle', head: 'AGENT' },
+      { key: 'parent', head: 'PARENT' },
+      { key: 'worktree', head: 'WORKTREE' },
+      { key: 'repo', head: 'REPO' },
+      { key: 'status', head: 'STATUS' },
+      { key: 'outcome', head: 'OUTCOME' },
+      { key: 'report', head: 'LAST REPORT' }
+    ],
+    list.map((o) => {
+      const last = (o.lastReport ?? null) as { kind?: string; text?: string } | null
+      return {
+        handle: String(o.handle ?? ''),
+        parent: String(o.parent ?? '(closed)'),
+        worktree: String(o.worktree ?? '(closed)'),
+        repo: String(o.repo ?? ''),
+        status: String(o.status ?? 'closed'),
+        outcome: String(o.outcome ?? 'open'),
+        report: last ? `${last.kind}: ${oneLine(String(last.text ?? ''), 60)}` : ''
+      }
+    })
+  )
+}
+
+/** `orbital agent show`: the delegation, then its messages in order. */
+function printAgentDetail(data: unknown): void {
+  const o = (data ?? {}) as Record<string, unknown>
+  printFields([
+    ['agent', String(o.handle ?? '')],
+    ['parent', String(o.parent ?? '(closed)')],
+    ['depth', String(o.depth ?? '')],
+    ['worktree', String(o.worktree ?? '(closed)')],
+    ['repo', String(o.repo ?? '')],
+    ['branch', String(o.branch ?? '')],
+    ['path', String(o.path ?? '')],
+    ['status', String(o.status ?? 'closed')],
+    ['outcome', String(o.outcome ?? 'open')],
+    ['started', formatWhen(o.createdAt)],
+    ['active', formatWhen(o.lastActivity)],
+    ['brief', String(o.brief ?? '')],
+    ['result', o.result ? String(o.result) : '(none yet)']
+  ])
+  const messages = Array.isArray(o.messages) ? (o.messages as Record<string, unknown>[]) : []
+  if (!messages.length) return
+  process.stdout.write('\nmessages:\n')
+  for (const m of messages) {
+    const arrow = m.direction === 'down' ? 'to child' : 'to parent'
+    const tags = [arrow, m.auto ? 'auto' : '', m.deliveredAt == null ? 'undelivered' : ''].filter(Boolean).join(', ')
+    process.stdout.write(`  ${formatWhen(m.createdAt)}  ${String(m.kind)} (${tags}): ${String(m.text ?? '')}\n`)
+  }
+}
+
+/** First line of `text`, cut to `max` characters for a table cell. */
+function oneLine(text: string, max: number): string {
+  const one = text.replace(/\s+/g, ' ').trim()
+  return one.length > max ? one.slice(0, max - 1) + '…' : one
+}
+
 /** A one-line confirmation for the non-`worktrees` commands. */
 function confirmation(req: ControlRequest, data: unknown): string {
   const d = (data ?? {}) as Record<string, unknown>
@@ -873,6 +962,10 @@ function handleResponse(req: ControlRequest, lineText: string): void {
     printServers(res.data)
   } else if (req.cmd === 'folder-list') {
     printFolders(res.data)
+  } else if (req.cmd === 'agents') {
+    printAgents(res.data, req.args.all === true)
+  } else if (req.cmd === 'agent-show') {
+    printAgentDetail(res.data)
   } else {
     process.stdout.write(confirmation(req, res.data) + '\n')
   }
