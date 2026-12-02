@@ -24,6 +24,7 @@ export function ChatFind({
   tabId,
   conversation,
   focusSeq,
+  seed,
   onForcedOpen,
   onClose
 }: {
@@ -31,6 +32,8 @@ export function ChatFind({
   conversation: RefObject<ConversationHandle | null>
   /** Bumped by each Ctrl+F: a second press re-selects the query. */
   focusSeq: number
+  /** Text to search for, set with this `focusSeq` (Find from the right-click menu). */
+  seed?: string
   /** The rows the current hit needs open. */
   onForcedOpen: (ids: ReadonlySet<string>) => void
   onClose: () => void
@@ -51,8 +54,14 @@ export function ChatFind({
   const wantsReveal = useRef(false)
 
   useEffect(() => {
+    if (seed) {
+      setQuery(seed)
+      setIndex(0)
+    }
     inputRef.current?.focus()
     inputRef.current?.select()
+    // A seed only counts with the press that brought it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSeq])
 
   // Open whatever the hit is folded inside, and mount it if it is above the window.

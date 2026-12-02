@@ -75,21 +75,27 @@ const AssistantMessage = memo(function AssistantMessage({ item, tabId }: { item:
     setTimeout(() => setCopied(false), 1200)
   }
   return (
-    <div data-item-id={item.id} className="group/msg relative">
+    <div data-item-id={item.id} className="group/msg">
       <span className="sr-only">Agent: </span>
       <ChatMarkdown markdown={item.markdown} tabId={tabId} streaming={!item.final} />
-      {item.final && item.markdown.trim() && (
-        <button
-          type="button"
-          onClick={copy}
-          aria-label="Copy message"
-          title="Copy message as markdown"
-          data-find-skip
-          className={`absolute -top-1 right-0 bg-pane opacity-0 focus-visible:opacity-100 group-hover/msg:opacity-100 ${ICON_BTN}`}
-        >
-          {copied ? <Check size={13} strokeWidth={1.75} className="text-green" /> : <Copy size={13} strokeWidth={1.5} />}
-        </button>
-      )}
+      {/*
+        The message's actions sit on a row of their own under it, never over
+        the text. The row is always there (empty while the reply streams), so
+        the button showing on hover, or the reply finishing, moves nothing.
+      */}
+      <div data-find-skip className="-mb-1 flex h-6 items-center justify-end">
+        {item.final && item.markdown.trim() && (
+          <button
+            type="button"
+            onClick={copy}
+            aria-label="Copy message"
+            title="Copy message as markdown"
+            className={`opacity-0 focus-visible:opacity-100 group-hover/msg:opacity-100 ${ICON_BTN}`}
+          >
+            {copied ? <Check size={13} strokeWidth={1.75} className="text-green" /> : <Copy size={13} strokeWidth={1.5} />}
+          </button>
+        )}
+      </div>
     </div>
   )
 })

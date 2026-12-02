@@ -29,6 +29,28 @@ const MENU_ROWS = 40
 /** What is typed but not sent, per tab: it outlives the view (a Worktree switch unmounts it). */
 const drafts = new Map<string, { text: string; images: ChatImage[] }>()
 
+/** The live composer per tab, for text added from elsewhere (the conversation's Quote in reply). */
+const inserters = new Map<string, (text: string) => void>()
+
+/** Text added to a draft: on a paragraph of its own after what is already there. */
+export function appendToDraft(draft: string, add: string): string {
+  const kept = draft.replace(/\s+$/, '')
+  return kept ? `${kept}
+
+${add}` : add
+}
+
+/** Add text to a tab's composer and put the caret after it; kept in the draft when the composer is not mounted. */
+export function addToComposer(tabId: string, text: string): void {
+  const live = inserters.get(tabId)
+  if (live) {
+    live(text)
+    return
+  }
+  const draft = drafts.get(tabId) ?? { text: '', images: [] }
+  drafts.set(tabId, { ...draft, text: appendToDraft(draft.text, text) })
+}
+
 export function __resetDrafts(): void {
   drafts.clear()
 }
@@ -142,6 +164,36 @@ export function Composer({
     drafts.set(tabId, { text, images })
   }, [tabId, text, images])
 
+  /** Where the caret goes once text added from outside has rendered. */
+  const caretAfterAdd = useRef<number | null>(null)
+  useEffect(() => {
+    inserters.set(tabId, (add) => {
+      setText((cur) => {
+        const next = appendToDraft(cur, add)
+        caretAfterAdd.current = next.length
+        return next
+      })
+    })
+    return () => {
+      inserters.delete(tabId)
+    }
+  }, [tabId])
+  useLayoutEffect(() => {
+    const at = caretAfterAdd.current
+    const el = inputRef.current
+    if (at === null || !el) return
+    caretAfterAdd.current = null
+    el.focus()
+    el.setSelectionRange(at, at)
+    el.scrollTop = el.scrollHeight
+    setCaret(at)
+  }, [text])
+
+  // Grow with the text up to MAX_HEIGHT, and only scroll past that. An empty
+  // box drops the inline height and keeps its one-row size: measuring it while
+  // the tab is hidden gives a scrollHeight of 0, and half-pixel rounding of the
+  // line height can overflow by a fraction, and both showed a scrollbar on an
+  // empty box.
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return

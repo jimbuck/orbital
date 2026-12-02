@@ -9,6 +9,7 @@ import { primaryMod } from '@renderer/lib/platform'
 import { useSetting } from '@renderer/lib/settings'
 import { Spinner } from '@renderer/lib/status'
 import { ArtifactPane } from './artifact/ArtifactPane'
+import { useChatContextMenu } from './ChatContextMenu'
 import { ChatFind } from './ChatFind'
 import { ChatHeader, ProviderIcon } from './ChatHeader'
 import { installChatStyles } from './chatStyles'
@@ -170,13 +171,15 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
 
   /* ---- Find ------------------------------------------------------------ */
   const conversation = useRef<ConversationHandle | null>(null)
-  const [find, setFind] = useState<{ open: boolean; seq: number }>({ open: false, seq: 0 })
+  const [find, setFind] = useState<{ open: boolean; seq: number; seed?: string }>({ open: false, seq: 0 })
   const [forcedOpen, setForcedOpen] = useState<ReadonlySet<string>>(NO_FORCED)
   const onForcedOpen = useCallback((ids: ReadonlySet<string>) => {
     // Same ids, same object: the rows reading this context are left alone.
     setForcedOpen((cur) => (sameSet(cur, ids) ? cur : ids))
   }, [])
   const openFind = useCallback(() => setFind((f) => ({ open: true, seq: f.seq + 1 })), [])
+  const findText = useCallback((seed: string) => setFind((f) => ({ open: true, seq: f.seq + 1, seed })), [])
+  const contextMenu = useChatContextMenu(tabId, findText)
   const closeFind = useCallback(() => {
     setFind((f) => ({ ...f, open: false }))
     conversation.current?.focus()
@@ -277,7 +280,7 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" style={beside ? { flexBasis: 0, flexGrow: 1 - ratio } : undefined}>
         <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} />
         <DelegationDock tab={tab} />
-        <div className="relative min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1" onContextMenu={contextMenu.onContextMenu}>
           <Conversation
             ref={conversation}
             tabId={tabId}
@@ -286,8 +289,16 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
             onOpenBeside={setBesideId}
             empty={empty}
           />
+          {contextMenu.menu}
           {find.open && (
-            <ChatFind tabId={tabId} conversation={conversation} focusSeq={find.seq} onForcedOpen={onForcedOpen} onClose={closeFind} />
+            <ChatFind
+              tabId={tabId}
+              conversation={conversation}
+              focusSeq={find.seq}
+              seed={find.seed}
+              onForcedOpen={onForcedOpen}
+              onClose={closeFind}
+            />
           )}
         </div>
         <div className="sr-only" role="status" aria-live="polite">

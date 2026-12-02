@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { AgentSetupStatus, ChatAnswer, ChatEvent, ChatEventEnvelope, ChatInput, ChatSnapshot, ChatViewSwitch } from '@shared/chat'
+import type { AgentSetupStatus, ChatAnswer, ChatEvent, ChatEventEnvelope, ChatInput, ChatSnapshot, ChatViewSwitch, TurnItem } from '@shared/chat'
 import type { Tab, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { __flushChat, __resetChatStore, chatState } from '@renderer/lib/chatStore'
@@ -601,6 +601,64 @@ describe('the composer', () => {
     view.unmount()
     await mount()
     expect(composer().value).toBe('half a thought')
+  })
+})
+
+describe('the right-click menu', () => {
+  const items: TurnItem[] = [
+    { kind: 'user', id: 'u1', text: 'Fix the dot' },
+    {
+      kind: 'assistant',
+      id: 'a1',
+      markdown: 'The **status dot** is fixed.\n\nSee [the docs](https://example.com/docs).',
+      final: true
+    }
+  ]
+
+  /** Select the whole text of `el`, as a drag would. */
+  function select(el: Node): void {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+
+  it('copies the selection, and quotes it into the reply', async () => {
+    await mount({ items, turn: null })
+    const strong = await screen.findByText('status dot')
+    select(strong)
+    fireEvent.contextMenu(strong)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Copy\s*(Ctrl|⌘)/ }))
+    expect(writeClipboard).toHaveBeenCalledWith('status dot')
+
+    select(strong)
+    fireEvent.contextMenu(strong)
+    fireEvent.click(screen.getByRole('menuitem', { name: /Quote in reply/ }))
+    expect(composer().value).toBe('> status dot\n\n')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('offers what is under the pointer: the link, and the message as markdown', async () => {
+    await mount({ items, turn: null })
+    window.getSelection()?.removeAllRanges()
+    const link = await screen.findByText('the docs')
+    fireEvent.contextMenu(link)
+    // Nothing selected: Copy stays, inert, and nothing is offered for a selection.
+    expect((screen.getByRole('menuitem', { name: /^Copy\s*(Ctrl|⌘)/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('menuitem', { name: /Quote in reply/ })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /Copy link address/ }))
+    expect(writeClipboard).toHaveBeenCalledWith('https://example.com/docs')
+
+    fireEvent.contextMenu(link)
+    fireEvent.click(screen.getByRole('menuitem', { name: /Copy message/ }))
+    expect(writeClipboard).toHaveBeenLastCalledWith(items[1].kind === 'assistant' ? items[1].markdown : '')
+  })
+
+  it('leaves the composer its own menu', async () => {
+    await mount({ items, turn: null })
+    fireEvent.contextMenu(composer())
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })
 
