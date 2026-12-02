@@ -14,6 +14,7 @@ import { ChatHeader, ProviderIcon } from './ChatHeader'
 import { installChatStyles } from './chatStyles'
 import { Composer } from './Composer'
 import { Conversation, type ConversationHandle } from './Conversation'
+import { DelegationDock } from './DelegationDock'
 import { RequestDock } from './RequestCards'
 import type { ItemOf } from './rows'
 import { BTN_PRIMARY, BTN_QUIET, CHAT_COLUMN, CHAT_UNDER_SCROLL } from './ui'
@@ -24,7 +25,9 @@ import { switchAgentView } from './viewSwitch'
  * runs, drawn from the event stream instead of a PTY.
  *
  * Top to bottom: a header strip (agent, model, permission mode, usage, the
- * way back to the terminal), the transcript, then whatever is waiting on the
+ * way back to the terminal), for an agent that was delegated to or that
+ * delegated its place among those agents (see ./DelegationDock), the
+ * transcript, then whatever is waiting on the
  * user (a request card, or a setup problem), then the composer. An artifact
  * opened "beside" docks to the right of all of it.
  *
@@ -273,6 +276,7 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
     <div ref={rootRef} data-chat-view={tabId} onKeyDown={onKeyDown} className={`flex h-full w-full min-w-0 bg-pane ${dragging ? 'select-none' : ''}`}>
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" style={beside ? { flexBasis: 0, flexGrow: 1 - ratio } : undefined}>
         <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} />
+        <DelegationDock tab={tab} />
         <div className="relative min-h-0 flex-1">
           <Conversation
             ref={conversation}

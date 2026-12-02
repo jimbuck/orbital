@@ -258,6 +258,43 @@ describe('the conversation', () => {
     expect(screen.getByText(/Ask Claude to work in/)).toBeTruthy()
     expect(screen.getByText('mentions a file')).toBeTruthy()
   })
+
+  it('puts the agents it started under the header, and draws what they sent as an update, not a prompt', async () => {
+    const update = '[Orbital] Updates from your agents:\n- @1 (api-auth) finished: "Token refresh is merged."'
+    useStore.setState({
+      delegations: {
+        agents: [
+          {
+            id: 'd1',
+            seq: 1,
+            projectId: 'pr1',
+            parentTabId: TAB,
+            childTabId: 'gone',
+            rootTabId: TAB,
+            depth: 1,
+            brief: 'Add token refresh',
+            outcome: 'reported',
+            result: 'Token refresh is merged.',
+            childStatus: 'idle',
+            lastReport: null,
+            updatedAt: 0
+          }
+        ],
+        attention: {},
+        inbox: {}
+      }
+    })
+    await mount({ items: [...fixtureItems, { kind: 'user', id: 'u-update', text: update, origin: 'agent-update' }] })
+    const card = screen.getByRole('region', { name: 'Subagents' })
+    expect(within(card).getByText('@1')).toBeTruthy()
+    expect(within(card).getByText('Token refresh is merged.')).toBeTruthy()
+    // Between the header and the transcript, so the composer keeps its place.
+    expect(card.compareDocumentPosition(screen.getByRole('log')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const item = document.querySelector('[data-item-id="u-update"]') as HTMLElement
+    expect(within(item).getByText('Agent update')).toBeTruthy()
+    expect(within(item).getByText('finished')).toBeTruthy()
+    useStore.setState({ delegations: { agents: [], attention: {}, inbox: {} } })
+  })
 })
 
 describe('requests', () => {
