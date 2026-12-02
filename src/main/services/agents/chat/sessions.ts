@@ -28,6 +28,7 @@ import { getApiKey } from './api-keys'
 import { cachedAgentSetup, checkAgentSetup } from './setup'
 import { ARTIFACT_GUIDANCE, getOrbitalMcp, publishInstruction } from './orbital-mcp'
 import { transcriptToItems } from './transcript-history'
+import { delegation, delegationStart, delegationToolsFor } from '../../../delegation'
 
 const sessions = new Map<string, ChatSessionService>()
 let store: ChatEventStore | null = null
@@ -58,7 +59,12 @@ const deps: ChatServiceDeps = {
     const tab = tables.tabs.get(tabId)
     if (tab) recordAgentSession(tab, sessionId)
   },
-  sdkVersion: claudeSdkVersion
+  sdkVersion: claudeSdkVersion,
+  // Delegation hangs off turns: auto-report when a child's turn ends, and
+  // delivery of agent updates between a tab's turns.
+  turnStarted: (tabId, origin) => delegation().turnStarted(tabId, origin),
+  turnEnded: (tabId, end) => delegation().turnEnded(tabId, end),
+  pendingUpdates: (tabId) => delegation().pendingUpdates(tabId)
 }
 
 /** The tab's chat session, made on first use. Throws for a tab that isn't an agent tab. */
@@ -157,7 +163,8 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     const mcp = await getOrbitalMcp()
     mcpServer = mcp.attach(tabId, worktree.path, {
       onArtifact: (item) => sessions.get(tabId)?.addItem(item),
-      onOpenFile: (path) => openEditorTab(tabId, path)
+      onOpenFile: (path) => openEditorTab(tabId, path),
+      delegation: delegationToolsFor(tab)
     })
     release = () => mcp.detach(tabId)
   } catch (err) {
@@ -165,7 +172,10 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     logger.warn('chat: Orbital MCP server unavailable', { tab: tabId, error: String(err) })
   }
 
-  const prompt = [spec.briefing?.text, mcpServer ? ARTIFACT_GUIDANCE : ''].filter(Boolean).join('\n\n')
+  // A delegated child starts in its mapped mode, set explicitly here so it is
+  // never inherited from the parent or carried over from an earlier session.
+  const delegated = delegationStart(tab, spec.provider.id, !!mcpServer)
+  const prompt = [spec.briefing?.text, mcpServer ? ARTIFACT_GUIDANCE : '', delegated.briefing].filter(Boolean).join('\n\n')
   const opts: ChatStartOptions = {
     tabId,
     agentId,
@@ -176,6 +186,8 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     profileArgs: spec.agentConfig?.args,
     session: spec.session,
     appendSystemPrompt: prompt || undefined,
+    ...(delegated.permissionMode ? { permissionMode: delegated.permissionMode } : {}),
+    ...(delegated.deniedTools ? { deniedTools: delegated.deniedTools } : {}),
     mcpServers: mcpServer ? [mcpServer] : [],
     cliVersion
   }
@@ -235,7 +247,8 @@ export function startChatTab(worktree: Worktree, tab: Tab): void {
   const prompt = tab.config.agentPrompt?.trim()
   if (prompt) {
     clearAgentPrompt(tab.id)
-    service.send({ text: prompt }).catch((err: unknown) => {
+    // A delegated child's first prompt is its brief: its turn reports back to the parent.
+    service.send({ text: prompt, origin: tab.config.delegation ? 'delegation-brief' : 'human' }).catch((err: unknown) => {
       logger.warn('chat: starting prompt failed', { tab: tab.id, error: String(err) })
     })
   }
@@ -284,7 +297,14 @@ export function stopAllChatSessions(): void {
 
 /* ---- the view toggle ------------------------------------------------------ */
 
-export function setAgentView(tabId: string, view: AgentView, force: boolean): Promise<ChatViewSwitch> {
+export async function setAgentView(tabId: string, view: AgentView, force: boolean): Promise<ChatViewSwitch> {
+  const result = await switchView(tabId, view, force)
+  // Agent updates wait while a tab shows the terminal; back in chat, they go.
+  if (result.ok && view === 'chat') void delegation().deliver(tabId)
+  return result
+}
+
+function switchView(tabId: string, view: AgentView, force: boolean): Promise<ChatViewSwitch> {
   return switchAgentView(tabId, view, force, {
     view: (id) => {
       const tab = tables.tabs.get(id)

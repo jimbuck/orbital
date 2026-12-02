@@ -1,7 +1,10 @@
 /**
  * The Orbital MCP server: a local HTTP MCP endpoint injected into every chat
  * session (T3 Code's pattern, PROPOSAL.md "Artifacts inline or to the side"),
- * giving the agent `show_artifact` and `open_file`.
+ * giving the agent `show_artifact` and `open_file`, and the delegation tools
+ * (`delegate`, `list_agents`, `agent_status`, `report`, `stop_agent`) when the
+ * tab is given them. This file is transport only: what the tools do is
+ * injected per tab (see main/delegation), bound to the tab the token names.
  *
  * One server per app, bound to 127.0.0.1 on a random port and started on first
  * use. Each attached tab gets its own path segment (`/mcp/<random>`) and its own
@@ -22,6 +25,7 @@ import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { McpServer as McpServerLike } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { ChatMcpServer } from './driver'
 import { logger } from '../../logger'
 import {
@@ -37,6 +41,30 @@ export interface ArtifactHandlers {
   onArtifact(item: ArtifactItem): void
   /** `path` is absolute (resolved against the tab's cwd and checked to be inside it). */
   onOpenFile(path: string, line?: number): void
+  /** The delegation tools, already bound to this tab. Absent: they aren't offered. */
+  delegation?: DelegationTools
+}
+
+/**
+ * What the delegation tools do, for one tab. Each returns the reply text or
+ * throws an Error whose message the agent gets back as a tool error.
+ */
+export interface DelegationTools {
+  /** Offer `report`: only a delegated child has a parent to report to. */
+  canReport: boolean
+  delegate(args: {
+    brief: string
+    repo?: string
+    worktree?: string
+    name?: string
+    branch?: string
+    base?: string
+    agent?: string
+  }): Promise<string>
+  listAgents(args: { all?: boolean }): string | Promise<string>
+  agentStatus(args: { handle: string; items?: number }): Promise<string>
+  report(args: { kind: 'done' | 'blocked' | 'progress'; text: string }): string | Promise<string>
+  stopAgent(args: { handle: string }): Promise<string>
 }
 
 export interface OrbitalMcp {
@@ -63,6 +91,17 @@ const MAX_BODY_BYTES = 6 * 1024 * 1024
 
 function text(msg: string, isError = false): CallToolResult {
   return { content: [{ type: 'text', text: msg }], ...(isError ? { isError: true } : {}) }
+}
+
+/** Run a delegation handler, turning a throw into a tool error the agent can act on. */
+async function call(tabId: string, tool: string, fn: () => string | Promise<string>): Promise<CallToolResult> {
+  try {
+    return text(await fn())
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.info(`orbital-mcp: ${tool} refused`, { tab: tabId, error: message })
+    return text(message, true)
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
@@ -171,6 +210,9 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
       }
     )
 
+    const tools = entry.handlers.delegation
+    if (tools) registerDelegationTools(server, entry.tabId, tools)
+
     return server
   }
 
@@ -268,4 +310,78 @@ export function getOrbitalMcp(): Promise<OrbitalMcp> {
     throw err
   })
   return singleton
+}
+
+const HANDLE = z.string().describe('The agent\'s handle, e.g. "@3" (from delegate or list_agents).')
+
+/** The delegation tools (docs/agent-delegation-plan.md §3). State changes come only through here. */
+function registerDelegationTools(server: McpServerLike, tabId: string, tools: DelegationTools): void {
+  server.registerTool(
+    'delegate',
+    {
+      title: 'Delegate to an agent',
+      description:
+        "Open a worktree (or use an existing one) in this repo or another of the project's, and start a child agent there on a brief. The child sees only the brief, so make it self-contained. Returns the child's handle; its report arrives later as a message, so end your turn after delegating.",
+      inputSchema: {
+        brief: z.string().describe('Everything the child needs: the goal, where, how to verify, what to report.'),
+        repo: z.string().optional().describe("A repo of this project, by name. Default: this tab's repo."),
+        worktree: z.string().optional().describe('An existing worktree of that repo (name or branch) to start in, instead of a new one.'),
+        name: z.string().optional().describe("The new worktree's name. Default: from the brief."),
+        branch: z.string().optional().describe("The new worktree's branch. Default: made from its name."),
+        base: z.string().optional().describe('The ref a new branch forks from. Default: HEAD of the repo.'),
+        agent: z.string().optional().describe("A configured agent profile (Claude or Codex). Default: the repo's.")
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    },
+    (args) => call(tabId, 'delegate', () => tools.delegate(args))
+  )
+  server.registerTool(
+    'list_agents',
+    {
+      title: 'List agents',
+      description: 'The agents you delegated to (all: true for every agent under you): handle, worktree, live status, outcome, last report.',
+      inputSchema: { all: z.boolean().optional().describe('The whole tree under you, not just your own children.') },
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    (args) => call(tabId, 'list_agents', () => tools.listAgents(args))
+  )
+  server.registerTool(
+    'agent_status',
+    {
+      title: 'Agent status',
+      description: "One agent under you in detail: its delegation, its worktree's git state, and the last items of its transcript.",
+      inputSchema: {
+        handle: HANDLE,
+        items: z.number().int().positive().max(50).optional().describe('How many transcript items (default 10).')
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    (args) => call(tabId, 'agent_status', () => tools.agentStatus(args))
+  )
+  server.registerTool(
+    'stop_agent',
+    {
+      title: 'Stop agent',
+      description: 'Interrupt an agent under you and mark it cancelled. Its worktree and branch are kept.',
+      inputSchema: { handle: HANDLE },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
+    },
+    (args) => call(tabId, 'stop_agent', () => tools.stopAgent(args))
+  )
+  if (tools.canReport) {
+    server.registerTool(
+      'report',
+      {
+        title: 'Report to your parent',
+        description:
+          'Report to the agent that started you. done: finished, with a summary it can act on (what changed, the branch, what is left). blocked: stuck, with one specific question. progress: a note that waits for your next report. End your turn after done or blocked.',
+        inputSchema: {
+          kind: z.enum(['done', 'blocked', 'progress']),
+          text: z.string().describe('The summary, the question, or the note.')
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+      },
+      (args) => call(tabId, 'report', () => tools.report(args))
+    )
+  }
 }

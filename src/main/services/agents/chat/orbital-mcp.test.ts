@@ -6,8 +6,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { ChatMcpServer } from './driver'
-import { createOrbitalMcp, publishInstruction, ARTIFACT_GUIDANCE, type OrbitalMcp } from './orbital-mcp'
+import { createOrbitalMcp, publishInstruction, ARTIFACT_GUIDANCE, type DelegationTools, type OrbitalMcp } from './orbital-mcp'
 import { MAX_ARTIFACT_BYTES, type ArtifactItem } from './artifacts'
+import type { TabDelegation } from '@shared/types'
+import { memoryDelegationStore } from '../../../delegation/store'
+import { DelegationService, type TabFacts } from '../../../delegation/service'
 
 let root: string
 let cwd: string
@@ -214,5 +217,91 @@ describe('prompt texts', () => {
   it('asks the session to write the file first when there is none', () => {
     expect(publishInstruction({ ...base, source: { html: '<p/>' } })).toContain('.orbital/artifacts/artifact-1.html')
     expect(publishInstruction({ ...base, source: { markdown: '# x' } })).toContain('.orbital/artifacts/artifact-1.md')
+  })
+})
+
+describe('orbital MCP delegation tools', () => {
+  /** A real DelegationService over an in-memory store; tabs have no chat sessions here. */
+  function world() {
+    const store = memoryDelegationStore()
+    const tabs = new Map<string, TabFacts>()
+    const add = (id: string, delegation?: TabDelegation): TabFacts => {
+      const t: TabFacts = { tabId: id, projectId: 'p1', worktree: `wt-${id}`, repo: 'api', branch: `b-${id}`, path: `C:/wt/${id}`, status: 'idle', ...(delegation ? { delegation } : {}) }
+      tabs.set(id, t)
+      return t
+    }
+    let n = 0
+    const service = new DelegationService({
+      store,
+      settings: () => ({ maxDepth: 3, maxChildrenPerRoot: 6, maxWakesPerDelegation: 5, maxWakesPerRoot: 30, childPermissionMode: 'auto' }),
+      tab: (id) => tabs.get(id),
+      session: () => undefined,
+      prepareChild: async () => async (link) => {
+        const t = add(`c${++n}`, link)
+        return { tabId: t.tabId, worktree: t.worktree, repo: t.repo, branch: t.branch, path: t.path }
+      }
+    })
+    add('root')
+    const tools = (tabId: string): DelegationTools => ({
+      canReport: !!tabs.get(tabId)?.delegation,
+      delegate: (a) => service.delegate(tabId, a),
+      listAgents: (a) => service.listAgents(tabId, a),
+      agentStatus: (a) => service.agentStatus(tabId, a),
+      report: (a) => service.report(tabId, a),
+      stopAgent: (a) => service.stopAgent(tabId, a)
+    })
+    const clientFor = (tabId: string): Promise<Client> => connect(mcp.attach(tabId, cwd, { ...handlers(), delegation: tools(tabId) }))
+    return { store, clientFor }
+  }
+
+  it('offers the delegation tools to a tab given them, and report only to a delegated child', async () => {
+    const w = world()
+    const root = await w.clientFor('root')
+    expect((await root.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'agent_status',
+      'delegate',
+      'list_agents',
+      'open_file',
+      'show_artifact',
+      'stop_agent'
+    ])
+    const r = await root.callTool({ name: 'delegate', arguments: { brief: 'Add /health', repo: 'api' } })
+    expect(r.isError).toBeFalsy()
+    expect(resultText(r)).toContain('"handle":"@1"')
+    const child = await w.clientFor('c1')
+    expect((await child.listTools()).tools.map((t) => t.name)).toContain('report')
+    // A tab attached without delegation handlers gets only the artifact tools.
+    const plain = await connect(mcp.attach('plain', cwd, handlers()))
+    expect((await plain.listTools()).tools.map((t) => t.name).sort()).toEqual(['open_file', 'show_artifact'])
+  })
+
+  it('carries reports up and keeps ancestor tools inside the caller subtree', async () => {
+    const w = world()
+    const root = await w.clientFor('root')
+    await root.callTool({ name: 'delegate', arguments: { brief: 'one' } })
+    await root.callTool({ name: 'delegate', arguments: { brief: 'two' } })
+    const c1 = await w.clientFor('c1')
+    await c1.callTool({ name: 'delegate', arguments: { brief: 'three' } })
+    const c2 = await w.clientFor('c2')
+
+    const reported = await c1.callTool({ name: 'report', arguments: { kind: 'done', text: 'one is done' } })
+    expect(resultText(reported)).toMatch(/Reported done to your parent/)
+    expect(w.store.inbox('root')).toMatchObject([{ kind: 'done', text: 'one is done', auto: false }])
+
+    const listed = resultText(await root.callTool({ name: 'list_agents', arguments: { all: true } }))
+    expect(listed.split('\n').map((l) => l.split(' ')[0])).toEqual(['@1', '@2', '@3'])
+    expect(listed).toContain('Last report, done: "one is done"')
+
+    // @3 is under c1 (and so under the root), not under its sibling c2.
+    const fromSibling = await c2.callTool({ name: 'agent_status', arguments: { handle: '@3' } })
+    expect(fromSibling.isError).toBe(true)
+    expect(resultText(fromSibling)).toMatch(/No agent @3 under you/)
+    const upward = await c1.callTool({ name: 'stop_agent', arguments: { handle: '@1' } })
+    expect(upward.isError).toBe(true)
+    expect(w.store.bySeq('p1', 1)?.outcome).toBe('reported')
+
+    const fromRoot = await root.callTool({ name: 'stop_agent', arguments: { handle: '@3' } })
+    expect(resultText(fromRoot)).toMatch(/Stopped @3/)
+    expect(w.store.bySeq('p1', 3)?.outcome).toBe('cancelled')
   })
 })

@@ -4,6 +4,7 @@ import {
   type Project,
   type Repo,
   type RemoveWorktreeOptions,
+  type TabConfig,
   type TaskPatch,
   type Worktree
 } from '@shared/types'
@@ -48,6 +49,12 @@ export interface CreateWorktreeInput {
   taskId?: string
   /** Start an agent in the new Worktree's first pane, optionally with a prompt. */
   agent?: AgentStart
+  /**
+   * More of that agent tab's config: a delegated child's view and delegation.
+   * In the config the tab is created with, because the tab's session starts
+   * as soon as it exists and reads both on its first start.
+   */
+  agentTab?: Pick<TabConfig, 'view' | 'delegation'>
 }
 
 /**
@@ -70,7 +77,7 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<Worktr
   }
   // Resolved before the checkout exists: an agent that can't be started
   // refuses the whole request instead of leaving an empty Worktree behind.
-  const agentConfig = input.agent ? agentTabConfig(repo.id, input.agent) : undefined
+  const agentConfig = input.agent ? { ...agentTabConfig(repo.id, input.agent), ...input.agentTab } : undefined
 
   const name = input.name?.trim() || task?.title
   // A branch that was asked for by name is used as asked. One nobody named is
