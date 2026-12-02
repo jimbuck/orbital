@@ -143,7 +143,7 @@ export function ToolDetail({ item, tabId }: { item: ToolItem; tabId: string }): 
           <div className="flex items-center gap-2 border-b border-line-2 px-2.5 py-1">
             <button
               type="button"
-              onClick={() => openFileRef(tabId, { path: item.edit!.path })}
+              onClick={() => void openFileRef(tabId, { path: item.edit!.path })}
               title="Open in editor"
               className={`min-w-0 truncate rounded font-mono text-[11px] text-text-3 hover:text-accent ${FOCUS}`}
             >

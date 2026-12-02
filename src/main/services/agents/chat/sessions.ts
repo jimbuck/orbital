@@ -6,10 +6,10 @@
  * toggle, file-reference checks).
  */
 import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
-import { app } from 'electron'
+import { isAbsolute, join, relative } from 'node:path'
+import { app, shell } from 'electron'
 import { IPC } from '@shared/contract'
-import type { AgentView, ChatViewSwitch, TurnItem } from '@shared/chat'
+import type { AgentView, ChatPathTarget, ChatViewSwitch, TurnItem } from '@shared/chat'
 import type { TabConfig, Tab, Worktree } from '@shared/types'
 import { runtime, tables } from '../../../runtime'
 import { activateFileTab, fileTabPath, findFileTab } from '../../../file-tabs'
@@ -35,6 +35,7 @@ import { getApiKey } from './api-keys'
 import { cachedAgentSetup, checkAgentSetup } from './setup'
 import { ARTIFACT_GUIDANCE, getOrbitalMcp, publishInstruction } from './orbital-mcp'
 import { transcriptToItems } from './transcript-history'
+import { opensSafely, resolveChatPath, samePathKey } from './file-refs'
 import { delegation, delegationStart, delegationToolsFor } from '../../../delegation'
 
 const sessions = new Map<string, ChatSessionService>()
@@ -386,40 +387,59 @@ async function loadHistory(tabId: string): Promise<TurnItem[] | null> {
 /* ---- file references ------------------------------------------------------ */
 
 const MAX_CHECK_PATHS = 500
-const LINE_SUFFIX = /(?::\d+){1,2}$/
+
+/** Per tab: the outside-the-checkouts files resolved for it, the only ones it may ask to open. */
+const resolvedExternal = new Map<string, Set<string>>()
 
 /**
- * Which of these paths exist, for linking file references in the chat. A
- * relative path is resolved against the tab's worktree and must stay inside it
- * or the project's other directories; an absolute one only has to exist.
- * Existence only: nothing is read.
+ * Where each file reference in a tab's chat points, for linking them and for
+ * opening one on a click (see ./file-refs). Existence only: nothing is read.
  */
-export async function checkChatPaths(tabId: string, paths: string[]): Promise<Record<string, boolean>> {
+export async function resolveChatPaths(tabId: string, paths: string[]): Promise<Record<string, ChatPathTarget | null>> {
   const tab = tables.tabs.get(tabId)
   const worktree = tab ? tables.worktrees.get(tab.worktreeId) : undefined
-  const out: Record<string, boolean> = {}
+  const out: Record<string, ChatPathTarget | null> = {}
   if (!worktree || !Array.isArray(paths)) return out
-  const roots = [worktree.path, ...agentAddDirs(roleOf(worktree), worktree)]
-  const inside = (p: string): boolean =>
-    roots.some((root) => {
-      const rel = relative(root, p)
-      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-    })
+  const cwd = sessions.get(tabId)?.snapshot().session.cwd
+  const deps = {
+    root: worktree.path,
+    cwd: cwd && cwd !== worktree.path ? cwd : undefined,
+    addDirs: agentAddDirs(roleOf(worktree), worktree),
+    worktrees: tables.worktrees.list().map((w) => ({ id: w.id, path: w.path })),
+    ownWorktreeId: worktree.id,
+    isFile: (abs: string) => stat(abs).then((st) => st.isFile(), () => false)
+  }
   const unique = [...new Set(paths.filter((p): p is string => typeof p === 'string'))].slice(0, MAX_CHECK_PATHS)
   await Promise.all(
     unique.map(async (raw) => {
-      out[raw] = false
-      const p = raw.trim().replace(LINE_SUFFIX, '')
-      if (!p || p.length > 1024 || p.includes('\0')) return
-      const abs = isAbsolute(p) ? p : resolve(worktree.path, p)
-      if (!isAbsolute(p) && !inside(abs)) return
-      out[raw] = await stat(abs).then(
-        () => true,
-        () => false
-      )
+      const target = await resolveChatPath(raw, deps)
+      out[raw] = target
+      if (target && 'external' in target) {
+        let set = resolvedExternal.get(tabId)
+        if (!set) resolvedExternal.set(tabId, (set = new Set()))
+        set.add(samePathKey(target.external))
+      }
     })
   )
   return out
+}
+
+/**
+ * Open a file outside Orbital's checkouts from a chat link. Only a path this
+ * tab's references resolved to is accepted, so the renderer cannot ask for an
+ * arbitrary file; and a file that would run something is shown in its folder
+ * rather than opened.
+ */
+export async function openChatExternalFile(tabId: string, path: string): Promise<void> {
+  if (typeof path !== 'string' || !resolvedExternal.get(tabId)?.has(samePathKey(path))) {
+    throw new Error('not a file this chat linked to')
+  }
+  if (!opensSafely(path)) {
+    shell.showItemInFolder(path)
+    return
+  }
+  const err = await shell.openPath(path)
+  if (err) throw new Error(err)
 }
 
 export { publishInstruction }

@@ -4,13 +4,17 @@
  *
  * Anything shaped like a path is only a CANDIDATE. `e.g.`, `Node.js` and
  * `v2.config` are shaped like paths too, so nothing is linked on shape alone:
- * candidates are sent to main in one batched `chatCheckPaths` call and only the
- * ones that exist become links. That is also why a wrong guess here costs a
- * little IPC and never a dead link.
+ * candidates are sent to main in one batched `chatResolvePaths` call and only the
+ * ones that resolve to a real file become links. That is also why a wrong
+ * guess here costs a little IPC and never a dead link. Main also says WHERE
+ * each one is (see main's chat/file-refs.ts), so a click opens exactly the
+ * file that was linked.
  *
  * Three parts: recognising candidates (pure), the batched existence check, and
  * rewriting rendered markdown in place.
  */
+
+import type { ChatPathTarget } from '@shared/chat'
 
 export interface FileRef {
   /** The path as written: relative to the session's cwd, or absolute. */
@@ -132,7 +136,8 @@ export function toWorktreePath(ref: string, cwd: string | undefined, worktreeRoo
 /* ---- Checking ------------------------------------------------------------ */
 
 interface Known {
-  exists: boolean
+  /** Where main resolved the path to; null when it is not a file. */
+  target: ChatPathTarget | null
   at: number
 }
 
@@ -145,11 +150,23 @@ const BATCH_MS = 30
 const known = new Map<string, Map<string, Known>>()
 const batches = new Map<string, { paths: Set<string>; waiters: (() => void)[]; timer: ReturnType<typeof setTimeout> }>()
 
-/** What is already known about a path, or undefined when main has to be asked. */
-export function knownPath(tabId: string, path: string, now: number = Date.now()): boolean | undefined {
+/** Where a path is already known to point: a target, null for "not a file", undefined when main has to be asked. */
+export function knownTarget(tabId: string, path: string, now: number = Date.now()): ChatPathTarget | null | undefined {
   const hit = known.get(tabId)?.get(path)
   if (!hit) return undefined
-  return now - hit.at < (hit.exists ? PRESENT_TTL_MS : MISSING_TTL_MS) ? hit.exists : undefined
+  return now - hit.at < (hit.target ? PRESENT_TTL_MS : MISSING_TTL_MS) ? hit.target : undefined
+}
+
+/** Whether a path is known to be a file, or undefined when main has to be asked. */
+export function knownPath(tabId: string, path: string, now: number = Date.now()): boolean | undefined {
+  const target = knownTarget(tabId, path, now)
+  return target === undefined ? undefined : target !== null
+}
+
+/** Forget a "not a file" answer, so the next check asks again: the agent may have written it since. */
+export function forgetMissing(tabId: string, path: string): void {
+  const map = known.get(tabId)
+  if (map?.get(path)?.target === null) map.delete(path)
 }
 
 /**
@@ -158,7 +175,7 @@ export function knownPath(tabId: string, path: string, now: number = Date.now())
  * (a long reply's blocks all rendering at once) go out as ONE request.
  */
 export function checkPaths(tabId: string, paths: readonly string[]): Promise<void> {
-  const unknown = paths.filter((p) => knownPath(tabId, p) === undefined)
+  const unknown = paths.filter((p) => knownTarget(tabId, p) === undefined)
   if (unknown.length === 0) return Promise.resolve()
   return new Promise((resolve) => {
     let batch = batches.get(tabId)
@@ -169,18 +186,18 @@ export function checkPaths(tabId: string, paths: readonly string[]): Promise<voi
         timer: setTimeout(() => {
           batches.delete(tabId)
           const asked = [...created.paths]
-          const done = (result: Record<string, boolean>): void => {
+          const done = (result: Record<string, ChatPathTarget | null>): void => {
             let map = known.get(tabId)
             if (!map) {
               map = new Map()
               known.set(tabId, map)
             }
             const at = Date.now()
-            for (const p of asked) map.set(p, { exists: result[p] === true, at })
+            for (const p of asked) map.set(p, { target: result[p] ?? null, at })
             for (const w of created.waiters) w()
           }
           // A failed check links nothing, and is asked again next time.
-          window.orbital.chatCheckPaths(tabId, asked).then(done, () => {
+          window.orbital.chatResolvePaths(tabId, asked).then(done, () => {
             for (const w of created.waiters) w()
           })
         }, BATCH_MS)

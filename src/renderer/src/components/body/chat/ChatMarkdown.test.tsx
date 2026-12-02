@@ -43,9 +43,12 @@ const splitPane = vi.fn(async () => ({ id: 'p2' }) as never)
 const openExternal = vi.fn(async () => undefined)
 const writeClipboard = vi.fn()
 const setActiveTab = vi.fn(async () => undefined)
-const chatCheckPaths = vi.fn(async (_tab: string, paths: string[]) =>
-  Object.fromEntries(paths.map((p) => [p, p.includes('status') || p.includes('store')]))
+const chatResolvePaths = vi.fn(async (_tab: string, paths: string[]) =>
+  Object.fromEntries(
+    paths.map((p) => [p, p.includes('status') || p.includes('store') ? { worktreeId: 'w1', path: p } : null])
+  )
 )
+const chatOpenExternalFile = vi.fn(async () => undefined)
 
 beforeEach(() => {
   __resetMarkdownCache()
@@ -60,7 +63,8 @@ beforeEach(() => {
     openExternal,
     writeClipboard,
     setActiveTab,
-    chatCheckPaths,
+    chatResolvePaths,
+    chatOpenExternalFile,
     readFileBase64: vi.fn(async () => 'AAAA')
   })
   useStore.setState({ worktrees: [worktree], activeWorktreeId: 'w1', settings: null } as never)
@@ -147,8 +151,8 @@ describe('links', () => {
     const { container } = render(<ChatMarkdown markdown={md} tabId={TAB} />)
     await waitFor(() => expect(container.querySelectorAll('a[data-file-ref]')).toHaveLength(2))
     // One batched check for the whole block.
-    expect(chatCheckPaths).toHaveBeenCalledTimes(1)
-    expect(chatCheckPaths.mock.calls[0][1].sort()).toEqual(['gone/missing.ts', 'src/main/status.ts', 'src/renderer/src/store.ts'])
+    expect(chatResolvePaths).toHaveBeenCalledTimes(1)
+    expect(chatResolvePaths.mock.calls[0][1].sort()).toEqual(['gone/missing.ts', 'src/main/status.ts', 'src/renderer/src/store.ts'])
 
     fireEvent.click(container.querySelector('a[data-file-ref="src/main/status.ts"]')!)
     // No tab shows the file yet: one is created on it, away from the chat's pane.
@@ -162,10 +166,37 @@ describe('links', () => {
     await waitFor(() => expect(useStore.getState().fileOpen).toMatchObject({ path: 'src/main/status.ts', line: 130 }))
   })
 
+  it('opens a file outside every checkout through main, which decides how', async () => {
+    chatResolvePaths.mockImplementationOnce(async (_tab: string, paths: string[]) =>
+      Object.fromEntries(paths.map((p) => [p, { external: 'D:\\notes\\plan.md' }]))
+    )
+    const { container } = render(<ChatMarkdown markdown={'Wrote `D:/notes/plan.md`.'} tabId={TAB} />)
+    await waitFor(() => expect(container.querySelector('a[data-file-ref]')).not.toBeNull())
+    fireEvent.click(container.querySelector('a[data-file-ref]')!)
+    await waitFor(() => expect(chatOpenExternalFile).toHaveBeenCalledWith(TAB, 'D:\\notes\\plan.md'))
+    expect(createTab).not.toHaveBeenCalled()
+  })
+
+  it('asks again on each click of a link to a missing file, since the agent may have just written it', async () => {
+    const { container } = render(<ChatMarkdown markdown={'See [the plan](docs/new-plan.md).'} tabId={TAB} />)
+    chatResolvePaths.mockImplementationOnce(async (_tab: string, paths: string[]) => Object.fromEntries(paths.map((p) => [p, null])))
+    fireEvent.click(container.querySelector('a')!)
+    await waitFor(() => expect(chatResolvePaths).toHaveBeenCalledTimes(1))
+    expect(createTab).not.toHaveBeenCalled()
+    // Written since: the next click finds it, from the top of the checkout.
+    chatResolvePaths.mockImplementationOnce(async (_tab: string, paths: string[]) =>
+      Object.fromEntries(paths.map((p) => [p, { worktreeId: 'w1', path: 'docs/new-plan.md' }]))
+    )
+    fireEvent.click(container.querySelector('a')!)
+    await waitFor(() =>
+      expect(createTab).toHaveBeenCalledWith('w1', 'p2', 'file', { filePath: 'docs/new-plan.md', diffStaged: false, preview: true })
+    )
+  })
+
   it('does not look for file references in a block that is still streaming', async () => {
     render(<ChatMarkdown markdown={'See src/main/sta'} tabId={TAB} streaming />)
     await new Promise((r) => setTimeout(r, 60))
-    expect(chatCheckPaths).not.toHaveBeenCalled()
+    expect(chatResolvePaths).not.toHaveBeenCalled()
   })
 
   it('copies a code block', () => {

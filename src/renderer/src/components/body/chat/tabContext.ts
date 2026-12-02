@@ -2,7 +2,7 @@ import { useStore } from '@renderer/store'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { openFile, openTab } from '@renderer/lib/openTab'
 import { chatState } from '@renderer/lib/chatStore'
-import { toWorktreePath, type FileRef } from './fileRefs'
+import { checkPaths, forgetMissing, knownTarget, toWorktreePath, type FileRef } from './fileRefs'
 
 /**
  * Where a chat tab lives, and the two things a conversation opens: a URL and a
@@ -38,13 +38,28 @@ export function worktreePathFor(tabId: string, path: string): string | null {
   return toWorktreePath(path, chatState(tabId)?.session.cwd, place.root)
 }
 
-/** Open a file reference in a file tab beside the chat. False when it cannot be opened from here. */
-export function openFileRef(tabId: string, ref: FileRef): boolean {
+/**
+ * Open a file reference from the chat. Main resolves where it points (the top
+ * of this checkout first, then the session's directory, the project's other
+ * repos, or any checkout an absolute path lands in), and the file opens there:
+ * in a file tab beside the chat, in a tab of the checkout that holds it, or,
+ * for a file outside every checkout, in its default app. False when it is not
+ * a file Orbital can find.
+ */
+export async function openFileRef(tabId: string, ref: FileRef): Promise<boolean> {
   const place = locateTab(tabId)
   if (!place) return false
-  const path = toWorktreePath(ref.path, chatState(tabId)?.session.cwd, place.root)
-  if (!path) return false
-  void openFile(place.worktreeId, path, { line: ref.line, avoidPaneId: place.paneId })
+  // A click is a fresh question for a path last seen missing: the agent may have just written it.
+  forgetMissing(tabId, ref.path)
+  await checkPaths(tabId, [ref.path])
+  const target = knownTarget(tabId, ref.path)
+  if (!target) return false
+  if ('external' in target) {
+    fireAndForget(window.orbital.chatOpenExternalFile(tabId, target.external))
+    return true
+  }
+  const here = target.worktreeId === place.worktreeId
+  void openFile(target.worktreeId, target.path, { line: ref.line, avoidPaneId: here ? place.paneId : undefined })
   return true
 }
 

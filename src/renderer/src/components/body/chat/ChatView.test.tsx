@@ -133,7 +133,7 @@ beforeEach(() => {
     chatSetModel,
     chatSetPermissionMode,
     chatSetView,
-    chatCheckPaths: vi.fn(async () => ({})),
+    chatResolvePaths: vi.fn(async () => ({})),
     agentSetupCheck,
     onAgentSetupStatus: () => () => {},
     searchFiles,

@@ -60,6 +60,7 @@ import type {
   ChatAnswer,
   ChatEventEnvelope,
   ChatInput,
+  ChatPathTarget,
   ChatSnapshot,
   ChatViewSwitch,
   PermissionMode
@@ -370,8 +371,19 @@ export const contract = {
    * interrupts first.
    */
   chatSetView: invoke<(tabId: string, view: AgentView, force?: boolean) => Promise<ChatViewSwitch>>(),
-  /** Which of these worktree-relative or absolute paths exist (file-reference linking). */
-  chatCheckPaths: invoke<(tabId: string, paths: string[]) => Promise<Record<string, boolean>>>(),
+  /**
+   * Where each file reference in a reply points (file-reference linking):
+   * a file in one of Orbital's checkouts, a file outside them, or null when
+   * it is not a file at all. Relative references start from the top of the
+   * tab's checkout, then its working directory, then the project's other repos.
+   */
+  chatResolvePaths: invoke<(tabId: string, paths: string[]) => Promise<Record<string, ChatPathTarget | null>>>(),
+  /**
+   * Open a file outside every checkout that `chatResolvePaths` resolved for
+   * this tab, and only such a file: its default app, or its folder when it is
+   * a kind that would run something.
+   */
+  chatOpenExternalFile: invoke<(tabId: string, path: string) => Promise<void>>(),
   /** Ask the session to publish an artifact to claude.ai through Claude Code's own tooling. */
   chatPublishArtifact: invoke<(tabId: string, artifactId: string) => Promise<void>>(),
   /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */

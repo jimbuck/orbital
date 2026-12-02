@@ -269,6 +269,12 @@ export interface ChatSnapshot {
  */
 export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update'
 
+/**
+ * Where a file reference in a reply points: a file in one of Orbital's
+ * checkouts (opened in a file tab there), or a file outside all of them.
+ */
+export type ChatPathTarget = { worktreeId: string; path: string } | { external: string }
+
 export interface ChatInput {
   text: string
   images?: ChatImage[]

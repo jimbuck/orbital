@@ -97,7 +97,7 @@ beforeEach(() => {
   bridge = {
     setActiveTab: vi.fn(async () => undefined),
     setRailFolderCollapsed: vi.fn(async () => undefined),
-    chatCheckPaths: vi.fn(async () => ({})),
+    chatResolvePaths: vi.fn(async () => ({})),
     delegationMergedWorktrees: vi.fn(async () => [] as MergedChildWorktree[]),
     removeDelegationWorktrees: vi.fn(async () => ({ removed: [], failed: [] }))
   }

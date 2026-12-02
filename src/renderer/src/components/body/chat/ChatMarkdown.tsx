@@ -59,7 +59,7 @@ export function ChatMarkdown(props: { markdown: string; tabId: string; streaming
     // Never let a link navigate the app's own window.
     e.preventDefault()
     if (link.dataset.fileRef) {
-      openFileRef(tabId, {
+      void openFileRef(tabId, {
         path: link.dataset.fileRef,
         line: link.dataset.line ? Number(link.dataset.line) : undefined,
         col: link.dataset.col ? Number(link.dataset.col) : undefined
@@ -80,7 +80,7 @@ export function ChatMarkdown(props: { markdown: string; tabId: string; streaming
         // A stray % — use it as written.
       }
       const ref = parseFileRef(path)
-      if (ref) openFileRef(tabId, ref)
+      if (ref) void openFileRef(tabId, ref)
     }
   }
 
@@ -133,8 +133,8 @@ async function linkFiles(el: HTMLElement, tabId: string, alive: () => boolean): 
   if (candidates.length === 0) return
   await checkPaths(tabId, candidates)
   if (!alive()) return
-  // Only what the editor can actually open becomes a link.
-  applyFileRefs(el, (path) => knownPath(tabId, path) === true && worktreePathFor(tabId, path) !== null)
+  // Only what main resolved to a real file becomes a link, in this checkout or not.
+  applyFileRefs(el, (path) => knownPath(tabId, path) === true)
 }
 
 const Block = memo(function Block({

@@ -75,7 +75,7 @@ let setActiveTab: ReturnType<typeof vi.fn>
 beforeEach(() => {
   __resetMarkdownCache()
   setActiveTab = vi.fn(async () => undefined)
-  vi.stubGlobal('orbital', { setActiveTab, chatCheckPaths: vi.fn(async () => ({})), setRailFolderCollapsed: vi.fn(async () => undefined) })
+  vi.stubGlobal('orbital', { setActiveTab, chatResolvePaths: vi.fn(async () => ({})), setRailFolderCollapsed: vi.fn(async () => undefined) })
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
   act(() => {
     useStore.setState({

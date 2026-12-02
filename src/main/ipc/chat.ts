@@ -1,8 +1,9 @@
 import { IPC } from '@shared/contract'
 import {
   chatSession,
-  checkChatPaths,
+  openChatExternalFile,
   publishInstruction,
+  resolveChatPaths,
   setAgentView
 } from '../services/agents/chat/sessions'
 import { handle } from './handle'
@@ -20,7 +21,8 @@ export function register(): void {
   handle(IPC.chatSetModel, (_e, tabId, model) => chatSession(tabId).setModel(model))
   handle(IPC.chatSetPermissionMode, (_e, tabId, mode) => chatSession(tabId).setPermissionMode(mode))
   handle(IPC.chatSetView, (_e, tabId, view, force) => setAgentView(tabId, view, force === true))
-  handle(IPC.chatCheckPaths, (_e, tabId, paths) => checkChatPaths(tabId, paths))
+  handle(IPC.chatResolvePaths, (_e, tabId, paths) => resolveChatPaths(tabId, paths))
+  handle(IPC.chatOpenExternalFile, (_e, tabId, path) => openChatExternalFile(tabId, path))
   handle(IPC.chatPublishArtifact, (_e, tabId, artifactId) =>
     chatSession(tabId).publishArtifact(artifactId, publishInstruction)
   )

@@ -78,13 +78,15 @@ describe('toWorktreePath', () => {
 })
 
 describe('checkPaths', () => {
-  const chatCheckPaths = vi.fn(async (_tab: string, paths: string[]) => Object.fromEntries(paths.map((p) => [p, p.startsWith('src/')])))
+  const chatResolvePaths = vi.fn(async (_tab: string, paths: string[]) =>
+    Object.fromEntries(paths.map((p) => [p, p.startsWith('src/') ? { worktreeId: 'w', path: p } : null]))
+  )
 
   beforeEach(() => {
     vi.useFakeTimers()
     __resetFileRefs()
-    chatCheckPaths.mockClear()
-    vi.stubGlobal('orbital', { chatCheckPaths })
+    chatResolvePaths.mockClear()
+    vi.stubGlobal('orbital', { chatResolvePaths })
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -94,16 +96,16 @@ describe('checkPaths', () => {
   it('sends the candidates of several callers as one request, and remembers the answers', async () => {
     const a = checkPaths('t', ['src/a.ts', 'nope.md'])
     const b = checkPaths('t', ['src/a.ts', 'src/b.ts'])
-    expect(chatCheckPaths).not.toHaveBeenCalled()
+    expect(chatResolvePaths).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(40)
     await Promise.all([a, b])
-    expect(chatCheckPaths).toHaveBeenCalledTimes(1)
-    expect(chatCheckPaths.mock.calls[0][1].sort()).toEqual(['nope.md', 'src/a.ts', 'src/b.ts'])
+    expect(chatResolvePaths).toHaveBeenCalledTimes(1)
+    expect(chatResolvePaths.mock.calls[0][1].sort()).toEqual(['nope.md', 'src/a.ts', 'src/b.ts'])
     expect(knownPath('t', 'src/a.ts')).toBe(true)
     expect(knownPath('t', 'nope.md')).toBe(false)
 
     await checkPaths('t', ['src/a.ts', 'nope.md'])
-    expect(chatCheckPaths).toHaveBeenCalledTimes(1)
+    expect(chatResolvePaths).toHaveBeenCalledTimes(1)
   })
 
   it('asks again about a missing file after a while, since the agent may have just written it', async () => {
@@ -115,7 +117,7 @@ describe('checkPaths', () => {
   })
 
   it('links nothing when the check fails, and does not remember the failure', async () => {
-    chatCheckPaths.mockRejectedValueOnce(new Error('ipc'))
+    chatResolvePaths.mockRejectedValueOnce(new Error('ipc'))
     const p = checkPaths('t', ['src/a.ts'])
     await vi.advanceTimersByTimeAsync(40)
     await p
