@@ -629,6 +629,30 @@ export interface DelegationsState {
   inbox: Record<string, number>
 }
 
+/**
+ * A finished tree's child worktree that can go (docs/agent-delegation-plan.md
+ * §9): its branch is merged and it has no uncommitted changes, so removing the
+ * checkout loses nothing. The branch itself is kept either way.
+ */
+export interface MergedChildWorktree {
+  worktreeId: string
+  name: string
+  repo: string | null
+  branch: string
+  path: string
+  /** The branch it is merged into: the root's, or its repo's root checkout's. */
+  mergedInto: string
+  /** The delegations whose child ran in it, as `@seq`. */
+  handles: string[]
+}
+
+/** What removeDelegationWorktrees did, per worktree. */
+export interface DelegationWorktreesRemoved {
+  removed: string[]
+  /** Refused or failed, with why (no longer merged, changes appeared, git said no). */
+  failed: { worktreeId: string; error: string }[]
+}
+
 /** `up` goes child to parent (a report), `down` parent to child (a steer or an answer). */
 export type DelegationDirection = 'up' | 'down'
 export type DelegationMessageKind = 'done' | 'blocked' | 'failed' | 'progress' | 'steer' | 'answer'

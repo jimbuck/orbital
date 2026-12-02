@@ -3,7 +3,7 @@
  * session (T3 Code's pattern, PROPOSAL.md "Artifacts inline or to the side"),
  * giving the agent `show_artifact` and `open_file`, and the delegation tools
  * (`delegate`, `list_agents`, `agent_status`, `message_agent`, `report`,
- * `stop_agent`) when the tab is given them. This file is transport only:
+ * `stop_agent`, `remove_worktree`) when the tab is given them. This file is transport only:
  * what the tools do is injected per tab (see main/delegation), bound to the
  * tab the token names.
  *
@@ -67,6 +67,7 @@ export interface DelegationTools {
   report(args: { kind: 'done' | 'blocked' | 'progress'; text: string }): string | Promise<string>
   stopAgent(args: { handle: string }): Promise<string>
   messageAgent(args: { handle: string; text: string; approve?: boolean }): Promise<string>
+  removeWorktree(args: { handle: string; force?: boolean }): Promise<string>
 }
 
 export interface OrbitalMcp {
@@ -384,6 +385,20 @@ function registerDelegationTools(server: McpServerLike, tabId: string, tools: De
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
     },
     (args) => call(tabId, 'message_agent', () => tools.messageAgent(args))
+  )
+  server.registerTool(
+    'remove_worktree',
+    {
+      title: "Remove an agent's worktree",
+      description:
+        "Remove the worktree an agent under you ran in, once you have merged or no longer need its work: stops the agent if it is still running, then deletes the checkout. Its branch is kept. Refused for a root checkout, your own worktree, or one holding agents not under you; and, unless force, when it has uncommitted changes.",
+      inputSchema: {
+        handle: HANDLE,
+        force: z.boolean().optional().describe('Discard uncommitted changes in it. Default: refuse when there are any.')
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
+    },
+    (args) => call(tabId, 'remove_worktree', () => tools.removeWorktree(args))
   )
   if (tools.canReport) {
     server.registerTool(

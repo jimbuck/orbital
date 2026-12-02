@@ -1390,6 +1390,21 @@ async function log(repoPath: string, skip: number, limit: number): Promise<GitLo
   return { commits: all.slice(0, n), hasMore: all.length > n }
 }
 
+/**
+ * Whether `ref` is merged into `into`: its tip is an ancestor of (or the same
+ * commit as) `into`'s. Throws when git can't answer (a ref that doesn't
+ * exist), so a caller never mistakes "unknown" for "merged".
+ */
+async function isAncestor(repoPath: string, ref: string, into: string): Promise<boolean> {
+  checkRefArg(ref)
+  checkRefArg(into)
+  const r = await capture(repoPath, ['merge-base', '--is-ancestor', ref, into])
+  // 0: it is; 1: it isn't; anything else is git failing to tell.
+  if (r.code === 0) return true
+  if (r.code === 1) return false
+  throw new Error(r.stderr.trim() || `git merge-base --is-ancestor ${ref} ${into} failed`)
+}
+
 /** `[fullHash, ...parentHashes]` for a commit (also resolves an abbreviated hash). */
 async function commitParents(repoPath: string, hash: string): Promise<string[]> {
   const line = await run(repoPath, ['rev-list', '--parents', '-n', '1', checkHash(hash), '--'])
@@ -1533,6 +1548,7 @@ export const git = {
   log,
   commitDetail,
   commitDiff,
+  isAncestor,
   fileTree,
   filePaths,
   captureCancellable,

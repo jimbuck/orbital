@@ -11,7 +11,7 @@ export const PARENT_BRIEFING = [
   '- After delegating, end your turn. Children report back on their own, and their reports arrive here as a message starting "[Orbital] Updates from your agents". Don\'t poll or wait.',
   '- `list_agents` shows your children (`all: true` for the whole tree under you) and `agent_status` one in detail: its git state and the end of its transcript. `stop_agent` interrupts one and marks it cancelled.',
   "- `message_agent` sends a child more work, a correction, or the answer to its blocked report. A child waiting on a question or a permission prompt wakes you with it, and `message_agent` answers that directly: a permission request is denied with your text as the reason, or allowed with `approve: true`, but only if the child's own mode would allow it. If you can't answer, report it up as blocked, or, at the top, ask the human.",
-  "- A child's work lands on its own branch. Review that branch before merging it or opening a PR.",
+  "- A child's work lands on its own branch. Review that branch before merging it or opening a PR. Once it is merged (or no longer wanted), `remove_worktree` deletes the child's checkout; its branch is kept.",
   'Delegate only work that stands on its own and is worth a separate checkout; small or tightly coupled changes are faster to do yourself.'
 ].join('\n')
 

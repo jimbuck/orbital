@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { ChatAnswer, ChatCapabilities, ChatEvent, ChatInput, ChatRequest, PermissionMode, PermissionRequest } from '@shared/chat'
-import type { ChildrenOnClose, DelegationSettings, TabDelegation } from '@shared/types'
+import type { ChildrenOnClose, DelegationSettings, TabDelegation, WorktreeKind } from '@shared/types'
 import type { AgentDriver, ChatStartOptions } from '../services/agents/chat/driver'
 import { memoryChatEventStore } from '../services/agents/chat/event-log'
 import { ChatSessionService } from '../services/agents/chat/session-service'
@@ -14,7 +14,8 @@ import {
   parseHandle,
   requestText,
   type DelegationDeps,
-  type TabFacts
+  type TabFacts,
+  type WorktreeFacts
 } from './service'
 
 /**
@@ -78,7 +79,7 @@ const LIMITS: DelegationSettings = {
   childPermissionMode: 'auto'
 }
 
-function world(limits: Partial<DelegationSettings> = {}) {
+function world(limits: Partial<DelegationSettings> = {}, extra: Partial<DelegationDeps> = {}) {
   const store = memoryDelegationStore()
   const tabs = new Map<string, TabFacts & { view: 'chat' | 'terminal'; provider?: string; mode?: PermissionMode }>()
   const drivers = new Map<string, Driver>()
@@ -156,7 +157,8 @@ function world(limits: Partial<DelegationSettings> = {}) {
         void session(id)!.send({ text: args.brief, origin: 'delegation-brief' })
         return { tabId: id, worktree: tab.worktree, repo: tab.repo, branch: tab.branch, path: tab.path }
       }
-    }
+    },
+    ...extra
   }
   let service = new DelegationService(deps)
 
@@ -741,5 +743,149 @@ describe('wake-cap reset', () => {
     expect(w.driver(a).sent.at(-1)).toMatchObject({ origin: 'agent-update', text: expect.stringContaining('G done') })
     expect(w.store.rootWakes('root')).toBe(1)
     expect(w.store.bySeq('p1', 2)!.autoWakes).toBe(0)
+  })
+})
+
+/**
+ * Worktrees over the test world: each tab sits in its `worktree` (a name that
+ * doubles as the id), the root's is a root checkout, and removing one closes
+ * its tabs the way releaseWorktreeRuntime does. Git is stubbed: `dirty` paths
+ * have changes, `merged` holds `branch->into` pairs.
+ */
+function withWorktrees() {
+  const kinds = new Map<string, WorktreeKind>([['wt-root', 'root']])
+  const repos = new Map<string, string>()
+  const dirty = new Set<string>()
+  const merged = new Set<string>()
+  const removed: { id: string; force: boolean }[] = []
+  const worktreeOf = (tabId: string): WorktreeFacts | undefined => {
+    const t = w.tabs.get(tabId)
+    if (!t) return undefined
+    return {
+      id: t.worktree,
+      kind: kinds.get(t.worktree) ?? 'linked',
+      name: t.worktree,
+      path: `C:/wt/${t.worktree}`,
+      branch: t.worktree === 'wt-root' ? 'b-root' : `b-${t.worktree}`,
+      repoId: repos.get(t.worktree) ?? 'r1',
+      repo: 'api',
+      repoBranch: 'main',
+      agentTabIds: [...w.tabs.values()].filter((x) => x.worktree === t.worktree).map((x) => x.tabId)
+    }
+  }
+  // Its closures only run once `w` exists.
+  const w = world(
+    {},
+    {
+      worktreeOf,
+      removeWorktree: async (id, { force }) => {
+        if (!force && dirty.has(`C:/wt/${id}`)) throw new Error('The worktree has uncommitted changes.')
+        removed.push({ id, force })
+        for (const t of [...w.tabs.values()]) if (t.worktree === id) w.closeTab(t.tabId)
+      },
+      isClean: async (path) => !dirty.has(path),
+      isMerged: async (_path, branch, into) => merged.has(`${branch}->${into}`)
+    }
+  )
+  return Object.assign(w, { kinds, repos, dirty, merged, removed })
+}
+
+describe('remove_worktree', () => {
+  it("stops a running child, cancels its delegation, and removes its worktree without a 'was closed' report", async () => {
+    const w = withWorktrees()
+    const child = w.childOf(await w.service.delegate('root', { brief: 'do it' }))
+    await flush()
+    expect(w.tabs.get(child)?.status).toBe('working')
+    const reply = await w.service.removeWorktree('root', { handle: '@1' })
+    expect(reply).toBe('Removed worktree wt-c1 (@1). Its branch b-wt-c1 is kept.')
+    expect(w.removed).toEqual([{ id: 'wt-c1', force: false }])
+    expect(w.store.bySeq('p1', 1)?.outcome).toBe('cancelled')
+    expect(w.store.messages(w.store.bySeq('p1', 1)!.id)).toEqual([])
+    expect(w.tabs.has(child)).toBe(false)
+  })
+
+  it('keeps the outcome of a child that already reported', async () => {
+    const w = withWorktrees()
+    const child = w.childOf(await w.service.delegate('root', { brief: 'do it' }))
+    await flush()
+    w.driver(child).finish('done', 'Merged-ready on b-wt-c1.')
+    await flush()
+    await w.service.removeWorktree('root', { handle: '@1' })
+    expect(w.store.bySeq('p1', 1)).toMatchObject({ outcome: 'reported', result: 'Merged-ready on b-wt-c1.' })
+  })
+
+  it("refuses outside the caller's subtree, root checkouts, its own worktree, others' agents, and closed tabs", async () => {
+    const w = withWorktrees()
+    const c1 = w.childOf(await w.service.delegate('root', { brief: 'one' }))
+    const c2 = w.childOf(await w.service.delegate('root', { brief: 'two' }))
+    const g = w.childOf(await w.service.delegate(c1, { brief: 'three' }))
+    await flush()
+    // A sibling's child is not under c2; nor is anything above the caller.
+    await expect(w.service.removeWorktree(c2, { handle: '@3' })).rejects.toThrow(/No agent @3 under you/)
+    await expect(w.service.removeWorktree(c1, { handle: '@1' })).rejects.toThrow(/No agent @1 under you/)
+    // @3 started in its parent's own worktree.
+    w.tabs.get(g)!.worktree = w.tabs.get(c1)!.worktree
+    await expect(w.service.removeWorktree(c1, { handle: '@3' })).rejects.toThrow(/wt-c1 is your own worktree/)
+    // @2 started in the root checkout.
+    w.tabs.get(c2)!.worktree = 'wt-root'
+    await expect(w.service.removeWorktree('root', { handle: '@2' })).rejects.toThrow(/root checkout, which is never removed/)
+    // The human's own agent shares @1's worktree.
+    w.addTab('human').worktree = 'wt-c1'
+    await expect(w.service.removeWorktree('root', { handle: '@1' })).rejects.toThrow(/an agent not under you/)
+    w.tabs.delete('human')
+    w.closeTab(g)
+    await expect(w.service.removeWorktree(c1, { handle: '@3' })).rejects.toThrow(/tab is closed/)
+    expect(w.removed).toEqual([])
+    expect(w.store.list('p1').map((d) => d.outcome)).toEqual([null, null, 'cancelled'])
+  })
+
+  it('refuses uncommitted changes before stopping anything, unless forced', async () => {
+    const w = withWorktrees()
+    const child = w.childOf(await w.service.delegate('root', { brief: 'do it' }))
+    await flush()
+    w.dirty.add('C:/wt/wt-c1')
+    await expect(w.service.removeWorktree('root', { handle: '@1' })).rejects.toThrow(/uncommitted changes.*force: true/)
+    expect(w.store.bySeq('p1', 1)?.outcome).toBeNull()
+    expect(w.tabs.get(child)?.status).toBe('working')
+    await w.service.removeWorktree('root', { handle: '@1', force: true })
+    expect(w.removed).toEqual([{ id: 'wt-c1', force: true }])
+  })
+})
+
+describe('merged child worktrees', () => {
+  it("offers a finished tree's clean, merged, idle child worktrees, and removes only those", async () => {
+    const w = withWorktrees()
+    const kids: string[] = []
+    for (const brief of ['merged', 'dirty', 'still open', 'unmerged', 'other repo', 'shared']) {
+      kids.push(w.childOf(await w.service.delegate('root', { brief })))
+    }
+    await flush()
+    for (const [i, kid] of kids.entries()) if (i !== 2) w.driver(kid).finish('done', `done ${i}`)
+    await flush()
+    w.merged.add('b-wt-c1->b-root')
+    w.merged.add('b-wt-c2->b-root')
+    w.dirty.add('C:/wt/wt-c2')
+    w.merged.add('b-wt-c3->b-root')
+    // Another repo's child is measured against that repo's root checkout branch.
+    w.repos.set('wt-c5', 'r2')
+    w.merged.add('b-wt-c5->main')
+    w.merged.add('b-wt-c6->b-root')
+    w.addTab('human').worktree = 'wt-c6'
+
+    const offered = await w.service.mergedChildWorktrees('root')
+    expect(offered).toEqual([
+      { worktreeId: 'wt-c1', name: 'wt-c1', repo: 'api', branch: 'b-wt-c1', path: 'C:/wt/wt-c1', mergedInto: 'b-root', handles: ['@1'] },
+      { worktreeId: 'wt-c5', name: 'wt-c5', repo: 'api', branch: 'b-wt-c5', path: 'C:/wt/wt-c5', mergedInto: 'main', handles: ['@5'] }
+    ])
+    // Only a root's own tree: a child asks about nothing.
+    expect(await w.service.mergedChildWorktrees(kids[0])).toEqual([])
+
+    const result = await w.service.removeMergedChildWorktrees('root', ['wt-c1', 'wt-c2'])
+    expect(result).toEqual({
+      removed: ['wt-c1'],
+      failed: [{ worktreeId: 'wt-c2', error: expect.stringMatching(/no longer a merged, clean, finished child worktree/) }]
+    })
+    expect(w.removed).toEqual([{ id: 'wt-c1', force: false }])
+    expect(w.store.bySeq('p1', 1)?.outcome).toBe('reported')
   })
 })

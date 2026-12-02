@@ -10,6 +10,7 @@ import type {
   CodexInstructionsPlan,
   CodexInstructionsStatus,
   CreateWorktreeOptions,
+  DelegationWorktreesRemoved,
   FileDiff,
   FileNode,
   FileSearchHit,
@@ -17,6 +18,7 @@ import type {
   GitCommitDetail,
   GitLogPage,
   GitStatus,
+  MergedChildWorktree,
   Pane,
   Project,
   ProfileDirInfo,
@@ -263,6 +265,20 @@ export const contract = {
    * its copies. Resolves with the checkout-relative paths that were copied.
    */
   syncWorktreeEnv: invoke<(worktreeId: string) => Promise<{ copied: string[] }>>(),
+  /**
+   * A root agent's child worktrees that can be removed without losing
+   * anything (docs/agent-delegation-plan.md §9): every agent in one is a
+   * finished, idle child of that root's tree, it has no uncommitted changes,
+   * and its branch is merged into the root's branch or its repo's root
+   * checkout branch. It runs git, so ask when offering the cleanup, not per render.
+   */
+  delegationMergedWorktrees: invoke<(rootTabId: string) => Promise<MergedChildWorktree[]>>(),
+  /**
+   * Remove some of those (the checkouts; branches are kept). Each id is
+   * checked again first, so one that changed since it was offered is refused
+   * and listed under `failed` with why.
+   */
+  removeDelegationWorktrees: invoke<(rootTabId: string, worktreeIds: string[]) => Promise<DelegationWorktreesRemoved>>(),
   /** Force-reset a Worktree's terminals (and its aggregate) to idle when the status is out of sync. */
   clearWorktreeStatus: invoke<(worktreeId: string) => Promise<void>>(),
   /** Branches of a repo + what HEAD points at (for the New Worktree base-ref picker). */

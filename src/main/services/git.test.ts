@@ -833,6 +833,23 @@ describe('git.log', () => {
   })
 })
 
+describe('git.isAncestor', () => {
+  it('says whether a branch is merged into another, and throws when git cannot tell', async () => {
+    gitInit()
+    gitOut('branch', 'feat')
+    gitOut('checkout', '-q', 'feat')
+    commitExisting('export const a = 2\n', 'on feat')
+    const base = gitOut('rev-parse', '--abbrev-ref', '@{-1}').trim()
+    expect(await git.isAncestor(repo, base, 'feat')).toBe(true)
+    expect(await git.isAncestor(repo, 'feat', base)).toBe(false)
+    gitOut('checkout', '-q', base)
+    gitOut('merge', '-q', '--ff-only', 'feat')
+    expect(await git.isAncestor(repo, 'feat', base)).toBe(true)
+    await expect(git.isAncestor(repo, 'no-such-branch', base)).rejects.toThrow()
+    await expect(git.isAncestor(repo, '--all', base)).rejects.toThrow(/not a valid ref/)
+  })
+})
+
 describe('git.commitDetail', () => {
   it('returns the full message and the changed files with states and counts', async () => {
     gitInit()

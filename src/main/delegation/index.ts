@@ -25,7 +25,8 @@ import {
   childPermissionMode,
   handleOf,
   type DelegateArgs,
-  type TabFacts
+  type TabFacts,
+  type WorktreeFacts
 } from './service'
 
 let service: DelegationService | null = null
@@ -44,6 +45,14 @@ export function delegation(): DelegationService {
     },
     prepareChild,
     gitSummary,
+    worktreeOf,
+    removeWorktree: async (worktreeId, { force }) => {
+      const { removeWorktree } = await import('../worktree-lifecycle')
+      // The checkout goes too, as the rail's "delete" does; the branch stays.
+      await removeWorktree(worktreeId, { removeWorktree: true, force })
+    },
+    isClean: async (path) => (await git.status(path)).clean,
+    isMerged: (path, branch, into) => git.isAncestor(path, branch, into),
     changed: () => runtime.broadcastState()
   })
   return service
@@ -59,7 +68,27 @@ export function delegationToolsFor(tab: Pick<Tab, 'id' | 'config'>): DelegationT
     agentStatus: (args) => d.agentStatus(tab.id, args),
     report: (args) => d.report(tab.id, args),
     stopAgent: (args) => d.stopAgent(tab.id, args),
-    messageAgent: (args) => d.messageAgent(tab.id, args)
+    messageAgent: (args) => d.messageAgent(tab.id, args),
+    removeWorktree: (args) => d.removeWorktree(tab.id, args)
+  }
+}
+
+/** The worktree a tab is in, with the agent tabs in it (DelegationDeps.worktreeOf). */
+function worktreeOf(tabId: string): WorktreeFacts | undefined {
+  const tab = tables.tabs.get(tabId)
+  const wt = tab ? tables.worktrees.get(tab.worktreeId) : undefined
+  if (!wt) return undefined
+  const root = wt.repoId ? tables.worktrees.list().find((w) => w.repoId === wt.repoId && w.kind === 'root') : undefined
+  return {
+    id: wt.id,
+    kind: wt.kind,
+    name: wt.name,
+    path: wt.path,
+    branch: wt.branch,
+    repoId: wt.repoId,
+    repo: wt.repoId ? (tables.repos.get(wt.repoId)?.name ?? null) : null,
+    repoBranch: root?.branch ?? null,
+    agentTabIds: wt.panes.flatMap((p) => p.tabs).filter((t) => t.type === 'agent').map((t) => t.id)
   }
 }
 

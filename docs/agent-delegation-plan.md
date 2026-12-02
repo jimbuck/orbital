@@ -1,6 +1,6 @@
 # Agent delegation: parents, children, and one conversation to talk to
 
-Status: phases 1 and 2 built; phase 3 (UI) next.
+Status: phases 1 and 2 built, and the main-process half of phase 4 (`remove_worktree`, `orbital worktree remove`, the merged-children query); phase 3 (UI) next.
 
 ## The goal
 

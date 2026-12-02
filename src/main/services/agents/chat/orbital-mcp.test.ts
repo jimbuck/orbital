@@ -231,6 +231,7 @@ describe('orbital MCP delegation tools', () => {
       return t
     }
     let n = 0
+    const removed: string[] = []
     const service = new DelegationService({
       store,
       settings: () => ({ maxDepth: 3, maxChildrenPerRoot: 6, maxWakesPerDelegation: 5, maxWakesPerRoot: 30, childPermissionMode: 'auto' }),
@@ -239,7 +240,18 @@ describe('orbital MCP delegation tools', () => {
       prepareChild: async () => async (link) => {
         const t = add(`c${++n}`, link)
         return { tabId: t.tabId, worktree: t.worktree, repo: t.repo, branch: t.branch, path: t.path }
-      }
+      },
+      // One worktree per tab, the root's a root checkout.
+      worktreeOf: (id) => {
+        const t = tabs.get(id)
+        return t
+          ? { id: t.worktree, kind: id === 'root' ? 'root' : 'linked', name: t.worktree, path: t.path, branch: t.branch, repoId: 'r1', repo: 'api', repoBranch: 'main', agentTabIds: [id] }
+          : undefined
+      },
+      removeWorktree: async (id) => {
+        removed.push(id)
+      },
+      isClean: async () => true
     })
     add('root')
     const tools = (tabId: string): DelegationTools => ({
@@ -249,10 +261,11 @@ describe('orbital MCP delegation tools', () => {
       agentStatus: (a) => service.agentStatus(tabId, a),
       report: (a) => service.report(tabId, a),
       stopAgent: (a) => service.stopAgent(tabId, a),
-      messageAgent: (a) => service.messageAgent(tabId, a)
+      messageAgent: (a) => service.messageAgent(tabId, a),
+      removeWorktree: (a) => service.removeWorktree(tabId, a)
     })
     const clientFor = (tabId: string): Promise<Client> => connect(mcp.attach(tabId, cwd, { ...handlers(), delegation: tools(tabId) }))
-    return { store, clientFor }
+    return { store, clientFor, removed }
   }
 
   it('offers the delegation tools to a tab given them, and report only to a delegated child', async () => {
@@ -264,6 +277,7 @@ describe('orbital MCP delegation tools', () => {
       'list_agents',
       'message_agent',
       'open_file',
+      'remove_worktree',
       'show_artifact',
       'stop_agent'
     ])
@@ -305,6 +319,23 @@ describe('orbital MCP delegation tools', () => {
     const fromRoot = await root.callTool({ name: 'stop_agent', arguments: { handle: '@3' } })
     expect(resultText(fromRoot)).toMatch(/Stopped @3/)
     expect(w.store.bySeq('p1', 3)?.outcome).toBe('cancelled')
+  })
+
+  it("carries remove_worktree for a child's worktree under the caller, and refuses one outside it", async () => {
+    const w = world()
+    const root = await w.clientFor('root')
+    await root.callTool({ name: 'delegate', arguments: { brief: 'one' } })
+    await root.callTool({ name: 'delegate', arguments: { brief: 'two' } })
+    const c2 = await w.clientFor('c2')
+    const sideways = await c2.callTool({ name: 'remove_worktree', arguments: { handle: '@1' } })
+    expect(sideways.isError).toBe(true)
+    expect(resultText(sideways)).toMatch(/No agent @1 under you/)
+    expect(w.removed).toEqual([])
+
+    const done = await root.callTool({ name: 'remove_worktree', arguments: { handle: '@1' } })
+    expect(resultText(done)).toBe('Removed worktree wt-c1 (@1). Its branch b-c1 is kept.')
+    expect(w.removed).toEqual(['wt-c1'])
+    expect(w.store.bySeq('p1', 1)?.outcome).toBe('cancelled')
   })
 
   it('carries message_agent to an agent under the caller, and refuses one outside it', async () => {

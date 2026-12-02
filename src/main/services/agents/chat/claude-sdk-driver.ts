@@ -97,8 +97,9 @@ const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', '
 const PICKER_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto']
 /**
  * Orbital's own MCP tools that never prompt: showing the user something, and
- * the delegation tools that only read or report. `delegate` and `stop_agent`
- * start and stop agents, so they go through the session's mode like any tool.
+ * the delegation tools that only read or report. `delegate`, `stop_agent` and
+ * `remove_worktree` start and stop agents or delete checkouts, so they go
+ * through the session's mode like any tool.
  */
 const AUTO_ALLOW_TOOLS = new Set([
   'mcp__orbital__show_artifact',

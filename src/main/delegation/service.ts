@@ -21,8 +21,11 @@ import type {
   DelegationMessage,
   DelegationMessageKind,
   DelegationSettings,
+  DelegationWorktreesRemoved,
+  MergedChildWorktree,
   TabDelegation,
-  TerminalStatus
+  TerminalStatus,
+  WorktreeKind
 } from '@shared/types'
 import type { QueuedSend, TurnEnd } from '../services/agents/chat/session-service'
 import { isOpen, type DelegationStore } from './store'
@@ -132,8 +135,35 @@ export interface DelegationDeps {
   prepareChild(caller: TabFacts, args: DelegateArgs): Promise<(delegation: TabDelegation) => Promise<ChildLaunch>>
   /** A one-line git summary of a checkout (changes, ahead/behind). */
   gitSummary?(path: string): Promise<string>
+  /** The worktree a tab is in, for removing child worktrees (docs/agent-delegation-plan.md §9). */
+  worktreeOf?(tabId: string): WorktreeFacts | undefined
+  /**
+   * Remove a worktree and its checkout through the cockpit's own path
+   * (worktree-lifecycle's removeWorktree): it refuses uncommitted changes
+   * unless forced, and keeps the branch.
+   */
+  removeWorktree?(worktreeId: string, opts: { force: boolean }): Promise<void>
+  /** Whether a checkout has no uncommitted changes. */
+  isClean?(path: string): Promise<boolean>
+  /** Whether `branch` is merged into `into` (an ancestor of it), asked in the checkout at `path`. */
+  isMerged?(path: string, branch: string, into: string): Promise<boolean>
   /** Something the renderer shows changed. */
   changed?(): void
+}
+
+/** A worktree as removing a child's needs to know it. */
+export interface WorktreeFacts {
+  id: string
+  kind: WorktreeKind
+  name: string
+  path: string
+  branch: string
+  repoId: string | null
+  repo: string | null
+  /** The branch of its repo's root checkout: where children fork from by default. */
+  repoBranch: string | null
+  /** Every agent tab in it. */
+  agentTabIds: string[]
 }
 
 /** `@3`, `3` or `#3` to 3. */
@@ -331,6 +361,131 @@ export class DelegationService {
     await this.cancel(d)
     this.deps.changed?.()
     return `Stopped ${handleOf(d)}. Its worktree and branch are left as they are.`
+  }
+
+  /**
+   * Remove the worktree a child ran in (docs/agent-delegation-plan.md §9):
+   * only a child's under the caller, never a root checkout or the caller's
+   * own, and not one holding agents from outside the caller's subtree. Its
+   * agents are stopped first; an open delegation ends `cancelled`, a settled
+   * one keeps its outcome. The branch is kept. Uncommitted changes refuse
+   * unless `force`, checked before anything is stopped.
+   */
+  async removeWorktree(callerTabId: string, args: { handle: string; force?: boolean }): Promise<string> {
+    const d = this.resolve(callerTabId, args.handle)
+    const handle = handleOf(d)
+    const { worktreeOf, removeWorktree } = this.deps
+    if (!worktreeOf || !removeWorktree) throw new Error("Removing worktrees isn't available here.")
+    // The child's tab is the only link from a delegation to its worktree.
+    const wt = d.childTabId ? worktreeOf(d.childTabId) : undefined
+    if (!wt) {
+      throw new Error(`${handle}'s tab is closed, so Orbital can't tell which worktree was its. The human can remove it from the rail.`)
+    }
+    if (wt.kind !== 'linked') throw new Error(`${handle} runs in ${wt.name}, a root checkout, which is never removed.`)
+    if (worktreeOf(callerTabId)?.id === wt.id) throw new Error(`${wt.name} is your own worktree; you can't remove it from inside.`)
+    const strangers = wt.agentTabIds.filter((t) => !this.underCaller(t, callerTabId))
+    if (strangers.length) {
+      throw new Error(`${wt.name} also holds ${strangers.length === 1 ? 'an agent' : 'agents'} not under you, so it isn't yours to remove.`)
+    }
+    const force = args.force === true
+    // Checked before anything is stopped, so a refusal leaves the child running.
+    if (!force && this.deps.isClean && !(await this.deps.isClean(wt.path))) {
+      throw new Error(`${wt.name} has uncommitted changes. Have ${handle} commit them, or pass force: true to discard them.`)
+    }
+    for (const tabId of wt.agentTabIds) {
+      const own = this.deps.store.byChildTab(tabId)
+      if (!own) continue
+      // Settled first, so closing the tab doesn't read as the child being closed on its parent.
+      if (isOpen(own.outcome)) await this.cancel(own)
+      else await this.interrupt(own)
+    }
+    this.deps.changed?.()
+    await removeWorktree(wt.id, { force })
+    return `Removed worktree ${wt.name} (${handle}). Its branch ${wt.branch} is kept.`
+  }
+
+  /**
+   * A root's child worktrees that can go without losing anything: each one a
+   * settled child of the tree ran in, idle, holding no agents from elsewhere,
+   * with no uncommitted changes and its branch merged into the root's branch
+   * (same repo) or its repo's root checkout branch. Git runs on every call,
+   * so the renderer asks for it when it offers the cleanup, not per broadcast.
+   */
+  async mergedChildWorktrees(rootTabId: string): Promise<MergedChildWorktree[]> {
+    const { worktreeOf, isClean, isMerged } = this.deps
+    const rootFacts = this.deps.tab(rootTabId)
+    if (!worktreeOf || !isClean || !isMerged || !rootFacts) return []
+    const root = worktreeOf(rootTabId)
+    const all = this.deps.store.list(rootFacts.projectId).filter((d) => d.rootTabId === rootTabId)
+    const tree = new Set(all.flatMap((d) => (d.childTabId ? [d.childTabId] : [])))
+    const byWorktree = new Map<string, { wt: WorktreeFacts; ds: Delegation[] }>()
+    for (const d of all) {
+      if (!d.childTabId || isOpen(d.outcome)) continue
+      const wt = worktreeOf(d.childTabId)
+      if (!wt || wt.kind !== 'linked' || wt.id === root?.id) continue
+      const entry = byWorktree.get(wt.id) ?? { wt, ds: [] }
+      entry.ds.push(d)
+      byWorktree.set(wt.id, entry)
+    }
+    const out: MergedChildWorktree[] = []
+    await Promise.all(
+      [...byWorktree.values()].map(async ({ wt, ds }) => {
+        // Every agent in it is a settled, idle member of this tree, or it isn't ours to offer.
+        const settled = wt.agentTabIds.every((t) => {
+          const own = this.deps.store.byChildTab(t)
+          const status = this.deps.tab(t)?.status
+          return tree.has(t) && !!own && !isOpen(own.outcome) && status !== 'working' && status !== 'needs_attention'
+        })
+        if (!settled || !wt.branch) return
+        const targets = [...new Set([root?.repoId === wt.repoId ? root?.branch : undefined, wt.repoBranch])].filter(
+          (b): b is string => !!b && b !== wt.branch
+        )
+        try {
+          if (!(await isClean(wt.path))) return
+          for (const into of targets) {
+            if (await isMerged(wt.path, wt.branch, into)) {
+              out.push({
+                worktreeId: wt.id,
+                name: wt.name,
+                repo: wt.repo,
+                branch: wt.branch,
+                path: wt.path,
+                mergedInto: into,
+                handles: ds.map(handleOf)
+              })
+              return
+            }
+          }
+        } catch {
+          // A checkout git can't read isn't offered; the rail can still remove it by hand.
+        }
+      })
+    )
+    return out.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  /**
+   * Remove child worktrees the human picked from {@link mergedChildWorktrees}.
+   * Each is checked against a fresh run of it, so one that changed since it
+   * was offered (new commits, new changes, an agent back at work) is refused.
+   */
+  async removeMergedChildWorktrees(rootTabId: string, worktreeIds: string[]): Promise<DelegationWorktreesRemoved> {
+    const offered = new Set((await this.mergedChildWorktrees(rootTabId)).map((w) => w.worktreeId))
+    const result: DelegationWorktreesRemoved = { removed: [], failed: [] }
+    for (const id of [...new Set(worktreeIds)]) {
+      if (!offered.has(id) || !this.deps.removeWorktree) {
+        result.failed.push({ worktreeId: id, error: 'It is no longer a merged, clean, finished child worktree of this agent.' })
+        continue
+      }
+      try {
+        await this.deps.removeWorktree(id, { force: false })
+        result.removed.push(id)
+      } catch (err) {
+        result.failed.push({ worktreeId: id, error: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    if (result.removed.length) this.deps.changed?.()
+    return result
   }
 
   /**
@@ -538,8 +693,19 @@ export class DelegationService {
   /** Mark a delegation cancelled, and interrupt its child if it is mid-turn. */
   private async cancel(d: Delegation): Promise<void> {
     this.deps.store.setOutcome(d.id, 'cancelled')
+    await this.interrupt(d)
+  }
+
+  /** Interrupt a delegation's child if it is mid-turn. */
+  private async interrupt(d: Delegation): Promise<void> {
     const session = d.childTabId ? this.deps.session(d.childTabId) : undefined
     if (session?.busy()) await session.interrupt().catch(() => undefined)
+  }
+
+  /** Whether a tab is a delegated child somewhere under the caller. */
+  private underCaller(tabId: string, callerTabId: string): boolean {
+    const own = this.deps.store.byChildTab(tabId)
+    return !!own && this.inSubtree(own, callerTabId)
   }
 
   /**

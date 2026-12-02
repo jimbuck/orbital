@@ -2,6 +2,7 @@ import { IPC } from '@shared/contract'
 import { tables } from '../runtime'
 import { createWorktree, removeWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { resetWorktree } from '../status'
+import { delegation } from '../delegation'
 import { handle, broadcast } from './handle'
 
 /** Worktrees: create / remove / rename, env resync, and the force status clear. */
@@ -30,6 +31,12 @@ export function register(): void {
   })
 
   h(IPC.syncWorktreeEnv, (_e, worktreeId) => syncWorktreeEnv(worktreeId))
+
+  // A finished root's merged child worktrees, and removing them (delegation/service.ts).
+  h(IPC.delegationMergedWorktrees, (_e, rootTabId) => delegation().mergedChildWorktrees(rootTabId))
+  h(IPC.removeDelegationWorktrees, (_e, rootTabId, worktreeIds) =>
+    delegation().removeMergedChildWorktrees(rootTabId, worktreeIds)
+  )
 
   h(IPC.clearWorktreeStatus, (_e, worktreeId) => resetWorktree(worktreeId))
 }
