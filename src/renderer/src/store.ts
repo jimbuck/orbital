@@ -3,6 +3,8 @@ import { projectSessionOf } from './lib/taskScope'
 import { fireAndForget } from './lib/bridge'
 import type {
   AppState,
+  ChildrenOnClose,
+  DelegationsState,
   GitFileState,
   Project,
   Repo,
@@ -101,6 +103,13 @@ interface UIState {
    * Renderer-only.
    */
   unsavedClose: UnsavedCloseRequest | null
+  /**
+   * A close waiting on stop / leave running / cancel, for agent tabs whose
+   * delegated children are still open. Made by lib/delegationClose and
+   * answered by the window-level DelegationCloseHost; `id` names the request,
+   * as for `unsavedClose`. Renderer-only.
+   */
+  childrenClose: ChildrenCloseRequest | null
   /** Count of Worktrees currently needing attention (drives the title-bar banner). */
   alertCount: number
   /** Auto-updater state (drives the "restart to update" pill and the About dialog). */
@@ -151,6 +160,19 @@ export interface UnsavedCloseRequest {
   then: () => void
 }
 
+/** See `childrenClose`. */
+export interface ChildrenCloseRequest {
+  id: number
+  /** The closing tabs that have open children. */
+  parents: Tab[]
+  /** How many tabs the close takes in all (the parents among them). */
+  closing: number
+  /** Their open children, counted once each. */
+  count: number
+  /** The rest of the close, once answered. */
+  then: (children: ChildrenOnClose) => void
+}
+
 interface Data {
   repos: Repo[]
   /** Every project; the rail arranges these (see Project). */
@@ -170,6 +192,8 @@ interface Data {
   devServers: Record<string, string[]>
   /** Worktree ids still setting up (background node_modules copy). */
   settingUpWorktrees: string[]
+  /** Agents delegating to agents: the trees, their attention counts, the inboxes. */
+  delegations: DelegationsState
 }
 
 interface Actions {
@@ -302,6 +326,18 @@ export function projectOpen(expanded: Record<string, boolean>, projectId: string
   return expanded[projectId] ?? true
 }
 
+/** No delegations: the state before the first push, and of a push that carries none. */
+export const NO_DELEGATIONS: DelegationsState = { agents: [], attention: {}, inbox: {} }
+
+/** The delegation trees, each part keeping its previous reference where nothing in it changed. */
+function shareDelegations(prev: DelegationsState, next: DelegationsState | undefined): DelegationsState {
+  if (!next) return prev === NO_DELEGATIONS ? prev : NO_DELEGATIONS
+  const agents = shareById(prev.agents, next.agents)
+  const attention = share(prev.attention, next.attention)
+  const inbox = share(prev.inbox, next.inbox)
+  return agents === prev.agents && attention === prev.attention && inbox === prev.inbox ? prev : { agents, attention, inbox }
+}
+
 /** A repo's own session: its root worktree, else (while it has none) its first. */
 function repoSession(worktrees: Worktree[], repoId: string): Worktree | undefined {
   const mine = worktrees.filter((w) => w.repoId === repoId)
@@ -329,6 +365,7 @@ export const useStore = create<Store>((set, get) => ({
   workspace: null,
   devServers: {},
   settingUpWorktrees: [],
+  delegations: NO_DELEGATIONS,
 
   // ui
   ready: false,
@@ -346,6 +383,7 @@ export const useStore = create<Store>((set, get) => ({
   fileOpen: null,
   dirtyTabs: {},
   unsavedClose: null,
+  childrenClose: null,
   alertCount: 0,
   updateStatus: { phase: 'idle' },
   zoomFactor: 1,
@@ -409,6 +447,7 @@ export const useStore = create<Store>((set, get) => ({
       workspace: share(prev.workspace, s.workspace),
       devServers: share(prev.devServers, s.devServers),
       settingUpWorktrees: share(prev.settingUpWorktrees, s.settingUpWorktrees),
+      delegations: shareDelegations(prev.delegations, s.delegations),
       activeRepoId,
       activeProjectId,
       activeWorktreeId,

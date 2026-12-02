@@ -158,6 +158,31 @@ describe('applyState structural sharing', () => {
     expect(after.repos).toBe(before.repos)
     expect(after.settings).toBe(before.settings)
   })
+
+  it('carries the delegation trees, replacing only the agent that changed', () => {
+    const agent = (seq: number, status: string): AppState['delegations']['agents'][number] =>
+      ({ id: `d${seq}`, seq, parentTabId: 'root', childTabId: `c${seq}`, rootTabId: 'root', childStatus: status, lastReport: null }) as never
+    const withTrees = (second: string, attention: Record<string, number>): AppState => ({
+      ...appState(),
+      delegations: { agents: [agent(1, 'working'), agent(2, second)], attention, inbox: { root: 1 } }
+    })
+    // A state from before delegations existed reads as none.
+    useStore.getState().applyState(appState())
+    expect(useStore.getState().delegations).toEqual({ agents: [], attention: {}, inbox: {} })
+
+    useStore.getState().applyState(withTrees('working', {}))
+    const before = useStore.getState().delegations
+    expect(before.agents.map((a) => a.seq)).toEqual([1, 2])
+    useStore.getState().applyState(withTrees('working', {}))
+    expect(useStore.getState().delegations).toBe(before)
+
+    useStore.getState().applyState(withTrees('needs_attention', { root: 1 }))
+    const after = useStore.getState().delegations
+    expect(after.agents[0]).toBe(before.agents[0])
+    expect(after.agents[1].childStatus).toBe('needs_attention')
+    expect(after.attention).toEqual({ root: 1 })
+    expect(after.inbox).toBe(before.inbox)
+  })
 })
 
 describe('selecting a repo hidden in a collapsed rail folder', () => {
