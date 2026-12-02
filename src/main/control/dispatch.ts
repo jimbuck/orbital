@@ -26,6 +26,8 @@ import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from
 import { hookFired, statusReported } from '../status'
 import { parseHandle, summarize } from '../delegation/service'
 import { tabFacts } from '../delegation/facts'
+import { isOpen } from '../delegation/store'
+import { DEFAULT_WAIT_MS, MAX_WAIT_MS, waitForAgents } from '../delegation/wait'
 import {
   noRepoError,
   normalizeServerUrl,
@@ -492,7 +494,7 @@ const handlers: Record<ControlCommand, Handler> = {
     const all = flag(req.args.all)
     const list = tables.delegations
       .list(pid)
-      .filter((d) => all || d.outcome === null || d.outcome === 'blocked')
+      .filter((d) => all || isOpen(d.outcome))
       .map((d) => summarize(d, { store: tables.delegations, tab: tabFacts }))
     return { ok: true, data: list }
   },
@@ -512,6 +514,29 @@ const handlers: Record<ControlCommand, Handler> = {
       deliveredAt: m.deliveredAt
     }))
     return { ok: true, data: { ...summarize(d, { store: tables.delegations, tab: tabFacts }), createdAt: d.createdAt, messages } }
+  },
+  // Held open until the agents settle (an outcome, or a request waiting on
+  // someone) or the timeout; the CLI's response budget follows the timeout.
+  'agent-wait': async (req) => {
+    const pid = projectIdOf(req)
+    if (!pid) return { ok: false, error: 'no ORBITAL_WORKTREE_ID in environment' }
+    const handles = Array.isArray(req.args.handles) ? req.args.handles.map(String) : []
+    if (!handles.length) return { ok: false, error: 'at least one agent handle is required, e.g. @3' }
+    const ids: string[] = []
+    for (const h of handles) {
+      const seq = parseHandle(h)
+      const d = seq === null ? undefined : tables.delegations.bySeq(pid, seq)
+      if (!d) return { ok: false, error: `no agent ${seq === null ? h : `@${seq}`} in this project (see orbital agents --all)` }
+      if (!ids.includes(d.id)) ids.push(d.id)
+    }
+    const asked = Number(req.args.timeoutMs)
+    const timeoutMs = Number.isFinite(asked) && asked >= 0 ? Math.min(asked, MAX_WAIT_MS) : DEFAULT_WAIT_MS
+    const deps = { store: tables.delegations, tab: tabFacts }
+    const read = () => ids.flatMap((id) => {
+      const d = tables.delegations.get(id)
+      return d ? [summarize(d, deps)] : []
+    })
+    return { ok: true, data: await waitForAgents(read, { any: flag(req.args.any), timeoutMs }) }
   },
   'quit-for-update': async () => {
     // Sent by the instance whose Update button was clicked (peer-instances.ts).

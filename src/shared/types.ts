@@ -1334,6 +1334,8 @@ export type ControlCommand =
   /** `orbital agents` / `orbital agent show`: delegations, read-only (control goes through MCP). */
   | 'agents'
   | 'agent-show'
+  /** `orbital agent wait`: held open until the agents settle or need attention, or the timeout. */
+  | 'agent-wait'
   | 'hook'
   /** App-to-app, not a CLI verb: another instance is installing an update. */
   | 'quit-for-update'

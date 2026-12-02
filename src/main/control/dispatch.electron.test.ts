@@ -530,4 +530,24 @@ describe('agents (read-only)', () => {
     expect(res).toMatchObject({ ok: false })
     expect(await handleControl({ cmd: 'agents', repoId: other.id, args: { all: true } })).toEqual({ ok: true, data: [] })
   })
+
+  it('waits on agents until they settle, any one with --any, or until the timeout', async () => {
+    const { open } = delegated()
+    // @2 already reported: nothing to wait for.
+    const settled = await run('agent-wait', { handles: ['@2'], timeoutMs: 5_000 })
+    expect(settled).toMatchObject({ ok: true, data: { timedOut: false, agents: [{ handle: '@2', outcome: 'reported' }] } })
+
+    // @1 is open and idle: the wait runs out.
+    const out = await run('agent-wait', { handles: ['@1', '@2'], timeoutMs: 50 })
+    expect(out).toMatchObject({ ok: true, data: { timedOut: true, agents: [{ handle: '@1', outcome: null }, { handle: '@2' }] } })
+    expect((await run('agent-wait', { handles: ['@1', '@2'], any: true, timeoutMs: 50 })).data).toMatchObject({ timedOut: false })
+
+    // Held open, it returns as soon as @1 gets an outcome.
+    const waiting = run('agent-wait', { handles: ['1'], timeoutMs: 10_000 })
+    setTimeout(() => tables.delegations.setOutcome(open.id, 'failed', 'boom'), 100)
+    expect(await waiting).toMatchObject({ ok: true, data: { timedOut: false, agents: [{ handle: '@1', outcome: 'failed' }] } })
+
+    expect(await run('agent-wait', { handles: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/handle is required/) })
+    expect(await run('agent-wait', { handles: ['@1', '@9'] })).toMatchObject({ ok: false, error: expect.stringMatching(/no agent @9/) })
+  })
 })

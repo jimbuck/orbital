@@ -55,6 +55,7 @@ Usage:
   orbital folder remove <folder> [--rail]
   orbital agents [--all]
   orbital agent show <@n|n>
+  orbital agent wait <@n|n>... [--any] [--timeout <dur>]
   orbital help
 
 Options:
@@ -80,7 +81,10 @@ Options:
   --profile    on \`worktree new\` / \`task start\`: which configured agent to start
                (implies --agent). Without it the repo's default runs.
   --all        on \`agents\`: every delegated agent of the project, finished ones too.
-               Without it only the open ones (working, waiting, or blocked).
+               Without it only the open ones (working, waiting, blocked, or orphaned).
+  --any        on \`agent wait\`: return when any one of the agents settles, not all.
+  --timeout    on \`agent wait\`: how long to wait, e.g. 90s, 5m, 1h (plain number:
+               seconds). Default 10m, at most 1h.
   --rail       on \`folder\` commands: work with the rail's own folders, the ones that
                hold projects, instead of the folders among this project's repos. The
                rows \`folder move\` takes are then projects.
@@ -89,6 +93,8 @@ Agents:
   \`orbital agents\` and \`orbital agent show\` look at the agents that agents in this
   project started with the \`delegate\` tool (handles like @3). They only read:
   delegating, reporting and stopping happen through the chat agents' Orbital tools.
+  \`orbital agent wait\` returns once each agent has an outcome (reported, blocked,
+  failed, cancelled) or is waiting on a request, and exits 3 if the time runs out.
 
 Folders:
   \`orbital folder\` arranges the cockpit's left rail and nothing else: no repo moves
@@ -131,6 +137,7 @@ Examples:
   orbital folder remove Games
   orbital agents --all
   orbital agent show @3
+  orbital agent wait @3 @4 --any --timeout 15m
 `
 
 /** Print usage to a stream and exit with the given code. */
@@ -161,7 +168,7 @@ interface ParsedArgs {
  * Flags that never take a value, so the token after one stays a positional:
  * `task add --no-repo "Title"` must not read "Title" as the flag's value.
  */
-const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent'])
+const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent', 'any'])
 
 /**
  * Split tokens into positionals and `--flag value` / `--flag=value` pairs.
@@ -448,8 +455,20 @@ function buildRequest(argv: string[]): ControlRequest {
       return request('agents', 'all' in parseArgs(rest).flags ? { all: true } : {})
 
     case 'agent': {
+      const parsed = parseArgs(rest.slice(1))
+      if (rest[0] === 'wait') {
+        if (!parsed.positionals.length) usageError()
+        const timeout = parsed.flags.timeout
+        const timeoutMs = timeout === undefined ? undefined : parseDuration(timeout)
+        if (timeoutMs === null) fail(`--timeout takes a duration like 90s, 5m or 1h, not '${timeout}'`)
+        return request('agent-wait', {
+          handles: parsed.positionals,
+          ...('any' in parsed.flags ? { any: true } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {})
+        })
+      }
       if (rest[0] !== 'show') usageError()
-      const handle = parseArgs(rest.slice(1)).positionals[0]
+      const handle = parsed.positionals[0]
       if (!handle) usageError()
       return request('agent-show', { handle })
     }
@@ -759,6 +778,24 @@ function printAgentDetail(data: unknown): void {
   }
 }
 
+/** `90s`, `5m`, `1h`, `500ms`, or a plain number of seconds, in ms; null if it isn't one. */
+function parseDuration(text: string): number | null {
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(text.trim())
+  if (!m) return null
+  const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[(m[2] ?? 's') as 'ms' | 's' | 'm' | 'h']
+  return Math.round(Number(m[1]) * unit)
+}
+
+/** `orbital agent wait`: the agents as they ended up; exit 3 when the time ran out first. */
+function printAgentWait(data: unknown): void {
+  const o = (data ?? {}) as { timedOut?: boolean; agents?: unknown }
+  printAgents(o.agents, true)
+  if (o.timedOut) {
+    process.stderr.write('orbital: timed out before the agents settled\n')
+    process.exit(3)
+  }
+}
+
 /** First line of `text`, cut to `max` characters for a table cell. */
 function oneLine(text: string, max: number): string {
   const one = text.replace(/\s+/g, ' ').trim()
@@ -860,6 +897,24 @@ const RESPONSE_TIMEOUT_MS: Partial<Record<ControlCommand, number>> = {
   'worktree-sync': 5 * 60_000
 }
 
+/** How long a wait is held open by default (matches main's DEFAULT_WAIT_MS), and at most. */
+const AGENT_WAIT_DEFAULT_MS = 10 * 60_000
+const AGENT_WAIT_MAX_MS = 60 * 60_000
+
+/**
+ * The response budget for a request. `agent wait` is held open by the app on
+ * purpose, for as long as it was asked to wait, so its budget is that plus
+ * the usual slack: the CLI must not give up on an answer that is still due.
+ */
+function responseBudgetFor(req: Pick<ControlRequest, 'cmd' | 'args'>): number {
+  if (req.cmd === 'agent-wait') {
+    const asked = Number(req.args.timeoutMs)
+    const wait = Number.isFinite(asked) && asked >= 0 ? Math.min(asked, AGENT_WAIT_MAX_MS) : AGENT_WAIT_DEFAULT_MS
+    return wait + DEFAULT_RESPONSE_TIMEOUT_MS
+  }
+  return RESPONSE_TIMEOUT_MS[req.cmd] ?? DEFAULT_RESPONSE_TIMEOUT_MS
+}
+
 /** Connect to the control pipe, send the request, print the single response. */
 function send(req: ControlRequest): void {
   // ORBITAL_SOCKET pins the exact pipe per terminal; fall back to the well-known path.
@@ -885,7 +940,7 @@ function send(req: ControlRequest): void {
     process.exit(1)
   }
 
-  const responseBudget = RESPONSE_TIMEOUT_MS[req.cmd] ?? DEFAULT_RESPONSE_TIMEOUT_MS
+  const responseBudget = responseBudgetFor(req)
   const timedOut = (): never => {
     // Exit 2, distinct from a plain failure: the command was accepted and may
     // well have completed — a caller must look before retrying.
@@ -966,6 +1021,8 @@ function handleResponse(req: ControlRequest, lineText: string): void {
     printAgents(res.data, req.args.all === true)
   } else if (req.cmd === 'agent-show') {
     printAgentDetail(res.data)
+  } else if (req.cmd === 'agent-wait') {
+    printAgentWait(res.data)
   } else {
     process.stdout.write(confirmation(req, res.data) + '\n')
   }
