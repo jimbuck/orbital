@@ -82,4 +82,56 @@ describe('palette close commands', () => {
     req.then()
     expect(bridge.closePane).toHaveBeenCalledWith('w1', 'pa')
   })
+
+  describe('with an agent whose delegated agents are still open', () => {
+    const agent: Tab = { id: 'A1', worktreeId: 'w1', paneId: 'pa', type: 'agent', status: 'idle', position: 0, config: { view: 'chat' } }
+    const child = {
+      id: 'd1',
+      seq: 1,
+      projectId: 'pr1',
+      parentTabId: 'A1',
+      childTabId: 'c1',
+      rootTabId: 'A1',
+      depth: 1,
+      brief: 'Do the thing',
+      outcome: null,
+      result: null,
+      childStatus: 'working',
+      lastReport: null,
+      updatedAt: 0
+    }
+
+    beforeEach(() => {
+      const [worktree] = useStore.getState().worktrees
+      useStore.setState({
+        worktrees: [{ ...worktree, panes: [{ ...worktree.panes[0], activeTabId: 'A1', tabs: [agent] }, worktree.panes[1]] }],
+        dirtyTabs: {},
+        childrenClose: null,
+        delegations: { agents: [child], attention: {}, inbox: {} }
+      } as unknown as Parameters<typeof useStore.setState>[0])
+    })
+
+    afterEach(() => {
+      useStore.setState({ childrenClose: null, delegations: { agents: [], attention: {}, inbox: {} } })
+    })
+
+    it('Close Active Tab asks what becomes of them, and closes with the answer', () => {
+      run('tab.close')
+      expect(bridge.closeTab).not.toHaveBeenCalled()
+      const req = useStore.getState().childrenClose!
+      expect(req.parents.map((t) => t.id)).toEqual(['A1'])
+      expect(req.count).toBe(1)
+      req.then('stop')
+      expect(bridge.closeTab).toHaveBeenCalledWith('A1', { children: 'stop' })
+    })
+
+    it('Close Pane asks too: leaving them running closes the pane as it is', async () => {
+      run('pane.close')
+      expect(bridge.closePane).not.toHaveBeenCalled()
+      useStore.getState().childrenClose!.then('orphan')
+      await Promise.resolve()
+      expect(bridge.closeTab).not.toHaveBeenCalled()
+      expect(bridge.closePane).toHaveBeenCalledWith('w1', 'pa')
+    })
+  })
 })

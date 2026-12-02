@@ -9,6 +9,7 @@ import RightPanel from './components/panel/RightPanel'
 import ModalRoot from './components/modals/ModalRoot'
 import CommandPalette from './components/palette/CommandPalette'
 import UnsavedCloseHost from './components/body/UnsavedCloseHost'
+import DelegationCloseHost from './components/body/DelegationCloseHost'
 import { primaryMod } from '@renderer/lib/platform'
 
 /**
@@ -116,6 +117,8 @@ export default function App(): React.JSX.Element {
       <CommandPalette />
       {/* Save / discard / cancel for closing file tabs with unsaved edits, whoever closes them. */}
       <UnsavedCloseHost />
+      {/* Stop / leave running / cancel for closing an agent tab whose delegated agents are still open. */}
+      <DelegationCloseHost />
     </div>
   )
 }

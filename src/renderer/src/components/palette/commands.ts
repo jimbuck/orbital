@@ -47,6 +47,7 @@ import { fireAndForget } from '@renderer/lib/bridge'
 import { captureRepoId } from '@renderer/lib/taskScope'
 import { openTab } from '@renderer/lib/openTab'
 import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
+import { closeChildrenFirst, closePaneAsked, closeTabsAsked } from '@renderer/lib/delegationClose'
 import { saveSetting, settingOf } from '@renderer/lib/settings'
 import { editCopy, editPaste, editSelectAll } from '@renderer/lib/editActions'
 import { setFontLigatures, setThemeMode, systemThemeId, themeModeLabel } from '@renderer/lib/theme'
@@ -234,8 +235,13 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
         group: 'Tabs',
         label: 'Close Active Tab',
         icon: X,
-        // A file with unsaved edits asks save / discard / cancel first, as on the tab strip.
-        run: () => closeUnsavedFirst([tab], (rest) => rest.forEach((t) => fireAndForget(window.orbital.closeTab(t.id))))
+        // A file with unsaved edits asks save / discard / cancel first, and an agent with
+        // delegated agents still open asks what becomes of them, as on the tab strip.
+        run: () =>
+          closeUnsavedFirst([tab], (rest) => {
+            if (closeChildrenFirst(rest, (children) => closeTabsAsked(rest, children))) return
+            rest.forEach((t) => fireAndForget(window.orbital.closeTab(t.id)))
+          })
       })
     }
   }
@@ -264,8 +270,12 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
         group: 'Panes',
         label: 'Close Pane',
         icon: Columns2,
-        // The pane's tabs go with it, so unsaved files ask first.
-        run: () => closeUnsavedFirst(pane.tabs, () => fireAndForget(window.orbital.closePane(wid, pane.id)))
+        // The pane's tabs go with it, so unsaved files ask first, then agents with delegated agents still open.
+        run: () =>
+          closeUnsavedFirst(pane.tabs, (rest) => {
+            if (closeChildrenFirst(rest, (children) => fireAndForget(closePaneAsked(wid, pane.id, rest, children)))) return
+            fireAndForget(window.orbital.closePane(wid, pane.id))
+          })
       })
     }
   }

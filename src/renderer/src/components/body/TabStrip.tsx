@@ -10,6 +10,7 @@ import {
   SplitSquareVertical,
   Columns2,
   TextSearch,
+  Mail,
   MessagesSquare,
   SquareTerminal
 } from 'lucide-react'
@@ -25,6 +26,7 @@ import { TAB_DND } from './PaneGroup'
 import { agentViewOf, switchAgentView } from './chat/viewSwitch'
 import { fileIcon } from '@renderer/lib/fileIcons'
 import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
+import { closeChildrenFirst, closePaneAsked, closeTabsAsked } from '@renderer/lib/delegationClose'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -129,6 +131,9 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   // Close was requested for tabs that still have a live process — confirm first.
   const [closeConfirm, setCloseConfirm] = useState<{ pos: MenuPos; tabs: Tab[] } | null>(null)
   const dirtyTabs = useStore((s) => s.dirtyTabs)
+  // Agents delegating to agents: what a tab's chip says about its tree and its inbox.
+  const attention = useStore((s) => s.delegations.attention)
+  const inbox = useStore((s) => s.delegations.inbox)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const renameRef = useRef<HTMLInputElement>(null)
@@ -185,13 +190,16 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
    * cancel — lib/unsavedClose, answered by the window's UnsavedCloseHost),
    * then the rest close — after a confirm when any is a terminal or
    * agent whose process is still alive (an exited shell or a non-pty tab
-   * closes straight away).
+   * closes straight away). An agent whose delegated agents are still open
+   * asks what becomes of them instead (lib/delegationClose): that prompt has
+   * its own Cancel, so it stands in for the confirm.
    */
   const requestClose = (pos: MenuPos, tabs: Tab[]): void => {
     closeUnsavedFirst(tabs, (rest) => void closeLive(pos, rest))
   }
   const closeLive = async (pos: MenuPos, tabs: Tab[]): Promise<void> => {
     if (tabs.length === 0) return
+    if (closeChildrenFirst(tabs, (children) => closeTabsAsked(tabs, children))) return
     const alive = await Promise.all(
       tabs.map((t) =>
         ownsPty(t)
@@ -348,6 +356,8 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                 {tabTitle(tab, tabAgent(tab, agents, defaultAgentId))}
               </span>
             )}
+            {tab.type === 'agent' && attention[tab.id] > 0 && <AttentionBadge count={attention[tab.id]} />}
+            {tab.type === 'agent' && inbox[tab.id] > 0 && <InboxBadge count={inbox[tab.id]} chat={agentViewOf(tab) === 'chat'} />}
             {tab.type === 'agent' && <ViewToggle tab={tab} />}
             <button
               onClick={(e) => {
@@ -485,7 +495,10 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                 onClick={() => {
                   setPaneMenu(false)
                   // The pane's tabs go with it, so unsaved files ask first.
-                  closeUnsavedFirst(pane.tabs, () => void window.orbital.closePane(worktree.id, pane.id))
+                  closeUnsavedFirst(pane.tabs, (rest) => {
+                    const asked = closeChildrenFirst(rest, (children) => void closePaneAsked(worktree.id, pane.id, rest, children))
+                    if (!asked) void window.orbital.closePane(worktree.id, pane.id)
+                  })
                 }}
               />
             </div>
@@ -582,6 +595,48 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
         </ContextMenu>
       )}
     </div>
+  )
+}
+
+/**
+ * How many agents in the tree this tab started are waiting on someone: the
+ * needs-you amber, as a count, on the tab whose conversation answers for them.
+ * Each of those agents shows the beacon on its own tab and Worktree as well;
+ * this is the way from the root to the fact that one of them does.
+ */
+function AttentionBadge({ count }: { count: number }): JSX.Element {
+  const label = count === 1 ? '1 of its agents needs you' : `${count} of its agents need you`
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      data-testid="agents-attention"
+      className="-mx-0.5 inline-flex h-[15px] min-w-[15px] flex-none items-center justify-center rounded-full bg-amber/15 px-1 font-mono text-[9.5px] font-bold text-amber-2"
+    >
+      {count}
+    </span>
+  )
+}
+
+/**
+ * Messages from other agents this tab has not been given yet. They are
+ * delivered between its turns, so in the chat view the count is brief; in the
+ * terminal view nothing can be delivered, and it stays until the tab is
+ * switched back.
+ */
+function InboxBadge({ count, chat }: { count: number; chat: boolean }): JSX.Element {
+  const what = count === 1 ? '1 message from its agents is' : `${count} messages from its agents are`
+  const label = `${what} waiting. ${chat ? 'Delivered when its turn ends.' : 'Delivered once this tab is back in the chat view.'}`
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      data-testid="agents-inbox"
+      className="-mx-0.5 inline-flex h-[15px] flex-none items-center gap-[3px] rounded-full bg-hover px-[5px] font-mono text-[9.5px] font-bold text-text-3"
+    >
+      <Mail size={9} strokeWidth={2} aria-hidden />
+      {count}
+    </span>
   )
 }
 
