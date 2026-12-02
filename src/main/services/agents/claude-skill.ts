@@ -168,12 +168,16 @@ orbital task start 14 --repo api                    # a task filed under no repo
 orbital task start 12 --agent                       # ...and start an agent in it, opening on the task
 orbital worktree new "Health check" --prompt "Add /health, then run the tests"   # new worktree + agent, one step
 orbital worktree sync                               # copy the root checkout's env files into this worktree again
+orbital worktree remove feat/login                  # remove another worktree and its checkout; the branch is kept
 \`\`\`
 
 A new worktree gets the repo's env files (\`.env\`, agent config dirs) copied in
 when it is created — once. They are not kept in sync afterwards, so if the root
 checkout's copies have changed, \`orbital worktree sync\` copies them again
-(overwriting this worktree's). \`task start\` is the scriptable form of the
+(overwriting this worktree's). \`worktree remove\` is the cockpit's delete, and
+no more: it refuses the root checkout, this terminal's own worktree, uncommitted
+changes, and a worktree whose agent is working; \`--force\` overrides the last
+two (discarding the changes). \`task start\` is the scriptable form of the
 cockpit's play button: it creates the worktree in the task's repo, links the
 task to it, and moves the task to \`in-progress\`. A task filed under no repo
 needs \`--repo\` to say where; starting it files it under that repo.
@@ -196,8 +200,8 @@ orbital worktree new --repo api --worktree feat/x
 
 Worktree commands are scoped to this terminal's repo, and task commands to its
 project. \`--repo <name|id>\`
-(on \`task list/show/add/update/start/done/delete\`, \`worktrees\`, \`worktree new\`
-and \`tab new\`) points one at a sibling repo in the same workspace instead. Passing
+(on \`task list/show/add/update/start/done/delete\`, \`worktrees\`, \`worktree new\`,
+\`worktree remove\` and \`tab new\`) points one at a sibling repo in the same workspace instead. Passing
 it is the opt-in, so writes go through. Reach across only when the work calls for it,
 such as filing a bug that belongs to another repo, and tell the human which repo you touched.
 

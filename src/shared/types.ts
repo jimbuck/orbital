@@ -1337,6 +1337,8 @@ export type ControlCommand =
   | 'worktrees'
   | 'worktree-new'
   | 'worktree-sync'
+  /** `orbital worktree remove`: no more power than the rail's own remove (see dispatch.ts). */
+  | 'worktree-remove'
   | 'tab-new'
   | 'task-add'
   | 'task-list'

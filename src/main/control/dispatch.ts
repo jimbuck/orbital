@@ -21,7 +21,7 @@ import { loadProjectMap } from '../services/project-map'
 import { agentTabConfig } from '../agent-tab'
 import { createTabInWorktree } from '../tabs'
 import { activateFileTab, fileTabPath, findFileTab } from '../file-tabs'
-import { createWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
+import { createWorktree, removeWorktree, syncWorktreeEnv } from '../worktree-lifecycle'
 import { addFolder, listFolders, moveToFolder, removeFolder, renameFolder } from './folders'
 import { hookFired, statusReported } from '../status'
 import { parseHandle, summarize } from '../delegation/service'
@@ -284,6 +284,32 @@ const handlers: Record<ControlCommand, Handler> = {
       return { ok: true, data: await syncWorktreeEnv(req.worktreeId) }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  },
+  'worktree-remove': async (req) => {
+    // For humans and scripts. The caller's identity is only what its env
+    // claims (any process can say it is any tab), so this may do no more than
+    // the rail's own delete: never the root checkout, never the caller's own
+    // worktree, and not while an agent there is mid-turn unless --force.
+    const ref = req.args.worktree !== undefined ? String(req.args.worktree).trim() : ''
+    if (!ref) return { ok: false, error: 'say which worktree: orbital worktree remove <name|branch|id>' }
+    const target = tabTarget(req)
+    const wt = target.worktreeId ? tables.worktrees.get(target.worktreeId) : undefined
+    if (!wt) return { ok: false, error: target.error ?? `no worktree '${ref}'` }
+    if (wt.kind !== 'linked') return { ok: false, error: `${wt.name} is the repo's root checkout, which is never removed` }
+    if (wt.id === req.worktreeId) return { ok: false, error: `${wt.name} is this terminal's own worktree; remove it from another one, or from the cockpit` }
+    const force = flag(req.args.force)
+    // needs_attention is a turn held on a request: as live as working.
+    const busy = wt.panes.flatMap((p) => p.tabs).filter((t) => t.type === 'agent' && (t.status === 'working' || t.status === 'needs_attention'))
+    if (busy.length && !force) {
+      return { ok: false, error: `an agent in ${wt.name} is working; stop it first, or pass --force to remove the worktree anyway` }
+    }
+    // The same path as the rail's delete: it refuses uncommitted changes
+    // unless forced, before tearing anything down, and keeps the branch.
+    await removeWorktree(wt.id, { removeWorktree: true, force })
+    return {
+      ok: true,
+      data: { id: wt.id, name: wt.name, branch: wt.branch, path: wt.path, repo: wt.repoId ? repoNameOf(wt.repoId) : undefined }
     }
   },
   'tab-new': async (req) => {

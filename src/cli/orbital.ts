@@ -34,6 +34,7 @@ Usage:
   orbital worktree new [--worktree <branch>] [--existing-branch <branch>] [--base <ref>] [--task <number>] [--repo <name|id>] [name]
                        [--agent] [--profile <name>] [--prompt "<text>"]
   orbital worktree sync
+  orbital worktree remove <name|branch|id> [--force] [--repo <name|id>]
   orbital tab new <terminal|browser|file|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
   orbital tab new agent [profile] --prompt "<text>" [--repo <name|id>] [--worktree <name|branch>]
   orbital task add "<title>" [--description <text>] [--tags <a,b,c>] [--repo <name|id> | --no-repo]
@@ -80,6 +81,8 @@ Options:
                how to hand it back) unless --prompt says otherwise.
   --profile    on \`worktree new\` / \`task start\`: which configured agent to start
                (implies --agent). Without it the repo's default runs.
+  --force      on \`worktree remove\`: remove it even while its agent is working, and
+               discard its uncommitted changes. Without it either one refuses.
   --all        on \`agents\`: every delegated agent of the project, finished ones too.
                Without it only the open ones (working, waiting, blocked, or orphaned).
   --any        on \`agent wait\`: return when any one of the agents settles, not all.
@@ -109,6 +112,7 @@ Examples:
   orbital worktree new --worktree feature/login "Login flow"
   orbital worktree new --existing-branch origin/pr-42
   orbital worktree sync
+  orbital worktree remove feature/login
   orbital tab new browser http://localhost:5173
   orbital tab new agent "Claude (work)"
   orbital project
@@ -168,7 +172,7 @@ interface ParsedArgs {
  * Flags that never take a value, so the token after one stays a positional:
  * `task add --no-repo "Title"` must not read "Title" as the flag's value.
  */
-const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent', 'any'])
+const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent', 'any', 'force'])
 
 /**
  * Split tokens into positionals and `--flag value` / `--flag=value` pairs.
@@ -310,6 +314,12 @@ function buildRequest(argv: string[]): ControlRequest {
     case 'flight': {
       // `sync` copies the root checkout's env files into THIS worktree again.
       if (rest[0] === 'sync') return request('worktree-sync', {})
+      // `remove` deletes another worktree and its checkout; the branch stays.
+      if (rest[0] === 'remove') {
+        const { positionals, flags } = parseArgs(rest.slice(1))
+        if (positionals.length !== 1) usageError()
+        return request('worktree-remove', withRepo({ worktree: positionals[0], ...('force' in flags ? { force: true } : {}) }, flags))
+      }
       if (rest[0] !== 'new') usageError()
       return worktreeNewRequest(rest.slice(1))
     }
@@ -823,6 +833,8 @@ function confirmation(req: ControlRequest, data: unknown): string {
         (agent ? `, agent started${agent.prompted ? ' on its prompt' : ''}` : '')
       )
     }
+    case 'worktree-remove':
+      return `worktree removed${inn}: ${String(d.name ?? req.args.worktree ?? '')}${d.branch ? ` (branch ${String(d.branch)} kept)` : ''}`
     case 'worktree-sync': {
       const copied = Array.isArray(d.copied) ? d.copied : []
       if (copied.length === 0) return 'no env files matched the sync patterns — nothing copied'
@@ -894,7 +906,9 @@ const CONNECT_TIMEOUT_MS = 3000
 const DEFAULT_RESPONSE_TIMEOUT_MS = 30_000
 const RESPONSE_TIMEOUT_MS: Partial<Record<ControlCommand, number>> = {
   'worktree-new': 10 * 60_000,
-  'worktree-sync': 5 * 60_000
+  'worktree-sync': 5 * 60_000,
+  // Killing its terminals and retrying a locked delete (Windows) takes seconds, not minutes.
+  'worktree-remove': 2 * 60_000
 }
 
 /** How long a wait is held open by default (matches main's DEFAULT_WAIT_MS), and at most. */

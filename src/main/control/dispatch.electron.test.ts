@@ -43,7 +43,8 @@ const createWorktree = vi.fn(async (input: { repoId: string; agent?: unknown }) 
   path: 'C:/wt-new',
   panes: input.agent ? [{ tabs: [{ id: 'tab-agent', type: 'agent' }] }] : [{ tabs: [] }]
 }))
-vi.mock('../worktree-lifecycle', () => ({ createWorktree }))
+const removeWorktree = vi.fn(async (_id: string, _opts: unknown): Promise<void> => {})
+vi.mock('../worktree-lifecycle', () => ({ createWorktree, removeWorktree }))
 vi.mock('../status', () => ({}))
 
 const { handleControl } = await import('./dispatch')
@@ -549,5 +550,63 @@ describe('agents (read-only)', () => {
 
     expect(await run('agent-wait', { handles: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/handle is required/) })
     expect(await run('agent-wait', { handles: ['@1', '@9'] })).toMatchObject({ ok: false, error: expect.stringMatching(/no agent @9/) })
+  })
+})
+
+describe('worktree remove', () => {
+  /** The repo's root checkout and two linked worktrees, an agent tab in each linked one. */
+  function checkouts() {
+    const root = tables.worktrees.create({ repoId, kind: 'root', name: 'main', path: 'C:/p', branch: 'main' })
+    const linked = (name: string) => {
+      const wt = tables.worktrees.create({ repoId, kind: 'linked', name, path: `C:/p-${name}`, branch: `feat/${name}` })
+      const tab = tables.tabs.create({ worktreeId: wt.id, paneId: wt.panes[0].id, type: 'agent' })
+      return { wt, tab }
+    }
+    return { root, here: linked('here'), login: linked('login') }
+  }
+
+  beforeEach(() => removeWorktree.mockClear())
+
+  /** As the CLI sends it from a terminal in `from`. */
+  const remove = (from: string, args: Record<string, unknown>) =>
+    handleControl({ cmd: 'worktree-remove', repoId, worktreeId: from, args })
+
+  it('removes a worktree by name, branch or id, checkout and all, and keeps the branch', async () => {
+    const { here, login } = checkouts()
+    const res = await remove(here.wt.id, { worktree: 'feat/login' })
+    expect(res).toEqual({ ok: true, data: { id: login.wt.id, name: 'login', branch: 'feat/login', path: 'C:/p-login', repo: 'p' } })
+    expect(removeWorktree).toHaveBeenCalledWith(login.wt.id, { removeWorktree: true, force: false })
+    expect((await remove(here.wt.id, { worktree: 'LOGIN' })).ok).toBe(true)
+    expect((await remove(here.wt.id, { worktree: login.wt.id, force: true })).ok).toBe(true)
+    expect(removeWorktree).toHaveBeenLastCalledWith(login.wt.id, { removeWorktree: true, force: true })
+  })
+
+  it('refuses the root checkout, the caller own worktree, and an unknown one', async () => {
+    const { root, here } = checkouts()
+    expect(await remove(here.wt.id, { worktree: 'main' })).toMatchObject({ ok: false, error: expect.stringMatching(/root checkout/) })
+    expect(await remove(here.wt.id, { worktree: root.id, force: true })).toMatchObject({ ok: false, error: expect.stringMatching(/root checkout/) })
+    expect(await remove(here.wt.id, { worktree: 'here', force: true })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/this terminal's own worktree/)
+    })
+    expect(await remove(here.wt.id, { worktree: 'nope' })).toMatchObject({ ok: false, error: expect.stringMatching(/no worktree 'nope'/) })
+    expect(await remove(here.wt.id, {})).toMatchObject({ ok: false, error: expect.stringMatching(/say which worktree/) })
+    expect(removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('refuses a worktree whose agent is working or waiting, unless forced', async () => {
+    const { here, login } = checkouts()
+    for (const status of ['working', 'needs_attention'] as const) {
+      tables.tabs.updateStatus(login.tab.id, status)
+      expect(await remove(here.wt.id, { worktree: 'login' })).toMatchObject({ ok: false, error: expect.stringMatching(/is working.*--force/) })
+    }
+    expect(removeWorktree).not.toHaveBeenCalled()
+    expect((await remove(here.wt.id, { worktree: 'login', force: true })).ok).toBe(true)
+  })
+
+  it("passes on the lifecycle's own refusal of uncommitted changes", async () => {
+    const { here } = checkouts()
+    removeWorktree.mockRejectedValueOnce(new Error('The worktree has uncommitted changes.'))
+    expect(await remove(here.wt.id, { worktree: 'login' })).toEqual({ ok: false, error: 'The worktree has uncommitted changes.' })
   })
 })
