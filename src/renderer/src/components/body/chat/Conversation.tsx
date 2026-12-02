@@ -92,17 +92,19 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
     return (
       <div className="flex min-h-[24px] items-center gap-2 pl-[2px] text-[11.5px]">
         {waiting ? (
-          <>
-            <span className="relative mx-[1px] inline-block size-[8px] flex-none rounded-full bg-amber" />
-            <span className="font-semibold text-amber-2">Waiting for your answer</span>
-          </>
+          <span className="relative mx-[1px] inline-block size-[8px] flex-none rounded-full bg-amber" />
         ) : (
-          <>
-            <Spinner className="text-[10px] text-working" />
-            <span className="ml-[6px] font-semibold text-text-3">Working</span>
-          </>
+          <Spinner className="text-[10px] text-working" />
         )}
-        {turn.startedAt !== undefined && <Elapsed since={turn.startedAt} />}
+        {/* Baseline-aligned so the smaller mono timer sits on the label's text line. */}
+        <span className={`flex items-baseline gap-2 ${waiting ? '' : 'ml-[6px]'}`}>
+          {waiting ? (
+            <span className="font-semibold text-amber-2">Waiting for your answer</span>
+          ) : (
+            <span className="font-semibold text-text-3">Working</span>
+          )}
+          {turn.startedAt !== undefined && <Elapsed since={turn.startedAt} />}
+        </span>
       </div>
     )
   }
