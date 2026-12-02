@@ -9,6 +9,8 @@
  *  - the folded snapshot (items upserted, deltas folded, open requests, turn)
  *    that a renderer loads before applying envelopes with a greater seq;
  *  - the tab's status, from the driver's events (hooks are ignored for chat tabs);
+ *  - one send at a time, each tagged with its origin, and the turn hooks that
+ *    delegation (auto-report, delivering agent updates) hangs off;
  *  - artifact publishing (watching for the claude.ai link in the reply).
  *
  * The view toggle (chat ⇄ terminal on one session) lives here too, as
@@ -18,6 +20,7 @@ import type {
   AgentView,
   ChatAnswer,
   ChatEvent,
+  ChatOrigin,
   ChatEventEnvelope,
   ChatInput,
   ChatRequest,
@@ -141,6 +144,22 @@ export interface PreparedStart {
   info?: Partial<ChatSessionInfo>
 }
 
+/** How a turn ended, for whoever acts on turn ends (delegation's auto-report and delivery). */
+export interface TurnEnd {
+  state: Exclude<TurnState, 'running'>
+  /** The origin of the send that started the turn. */
+  origin: ChatOrigin
+  error?: string
+  /** The turn's last top-level assistant message (not a subagent's), if it wrote one. */
+  lastMessage?: string
+}
+
+/** A send built at the moment its place in the queue comes up, and told when it went out. */
+export interface QueuedSend {
+  input: ChatInput
+  sent(): void
+}
+
 export interface ChatServiceDeps {
   store: ChatEventStore
   broadcast(env: ChatEventEnvelope): void
@@ -157,6 +176,15 @@ export interface ChatServiceDeps {
   canRun?(tabId: string): boolean
   /** The SDK version, to compare with the agent CLI's at session start. */
   sdkVersion?: () => string | undefined
+  /** A turn started, by a send of this origin. */
+  turnStarted?(tabId: string, origin: ChatOrigin): void
+  /** A turn the driver ran has ended. Called after the end is folded in, so the session reads idle. */
+  turnEnded?(tabId: string, end: TurnEnd): void
+  /**
+   * Agent updates waiting for this tab, taken when the human sends so they go
+   * along with the message (as a preamble). `sent` marks them delivered.
+   */
+  pendingUpdates?(tabId: string): { text: string; sent(): void } | null
 }
 
 export interface ChatTabInfo {
@@ -199,6 +227,17 @@ export class ChatSessionService {
   private disposed = false
   /** A snapshot already tried starting the session (once until the next stop, so a failure isn't retried on every render). */
   private autoStarted = false
+  /**
+   * The send queue's tail. Every send waits for the one before it, so two
+   * can't both pass the "no turn running" check while the session is still
+   * starting (whoever they come from: the human, delivery, a steer).
+   */
+  private sends: Promise<unknown> = Promise.resolve()
+  /** The origin of the send in flight, claimed by the turn it starts. */
+  private nextOrigin: ChatOrigin | null = null
+  private turnOrigin: ChatOrigin = 'human'
+  /** stop() is under way: Orbital's own sends must not start the session again behind it. */
+  private stopping = false
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
     this.tabId = info.tabId
@@ -278,14 +317,53 @@ export class ChatSessionService {
     return at === undefined ? undefined : this.state.items[at]
   }
 
-  async send(input: ChatInput): Promise<void> {
+  send(input: ChatInput): Promise<void> {
+    return this.enqueue(() => this.sendNow(input))
+  }
+
+  /**
+   * Orbital's own send (agent updates): built when its place in the queue
+   * comes up, and dropped rather than refused when the session is busy or
+   * can't run then. Resolves whether it went; the caller tries again when the
+   * running turn ends.
+   */
+  sendWhenIdle(build: () => QueuedSend | null): Promise<boolean> {
+    return this.enqueue(async () => {
+      if (this.disposed || this.stopping || this.busy() || !this.mayRun()) return false
+      const next = build()
+      if (!next) return false
+      await this.sendNow(next.input)
+      next.sent()
+      return true
+    })
+  }
+
+  /** The last `n` items of the conversation, without starting anything. */
+  recentItems(n: number): TurnItem[] {
+    return this.state.items.slice(-n)
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.sends.then(fn, fn)
+    this.sends = run.catch(() => undefined)
+    return run
+  }
+
+  private async sendNow(input: ChatInput): Promise<void> {
     const text = input.text?.trim() ?? ''
     if (!text && !input.images?.length) return
     // One turn at a time: not every agent can take a message mid-turn, and the
     // turn model here pairs each send with exactly one turn.
     if (this.state.turn) throw new Error('A turn is already running. Wait for it to finish, or stop it.')
     await this.ensureStarted()
-    await this.driver?.send({ ...input, text })
+    const origin = input.origin ?? 'human'
+    let out: ChatInput = { ...input, text }
+    // Updates waiting for this tab go with the human's message, each still its own item.
+    const pending = origin === 'human' ? (this.deps.pendingUpdates?.(this.tabId) ?? null) : null
+    if (pending) out = { ...out, preamble: [...(out.preamble ?? []), { origin: 'agent-update', text: pending.text }] }
+    this.nextOrigin = origin
+    await this.driver?.send(out)
+    pending?.sent()
   }
 
   async interrupt(): Promise<void> {
@@ -349,6 +427,15 @@ export class ChatSessionService {
 
   /** End the session and wait for its process to exit. The log stays. */
   async stop(): Promise<void> {
+    this.stopping = true
+    try {
+      await this.stopNow()
+    } finally {
+      this.stopping = false
+    }
+  }
+
+  private async stopNow(): Promise<void> {
     const starting = this.starting
     if (starting) await starting.catch(() => undefined)
     const driver = this.driver
@@ -432,8 +519,42 @@ export class ChatSessionService {
       }
       if (e.info.version && !this.versionChecked) this.checkVersion(e.info.version)
     }
+    if (e.t === 'turn' && e.state === 'running' && !this.state.turn) {
+      this.turnOrigin = this.nextOrigin ?? 'human'
+      this.nextOrigin = null
+    }
     this.append(e)
     if (this.pendingPublish) this.watchPublish(e)
+    if (e.t === 'turn') this.turnHook(e)
+  }
+
+  /** Tell the turn hooks. They must never break the driver's event path. */
+  private turnHook(e: Extract<ChatEvent, { t: 'turn' }>): void {
+    try {
+      if (e.state === 'running') {
+        this.deps.turnStarted?.(this.tabId, this.turnOrigin)
+        return
+      }
+      const lastMessage = this.lastAssistantMessage()
+      this.deps.turnEnded?.(this.tabId, {
+        state: e.state,
+        origin: this.turnOrigin,
+        ...(e.error ? { error: e.error } : {}),
+        ...(lastMessage ? { lastMessage } : {})
+      })
+    } catch (err) {
+      logger.error('chat: a turn hook threw', { tab: this.tabId, error: String(err) })
+    }
+  }
+
+  /** The last top-level assistant message since the last user item. */
+  private lastAssistantMessage(): string | undefined {
+    for (let i = this.state.items.length - 1; i >= 0; i--) {
+      const item = this.state.items[i]
+      if (item.kind === 'user') return undefined
+      if (item.kind === 'assistant' && !item.parentId && item.markdown.trim()) return item.markdown.trim()
+    }
+    return undefined
   }
 
   private checkVersion(cliVersion: string): void {

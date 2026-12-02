@@ -25,8 +25,28 @@ import type {
   ChatEvent,
   ChatInput,
   PermissionMode,
-  SlashCommand
+  SlashCommand,
+  TurnItem
 } from '@shared/chat'
+
+/**
+ * The user items a send shows: one per preamble entry, then the message
+ * itself, each with its origin (left off for 'human', which is what unset
+ * means). Shared so every driver records origins the same way.
+ */
+export function userItemsFor(input: ChatInput, nextId: () => string, now: number): TurnItem[] {
+  const items: TurnItem[] = (input.preamble ?? [])
+    .filter((p) => p.text)
+    .map((p) => ({ kind: 'user', id: nextId(), text: p.text, ...(p.origin !== 'human' ? { origin: p.origin } : {}), createdAt: now }))
+  const origin = input.origin && input.origin !== 'human' ? { origin: input.origin } : {}
+  items.push({ kind: 'user', id: nextId(), text: input.text, ...(input.images?.length ? { images: input.images } : {}), ...origin, createdAt: now })
+  return items
+}
+
+/** The text the agent receives for a send: the preamble, then the message. */
+export function agentTextOf(input: ChatInput): string {
+  return [...(input.preamble ?? []).map((p) => p.text), input.text].filter(Boolean).join('\n\n')
+}
 
 /** An MCP server the session should have, beyond the agent's own config. */
 export type ChatMcpServer =
@@ -51,6 +71,12 @@ export interface ChatStartOptions {
   appendSystemPrompt?: string
   model?: string
   permissionMode?: PermissionMode
+  /**
+   * Tools refused without asking anyone, with the message the agent gets back:
+   * a delegated child can't put AskUserQuestion or ExitPlanMode to a human.
+   * Drivers whose agent has no such tools ignore it.
+   */
+  deniedTools?: Record<string, string>
   mcpServers?: ChatMcpServer[]
   /** The agent CLI's version, when a setup check has seen it. */
   cliVersion?: string

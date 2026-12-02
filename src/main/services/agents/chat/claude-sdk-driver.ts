@@ -46,7 +46,7 @@ import type {
   TurnUsage
 } from '@shared/chat'
 import { logger } from '../../logger'
-import type { AgentDriver, ChatMcpServer, ChatStartOptions } from './driver'
+import { agentTextOf, userItemsFor, type AgentDriver, type ChatMcpServer, type ChatStartOptions } from './driver'
 import {
   buildChatOptions,
   claudeSdkVersion,
@@ -95,8 +95,18 @@ const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', '
  * would need allowDangerouslySkipPermissions on every query.
  */
 const PICKER_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto']
-/** Orbital's own MCP tools: the model calls them to show the user something, so they never prompt. */
-const AUTO_ALLOW_TOOLS = new Set(['mcp__orbital__show_artifact', 'mcp__orbital__open_file'])
+/**
+ * Orbital's own MCP tools that never prompt: showing the user something, and
+ * the delegation tools that only read or report. `delegate` and `stop_agent`
+ * start and stop agents, so they go through the session's mode like any tool.
+ */
+const AUTO_ALLOW_TOOLS = new Set([
+  'mcp__orbital__show_artifact',
+  'mcp__orbital__open_file',
+  'mcp__orbital__report',
+  'mcp__orbital__list_agents',
+  'mcp__orbital__agent_status'
+])
 const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate'])
 const TASKS_PLAN_ID = 'plan:tasks'
 const LOST_SESSION = /no conversation found/i
@@ -474,7 +484,8 @@ export class ClaudeSdkDriver implements AgentDriver {
     if (this.stopped || this.stopping) throw new Error('the chat session has ended')
     if (!this.query) this.openQuery()
     const content: Json[] = []
-    if (input.text) content.push({ type: 'text', text: input.text })
+    const text = agentTextOf(input)
+    if (text) content.push({ type: 'text', text })
     for (const img of input.images ?? []) {
       content.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } })
     }
@@ -483,16 +494,7 @@ export class ClaudeSdkDriver implements AgentDriver {
       message: { role: 'user', content },
       parent_tool_use_id: null
     } as unknown as SDKUserMessage
-    this.emit({
-      t: 'item',
-      item: {
-        kind: 'user',
-        id: `user:${this.deps.newId()}`,
-        text: input.text,
-        ...(input.images?.length ? { images: input.images } : {}),
-        createdAt: this.deps.now()
-      }
-    })
+    for (const item of userItemsFor(input, () => `user:${this.deps.newId()}`, this.deps.now())) this.emit({ t: 'item', item })
     this.ensureTurn()
     this.sentThisQuery.push(msg)
     this.queue?.push(msg)
@@ -1060,6 +1062,9 @@ export class ClaudeSdkDriver implements AgentDriver {
 
   private readonly canUseTool: CanUseTool = (toolName, input, options) => {
     if (AUTO_ALLOW_TOOLS.has(toolName)) return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    // Refused for this session without asking anyone (a delegated child can't ask the human).
+    const refusal = this.opts?.deniedTools?.[toolName]
+    if (refusal) return Promise.resolve({ behavior: 'deny', message: refusal })
     const id = options.toolUseID || this.deps.newId()
     let req: ChatRequest
     if (toolName === 'AskUserQuestion') {

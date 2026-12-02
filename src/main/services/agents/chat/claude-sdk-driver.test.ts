@@ -469,6 +469,38 @@ describe('ClaudeSdkDriver mapping', () => {
   })
 })
 
+describe('ClaudeSdkDriver and delegation', () => {
+  it('records each send origin on its user items, and sends a preamble ahead of the text in one message', async () => {
+    const t = setup()
+    await t.start
+    await t.driver.send({ text: 'Do the thing', origin: 'delegation-brief' })
+    await flush()
+    expect(t.items()[0]).toMatchObject({ kind: 'user', text: 'Do the thing', origin: 'delegation-brief' })
+    t.q().emit(init(), result())
+    await flush()
+    await t.driver.send({ text: 'and now this', preamble: [{ origin: 'agent-update', text: '[Orbital] Updates' }] })
+    await flush()
+    const users = t.items().filter((i) => i.kind === 'user')
+    expect(users.slice(1)).toEqual([
+      { kind: 'user', id: expect.any(String), text: '[Orbital] Updates', origin: 'agent-update', createdAt: 1000 },
+      { kind: 'user', id: expect.any(String), text: 'and now this', createdAt: 1000 }
+    ])
+    expect(t.q().sent[1].message).toEqual({ role: 'user', content: [{ type: 'text', text: '[Orbital] Updates\n\nand now this' }] })
+  })
+
+  it('starts in the permission mode it is given, and refuses denied tools without asking', async () => {
+    const t = setup({ permissionMode: 'auto', deniedTools: { AskUserQuestion: "You can't ask the user." } })
+    await t.start
+    expect(t.q().options.permissionMode).toBe('auto')
+    const canUseTool = t.q().options.canUseTool!
+    const denied = await canUseTool('AskUserQuestion', { questions: [] }, { signal: new AbortController().signal, toolUseID: 'tq' } as never)
+    expect(denied).toEqual({ behavior: 'deny', message: "You can't ask the user." })
+    expect(t.events.some((e) => e.t === 'request')).toBe(false)
+    // The read-only delegation tools never prompt either.
+    expect(await canUseTool('mcp__orbital__report', { kind: 'done', text: 'x' }, { signal: new AbortController().signal, toolUseID: 'tr' } as never)).toMatchObject({ behavior: 'allow' })
+  })
+})
+
 describe('mapping helpers', () => {
   it('kinds, titles and edits by tool', () => {
     expect(claudeToolKind('Bash')).toBe('exec')

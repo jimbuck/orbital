@@ -456,6 +456,31 @@ describe('CodexAppServerDriver', () => {
   })
 })
 
+describe('CodexAppServerDriver and delegation', () => {
+  it('records the send origin on its user items and sends a preamble ahead of the text', async () => {
+    const s = await started()
+    const sending = s.driver.send({ text: 'go on', origin: 'agent-update', preamble: [{ origin: 'agent-update', text: 'first' }] })
+    const req = await s.child.reply('turn/start', { turn: { id: 'turn_1', status: 'inProgress' } })
+    await sending
+    expect(req.params.input).toEqual([{ type: 'text', text: 'first\n\ngo on' }])
+    const users = s.events.flatMap((e) => (e.t === 'item' && e.item.kind === 'user' ? [e.item] : []))
+    expect(users.map((u) => [u.text, u.origin])).toEqual([
+      ['first', 'agent-update'],
+      ['go on', 'agent-update']
+    ])
+  })
+
+  it('maps a child start in acceptEdits to workspace-write, asking only to escalate', async () => {
+    const s = setup({ permissionMode: 'acceptEdits' })
+    const starting = s.driver.start(s.opts)
+    await s.child.reply('initialize', { userAgent: 'codex_cli_rs/0.162.1 (Windows 11)' })
+    const thread = await s.child.reply('thread/start', { thread: { id: 'thr_1' } })
+    await starting
+    expect(thread.params).toMatchObject({ approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+    expect(s.events).toContainEqual(expect.objectContaining({ t: 'session', info: expect.objectContaining({ permissionMode: 'acceptEdits' }) }))
+  })
+})
+
 describe('codex helpers', () => {
   it('codexChangeToEdit handles multi-hunk updates, deletes and moves', () => {
     expect(

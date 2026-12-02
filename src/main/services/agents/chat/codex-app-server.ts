@@ -23,7 +23,7 @@ import type {
   TurnItem,
   TurnUsage
 } from '@shared/chat'
-import type { AgentDriver, ChatMcpServer, ChatStartOptions } from './driver'
+import { agentTextOf, userItemsFor, type AgentDriver, type ChatMcpServer, type ChatStartOptions } from './driver'
 import type {
   CodexApprovalDecision,
   CodexAskForApproval,
@@ -366,19 +366,11 @@ export class CodexAppServerDriver implements AgentDriver {
     if (!peer || !this.threadId || this.exited) throw new Error('Codex session is not running')
     if (this.turn) throw new Error('A turn is already running')
     const turn = this.beginTurn()
-    this.emit({
-      t: 'item',
-      item: {
-        id: `${this.idPrefix}-user-${++this.userSeq}`,
-        kind: 'user',
-        text: input.text,
-        ...(input.images?.length ? { images: input.images } : {}),
-        createdAt: Date.now()
-      }
-    })
+    for (const item of userItemsFor(input, () => `${this.idPrefix}-user-${++this.userSeq}`, Date.now())) this.emit({ t: 'item', item })
     this.emit({ t: 'turn', turnId: turn.turnId, state: 'running' })
     const content: CodexUserInput[] = []
-    if (input.text) content.push({ type: 'text', text: input.text })
+    const text = agentTextOf(input)
+    if (text) content.push({ type: 'text', text })
     for (const image of input.images ?? []) content.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })
     const policy = codexPolicyFor(this.permissionMode, this.opts?.addDirs)
     const params: CodexTurnStartParams = {

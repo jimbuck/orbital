@@ -497,6 +497,20 @@ describe('AcpDriver', () => {
   })
 })
 
+describe('AcpDriver and delegation', () => {
+  it('records the send origin on its user items and sends a preamble ahead of the text', async () => {
+    const s = await started()
+    await s.driver.send({ text: 'mine', preamble: [{ origin: 'agent-update', text: 'theirs' }] })
+    const prompt = await s.child.next('session/prompt')
+    expect(prompt.params.prompt).toEqual([{ type: 'text', text: 'theirs\n\nmine' }])
+    const users = items(s.events).filter((i) => i.kind === 'user')
+    expect(users.map((u) => [u.text, u.kind === 'user' ? u.origin : undefined])).toEqual([
+      ['theirs', 'agent-update'],
+      ['mine', undefined]
+    ])
+  })
+})
+
 describe('acp helpers', () => {
   it('maps permission modes across agents', () => {
     const cursor = [{ id: 'agent' }, { id: 'plan' }, { id: 'ask' }]

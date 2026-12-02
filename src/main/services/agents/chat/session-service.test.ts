@@ -410,3 +410,112 @@ describe('the session lock', () => {
     expect(drivers).toHaveLength(2)
   })
 })
+
+describe('sends, origins and turn hooks', () => {
+  /** A driver that starts a turn when sent to, as the real ones do, and takes a while to start. */
+  class TurnDriver extends FakeDriver {
+    async start(opts: ChatStartOptions): Promise<void> {
+      await new Promise((r) => setTimeout(r, 5))
+      await super.start(opts)
+    }
+    async send(input: ChatInput): Promise<void> {
+      await super.send(input)
+      this.emit({ t: 'item', item: { kind: 'user', id: `u${this.sent.length}`, text: input.text } })
+      this.emit({ t: 'turn', turnId: `T${this.sent.length}`, state: 'running' })
+    }
+  }
+
+  function hooked(extra: Partial<ChatServiceDeps> = {}) {
+    const drivers: TurnDriver[] = []
+    const started: string[] = []
+    const ended: Parameters<NonNullable<ChatServiceDeps['turnEnded']>>[1][] = []
+    let view: AgentView = 'chat'
+    const deps: ChatServiceDeps = {
+      store: memoryChatEventStore(),
+      broadcast: () => undefined,
+      createDriver: () => {
+        const d = new TurnDriver()
+        drivers.push(d)
+        return d
+      },
+      prepareStart: async () => ({ opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {} } }),
+      reportStatus: () => undefined,
+      recordSession: () => undefined,
+      canRun: () => view === 'chat',
+      turnStarted: (_tab, origin) => started.push(origin),
+      turnEnded: (_tab, end) => ended.push(end),
+      ...extra
+    }
+    const service = new ChatSessionService({ tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: false }, deps)
+    return { service, driver: () => drivers.at(-1)!, started, ended, setView: (v: AgentView) => (view = v) }
+  }
+
+  it('serializes sends: two at once while the session starts cannot both start a turn', async () => {
+    const t = hooked()
+    const first = t.service.send({ text: 'one' })
+    const second = t.service.send({ text: 'two' })
+    await first
+    await expect(second).rejects.toThrow(/already running/)
+    expect(t.driver().sent.map((s) => s.text)).toEqual(['one'])
+  })
+
+  it('tells the hooks which origin started a turn, and how it ended with its last top-level message', async () => {
+    const t = hooked()
+    await t.service.send({ text: 'brief', origin: 'delegation-brief' })
+    const d = t.driver()
+    d.emit({ t: 'item', item: { kind: 'assistant', id: 'sub', parentId: 'task1', markdown: 'subagent says', final: true } })
+    d.emit({ t: 'item', item: assistant('a1', 'All done.') })
+    d.emit({ t: 'item', item: { kind: 'assistant', id: 'sub2', parentId: 'task1', markdown: 'later subagent', final: true } })
+    d.emit({ t: 'turn', turnId: 'T1', state: 'done' })
+    expect(t.started).toEqual(['delegation-brief'])
+    expect(t.ended).toEqual([{ state: 'done', origin: 'delegation-brief', lastMessage: 'All done.' }])
+
+    await t.service.send({ text: 'mine' })
+    d.emit({ t: 'turn', turnId: 'T2', state: 'error', error: 'boom' })
+    expect(t.ended[1]).toEqual({ state: 'error', origin: 'human', error: 'boom' })
+  })
+
+  it("sends waiting agent updates along with the human's message, and marks them sent only once it went", async () => {
+    const sent = vi.fn()
+    const t = hooked({ pendingUpdates: () => ({ text: '[Orbital] Updates', sent }) })
+    await t.service.send({ text: 'hello' })
+    expect(t.driver().sent[0]).toEqual({ text: 'hello', preamble: [{ origin: 'agent-update', text: '[Orbital] Updates' }] })
+    expect(sent).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't fold updates into Orbital's own sends", async () => {
+    const pendingUpdates = vi.fn(() => null)
+    const t = hooked({ pendingUpdates })
+    await t.service.send({ text: 'brief', origin: 'delegation-brief' })
+    expect(pendingUpdates).not.toHaveBeenCalled()
+  })
+
+  it('sendWhenIdle builds its message only when its turn in the queue comes, and skips a busy or terminal tab', async () => {
+    const t = hooked()
+    const sent = vi.fn()
+    const build = vi.fn(() => ({ input: { text: 'update', origin: 'agent-update' as const }, sent }))
+    await t.service.send({ text: 'busy' })
+    expect(await t.service.sendWhenIdle(build)).toBe(false)
+    expect(build).not.toHaveBeenCalled()
+    t.driver().emit({ t: 'turn', turnId: 'T1', state: 'done' })
+    expect(await t.service.sendWhenIdle(build)).toBe(true)
+    expect(t.driver().sent.at(-1)).toEqual({ text: 'update', origin: 'agent-update' })
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(t.started.at(-1)).toBe('agent-update')
+    t.driver().emit({ t: 'turn', turnId: 'T2', state: 'done' })
+    t.setView('terminal')
+    expect(await t.service.sendWhenIdle(build)).toBe(false)
+    expect(await t.service.sendWhenIdle(() => null)).toBe(false)
+  })
+
+  it('a hook that throws never breaks the event path', async () => {
+    const t = hooked({
+      turnEnded: () => {
+        throw new Error('nope')
+      }
+    })
+    await t.service.send({ text: 'x' })
+    t.driver().emit({ t: 'turn', turnId: 'T1', state: 'done' })
+    expect(t.service.snapshot().turn).toMatchObject({ state: 'done' })
+  })
+})

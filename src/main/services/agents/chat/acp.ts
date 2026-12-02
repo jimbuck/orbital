@@ -25,7 +25,7 @@ import type {
   TurnItem,
   TurnUsage
 } from '@shared/chat'
-import type { AgentDriver, ChatMcpServer, ChatStartOptions } from './driver'
+import { agentTextOf, userItemsFor, type AgentDriver, type ChatMcpServer, type ChatStartOptions } from './driver'
 import {
   JsonRpcPeer,
   RPC_INVALID_PARAMS,
@@ -432,19 +432,11 @@ export class AcpDriver implements AgentDriver {
     if (!peer || !sessionId || this.exited) throw new Error(`${this.label} session is not running`)
     if (this.turn) throw new Error('A turn is already running')
     const turn = this.beginTurn()
-    this.emit({
-      t: 'item',
-      item: {
-        id: this.nextId('user'),
-        kind: 'user',
-        text: input.text,
-        ...(input.images?.length ? { images: input.images } : {}),
-        createdAt: Date.now()
-      }
-    })
+    for (const item of userItemsFor(input, () => this.nextId('user'), Date.now())) this.emit({ t: 'item', item })
     this.emit({ t: 'turn', turnId: turn.turnId, state: 'running' })
     const prompt: unknown[] = []
-    if (input.text) prompt.push({ type: 'text', text: input.text })
+    const text = agentTextOf(input)
+    if (text) prompt.push({ type: 'text', text })
     if (input.images?.length) {
       if (this.capabilities.images) {
         for (const image of input.images) prompt.push({ type: 'image', mimeType: image.mediaType, data: image.data })

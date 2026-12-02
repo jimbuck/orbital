@@ -160,7 +160,8 @@ interface ItemBase {
 }
 
 export type TurnItem =
-  | (ItemBase & { kind: 'user'; text: string; images?: ChatImage[] })
+  /** `origin` unset reads as 'human' (every item from before it existed). */
+  | (ItemBase & { kind: 'user'; text: string; images?: ChatImage[]; origin?: ChatOrigin })
   | (ItemBase & { kind: 'assistant'; markdown: string; final: boolean })
   | (ItemBase & { kind: 'thinking'; text: string; final: boolean })
   | (ItemBase & {
@@ -259,9 +260,27 @@ export interface ChatSnapshot {
   requests: ChatRequest[]
 }
 
+/**
+ * Who a user message really came from: the human at the composer, Orbital
+ * starting a delegated child on its brief, a parent steering a child, or
+ * Orbital delivering reports from an agent's children. Lets the chat draw
+ * agent traffic as its own item, and auto-report tell a turn the human typed
+ * from one its parent asked for.
+ */
+export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update'
+
 export interface ChatInput {
   text: string
   images?: ChatImage[]
+  /** Unset means 'human'. */
+  origin?: ChatOrigin
+  /**
+   * Sent ahead of `text` in the same message, each shown as a user item of
+   * its own: the agent updates that were waiting when the human sent. One
+   * message keeps it one turn on every driver (Codex and ACP refuse a second
+   * send mid-turn).
+   */
+  preamble?: { origin: ChatOrigin; text: string }[]
 }
 
 /** Result of asking to flip a tab between chat and terminal. */
