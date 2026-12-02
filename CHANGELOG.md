@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+## [1.54.1](https://github.com/jimbuck/orbital/compare/v1.54.0...v1.54.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **chat:** line the turn timer up with its label ([8f4b48f](https://github.com/jimbuck/orbital/commit/8f4b48f533d727aa24a3d0f0a77e0b63cbef0874))
+
 # [1.54.0](https://github.com/jimbuck/orbital/compare/v1.53.0...v1.54.0) (2026-12-02)
 
 
