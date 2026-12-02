@@ -2,6 +2,14 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.54.0](https://github.com/jimbuck/orbital/compare/v1.53.0...v1.54.0) (2026-12-02)
+
+
+### Features
+
+* **agents:** a default permission level for new chats ([462bb82](https://github.com/jimbuck/orbital/commit/462bb82fee77eddf1a397056cd898a75a29f867c))
+* **settings:** a full settings window with pages and search ([f7c3a75](https://github.com/jimbuck/orbital/commit/f7c3a75a07ecb79920bda510974eb0c6e74417ca))
+
 # [1.53.0](https://github.com/jimbuck/orbital/compare/v1.52.0...v1.53.0) (2026-12-02)
 
 
