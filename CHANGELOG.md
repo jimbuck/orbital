@@ -2,6 +2,19 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.53.0](https://github.com/jimbuck/orbital/compare/v1.52.0...v1.53.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **chat:** keep the empty message box from scrolling ([b9c8cce](https://github.com/jimbuck/orbital/commit/b9c8cce1bd0fea651bdbbe458c341950430a9947))
+* **chat:** open file links from the top of the repo, in any checkout ([e60a128](https://github.com/jimbuck/orbital/commit/e60a128c30631c0f4034e9228cc9ca1f7dcf6dab))
+
+
+### Features
+
+* **chat:** right-click menu, and a copy button that never covers text ([8739132](https://github.com/jimbuck/orbital/commit/8739132aebd25d581dfd3744dae0b8c237fc63e3))
+
 # [1.52.0](https://github.com/jimbuck/orbital/compare/v1.51.0...v1.52.0) (2026-12-02)
 
 
