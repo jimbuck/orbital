@@ -6,6 +6,18 @@ import { isBusy, queueHeld, removeQueued, sendChat, sendQueuedNow, useChat, type
 import { shortcutLabel } from '@renderer/lib/platform'
 import { locateTab } from './tabContext'
 import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
+import {
+  expandPastes,
+  lineCount,
+  livePastes,
+  markerAt,
+  nextPasteId,
+  pasteLabel,
+  pasteMarker,
+  removeMarker,
+  shouldCondense,
+  type Paste
+} from './pastes'
 
 /**
  * Where the user writes to the agent.
@@ -19,6 +31,9 @@ import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from '.
  * `/` at the start opens the session's commands and `@` opens the Worktree's
  * files, both filtered as you type and both driven from the keyboard without
  * leaving the box.
+ *
+ * A long paste is held as an attachment with a marker in the text (see
+ * ./pastes), so the box stays readable; attachments enlarge on hover.
  */
 
 const MAX_IMAGES = 8
@@ -27,7 +42,7 @@ const MAX_HEIGHT = 240
 const MENU_ROWS = 40
 
 /** What is typed but not sent, per tab: it outlives the view (a Worktree switch unmounts it). */
-const drafts = new Map<string, { text: string; images: ChatImage[] }>()
+const drafts = new Map<string, { text: string; images: ChatImage[]; pastes?: Paste[] }>()
 
 /** The live composer per tab, for text added from elsewhere (the conversation's Quote in reply). */
 const inserters = new Map<string, (text: string) => void>()
@@ -101,6 +116,62 @@ function readImage(file: File): Promise<ChatImage | null> {
 
 type MenuItem = { key: string; primary: string; secondary?: string; hint?: string; insert: string }
 
+/**
+ * One attachment above the box: a thumbnail, its name, and an X. Hovering it
+ * (or focusing its X) shows `preview` larger, above the box. The preview is
+ * placed against the whole box rather than the chip (the chip is not
+ * positioned), so it is never wider than the box and the pane can't clip it.
+ */
+function AttachmentChip({
+  thumb,
+  name,
+  removeLabel,
+  onRemove,
+  preview
+}: {
+  thumb: React.ReactNode
+  name: string
+  removeLabel: string
+  onRemove: () => void
+  preview: React.ReactNode
+}): JSX.Element {
+  return (
+    <li className="group/att flex items-center gap-1.5 rounded-[7px] border border-line-2 bg-bg py-1 pl-1 pr-0.5 transition-colors hover:border-line-strong">
+      {thumb}
+      <span className="max-w-[180px] truncate text-[11px] text-text-3">{name}</span>
+      <button type="button" aria-label={removeLabel} onClick={onRemove} className={`${ICON_BTN} size-5`}>
+        <X size={11} strokeWidth={1.75} />
+      </button>
+      {preview && (
+        <div
+          role="tooltip"
+          className="pointer-events-none invisible absolute bottom-full left-0 z-40 mb-2 max-w-full origin-bottom-left scale-95 rounded-card border border-line-strong bg-elev p-1.5 opacity-0 elev-menu transition-[opacity,transform,visibility] duration-150 group-focus-within/att:visible group-focus-within/att:scale-100 group-focus-within/att:opacity-100 group-hover/att:visible group-hover/att:scale-100 group-hover/att:opacity-100 group-hover/att:delay-150"
+        >
+          {preview}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** The start of a long paste, as it will be sent. */
+function PastePreview({ paste }: { paste: Paste }): JSX.Element {
+  const lines = paste.text.split('\n')
+  const head = lines.slice(0, 24).join('\n')
+  const more = lines.length - 24
+  return (
+    <div className="w-[560px] max-w-full">
+      <pre className="m-0 max-h-[300px] overflow-hidden whitespace-pre-wrap break-words px-2 py-1.5 font-mono text-[11px] leading-[1.5] text-text-2 [mask-image:linear-gradient(to_bottom,black_80%,transparent)]">
+        {head.length > 4000 ? `${head.slice(0, 4000)}…` : head}
+      </pre>
+      <div className="border-t border-soft px-2 pt-1.5 text-[10.5px] text-faint">
+        {lineCount(paste.text).toLocaleString()} lines · {paste.text.length.toLocaleString()} chars
+        {more > 0 ? ` · ${more.toLocaleString()} more lines not shown` : ''}
+      </div>
+    </div>
+  )
+}
+
 function QueuedRow({ tabId, entry, held, first }: { tabId: string; entry: QueuedInput; held: boolean; first: boolean }): JSX.Element {
   return (
     <li className="flex items-center gap-2 rounded-[10px] border border-dashed border-line-strong px-3 py-1 text-[12px]">
@@ -139,6 +210,10 @@ export function Composer({
 }): JSX.Element {
   const [text, setText] = useState(() => drafts.get(tabId)?.text ?? '')
   const [images, setImages] = useState<ChatImage[]>(() => drafts.get(tabId)?.images ?? [])
+  // Every long paste of this draft; only those whose marker is still in the
+  // text count (deleting or editing the marker drops the paste).
+  const [pastes, setPastes] = useState<Paste[]>(() => drafts.get(tabId)?.pastes ?? [])
+  const shownPastes = useMemo(() => livePastes(text, pastes), [text, pastes])
   const [caret, setCaret] = useState(0)
   /** The trigger text the menu was dismissed for (Escape); typing on reopens it. */
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -161,8 +236,8 @@ export function Composer({
   const running = useChat(tabId, (s) => s?.turn?.state === 'running')
 
   useEffect(() => {
-    drafts.set(tabId, { text, images })
-  }, [tabId, text, images])
+    drafts.set(tabId, { text, images, pastes })
+  }, [tabId, text, images, pastes])
 
   /** Where the caret goes once text added from outside has rendered. */
   const caretAfterAdd = useRef<number | null>(null)
@@ -309,20 +384,48 @@ export function Composer({
     })
   }
 
+  /* ---- Long pastes ----------------------------------------------------- */
+  /** Put `next` in the box with the caret at `pos`, once it has rendered. */
+  const setTextAt = (next: string, pos: number): void => {
+    setText(next)
+    setCaret(pos)
+    requestAnimationFrame(() => inputRef.current?.setSelectionRange(pos, pos))
+  }
+
+  /** Hold a long paste as an attachment, its marker where the text would have gone. */
+  const condensePaste = (pasted: string): void => {
+    const el = inputRef.current
+    const from = el?.selectionStart ?? text.length
+    const to = el?.selectionEnd ?? text.length
+    const paste: Paste = { id: nextPasteId(pastes), text: pasted }
+    const marker = pasteMarker(paste)
+    setPastes((cur) => [...cur, paste])
+    setTextAt(text.slice(0, from) + marker + text.slice(to), from + marker.length)
+  }
+
+  const removePaste = (paste: Paste): void => {
+    setText((cur) => removeMarker(cur, paste))
+    setPastes((cur) => cur.filter((p) => p.id !== paste.id))
+    inputRef.current?.focus()
+  }
+
   /* ---- Sending --------------------------------------------------------- */
   const sendable = !blocked && (text.trim() !== '' || images.length > 0)
 
   const submit = (): void => {
     if (!sendable) return
-    const sent = { text: text.trim(), images: images.length > 0 ? images : undefined }
+    const draft = { text, pastes }
+    const sent = { text: expandPastes(text, shownPastes).trim(), images: images.length > 0 ? images : undefined }
     setText('')
     setImages([])
+    setPastes([])
     setNotice(null)
     setDismissed(null)
     sendChat(tabId, sent).catch(() => {
       // Main refused it. Hand the words back rather than lose them, unless
       // something new has been typed in the meantime.
-      setText((cur) => (cur === '' ? sent.text : cur))
+      setText((cur) => (cur === '' ? draft.text : cur))
+      setPastes((cur) => (cur.length === 0 ? draft.pastes : cur))
       setImages((cur) => (cur.length === 0 ? (sent.images ?? []) : cur))
     })
   }
@@ -350,6 +453,26 @@ export function Composer({
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       submit()
+      return
+    }
+    // A paste marker is one unit: Backspace/Delete take it whole, and the
+    // arrow keys step over it.
+    const el = e.currentTarget
+    if (el.selectionStart !== el.selectionEnd || e.ctrlKey || e.metaKey || e.altKey) return
+    const pos = el.selectionStart
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const hit = markerAt(text, shownPastes, pos, e.key === 'Backspace' ? 'back' : 'forward')
+      if (!hit) return
+      e.preventDefault()
+      setPastes((cur) => cur.filter((p) => p.id !== hit.paste.id))
+      setTextAt(text.slice(0, hit.start) + text.slice(hit.end), hit.start)
+    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey) {
+      const hit = markerAt(text, shownPastes, pos, e.key === 'ArrowLeft' ? 'back' : 'forward')
+      if (!hit) return
+      e.preventDefault()
+      const to = e.key === 'ArrowLeft' ? hit.start : hit.end
+      el.setSelectionRange(to, to)
+      setCaret(to)
     }
   }
 
@@ -433,25 +556,36 @@ export function Composer({
             </div>
           )}
 
-          {images.length > 0 && (
-            <ul className="m-0 flex list-none flex-wrap gap-1.5 px-3 pt-3">
+          {(images.length > 0 || shownPastes.length > 0) && (
+            <ul aria-label="Attachments" className="m-0 flex list-none flex-wrap gap-1.5 px-3 pt-3">
               {images.map((image, i) => {
                 const url = imageDataUrl(image)
+                const name = image.name ?? `Image ${i + 1}`
                 return (
-                  <li key={i} className="group/chip relative flex items-center gap-1.5 rounded-[7px] border border-line-2 bg-bg py-1 pl-1 pr-6">
-                    {url && <img src={url} alt="" className="size-7 rounded-[4px] object-cover" />}
-                    <span className="max-w-[140px] truncate text-[11px] text-text-3">{image.name ?? `Image ${i + 1}`}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${image.name ?? `image ${i + 1}`}`}
-                      onClick={() => setImages((cur) => cur.filter((_, k) => k !== i))}
-                      className={`absolute right-0.5 top-1/2 -translate-y-1/2 ${ICON_BTN} size-5`}
-                    >
-                      <X size={11} strokeWidth={1.75} />
-                    </button>
-                  </li>
+                  <AttachmentChip
+                    key={`i${i}`}
+                    thumb={url && <img src={url} alt="" className="size-7 rounded-[4px] object-cover" />}
+                    name={name}
+                    removeLabel={`Remove ${image.name ?? `image ${i + 1}`}`}
+                    onRemove={() => setImages((cur) => cur.filter((_, k) => k !== i))}
+                    preview={url && <img src={url} alt={name} className="block max-h-[320px] w-auto max-w-[min(480px,100%)] rounded-[6px] object-contain" />}
+                  />
                 )
               })}
+              {shownPastes.map((paste) => (
+                <AttachmentChip
+                  key={`p${paste.id}`}
+                  thumb={
+                    <span className="grid size-7 place-items-center rounded-[4px] bg-panel-2 text-muted">
+                      <FileText size={14} strokeWidth={1.5} />
+                    </span>
+                  }
+                  name={pasteLabel(paste)}
+                  removeLabel={`Remove pasted text #${paste.id}`}
+                  onRemove={() => removePaste(paste)}
+                  preview={<PastePreview paste={paste} />}
+                />
+              ))}
             </ul>
           )}
 
@@ -478,9 +612,15 @@ export function Composer({
             onClick={syncCaret}
             onPaste={(e) => {
               const pasted = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
-              if (pasted.length === 0 || !canImages) return
+              if (pasted.length > 0 && canImages) {
+                e.preventDefault()
+                addFiles(pasted)
+                return
+              }
+              const pastedText = (e.clipboardData.getData?.('text/plain') ?? '').replace(/\r\n?/g, '\n')
+              if (!shouldCondense(pastedText)) return
               e.preventDefault()
-              addFiles(pasted)
+              condensePaste(pastedText)
             }}
             className="allow-select block max-h-[240px] w-full resize-none overflow-y-hidden bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
           />

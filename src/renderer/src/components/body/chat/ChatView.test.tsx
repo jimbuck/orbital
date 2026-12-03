@@ -595,6 +595,53 @@ describe('the composer', () => {
     expect(screen.queryByText('shot.png')).toBeNull()
   })
 
+  describe('a long paste', () => {
+    const long = Array.from({ length: 30 }, (_, i) => `log line ${i + 1}`).join(String.fromCharCode(10))
+    const paste = (text: string): void => {
+      fireEvent.paste(composer(), { clipboardData: { files: [], getData: () => text } })
+    }
+
+    it('goes in as a marker and an attachment, and is sent in full', async () => {
+      await mount()
+      type('See this: ')
+      composer().setSelectionRange(10, 10)
+      paste(long)
+      await waitFor(() => expect(composer().value).toBe('See this: [Pasted text #1 +30 lines]'))
+      const chips = screen.getByRole('list', { name: 'Attachments' })
+      expect(within(chips).getByText('Pasted text #1 +30 lines')).toBeTruthy()
+      // The hover preview shows the start of it.
+      expect(within(chips).getByRole('tooltip').textContent).toContain('log line 1')
+      fireEvent.keyDown(composer(), { key: 'Enter' })
+      expect(chatSend).toHaveBeenCalledWith(TAB, { text: `See this: ${long}`, images: undefined })
+    })
+
+    it('leaves a short paste as text', async () => {
+      await mount()
+      paste('just a line')
+      expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+    })
+
+    it('goes in one Backspace, attachment and all', async () => {
+      await mount()
+      paste(long)
+      await waitFor(() => expect(composer().value).toBe('[Pasted text #1 +30 lines]'))
+      composer().setSelectionRange(composer().value.length, composer().value.length)
+      fireEvent.keyDown(composer(), { key: 'Backspace' })
+      expect(composer().value).toBe('')
+      expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+    })
+
+    it('goes from the text too when its attachment is removed', async () => {
+      await mount()
+      type('Before ')
+      composer().setSelectionRange(7, 7)
+      paste(long)
+      await waitFor(() => expect(composer().value).toContain('[Pasted text #1'))
+      fireEvent.click(screen.getByRole('button', { name: 'Remove pasted text #1' }))
+      expect(composer().value).toBe('Before')
+    })
+  })
+
   it('keeps a draft across the view being torn down', async () => {
     const view = await mount()
     type('half a thought')
