@@ -31,6 +31,7 @@ import {
   type FileTabState,
   type ViewMode
 } from '@renderer/lib/fileBuffer'
+import { MarkdownEditor } from '@renderer/components/MarkdownEditor'
 import CodeEditor from './CodeEditor'
 import DiffView from './DiffView'
 import { ImageView, Preview, previewKind } from './FilePreview'
@@ -61,7 +62,8 @@ let lastLoadId = 0
  * One file, in a tab of its own: `tab.config.filePath` (its staged side when
  * `diffStaged`) shown as editable text, its diff, or a rendered preview, with a
  * File / Diff / Preview toggle — Diff when the file has changes, Preview for
- * markdown, HTML and SVG. Images show as the image.
+ * markdown, HTML and SVG. Markdown gets Raw / Edit / Preview instead: Raw is
+ * the text, Edit the rich editor the task window uses. Images show as the image.
  *
  * Ctrl+S saves; Ctrl+F / Ctrl+H open the find bar. The first edit of a preview
  * tab (`config.preview`) makes it permanent. The buffer, unsaved edits and
@@ -200,11 +202,15 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
 
   const kind = previewKind(path)
   const isImage = !!imageMime(path)
+  const markdown = kind === 'markdown'
   const modes: { id: ViewMode; label: string }[] = [
-    { id: 'file', label: 'File' },
+    { id: 'file', label: markdown ? 'Raw' : 'File' },
+    ...(markdown ? [{ id: 'edit' as const, label: 'Edit' }] : []),
     ...(canDiff(file) ? [{ id: 'diff' as const, label: 'Diff' }] : []),
     ...(kind ? [{ id: 'preview' as const, label: 'Preview' }] : [])
   ]
+  // A tab reused for a file without the mode it was in shows that file raw.
+  const mode: ViewMode = modes.some((m) => m.id === file.mode) ? file.mode : 'file'
   const crumbs = path ? path.split('/') : []
 
   if (!path) {
@@ -243,10 +249,10 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
               <button
                 key={m.id}
                 type="button"
-                aria-pressed={file.mode === m.id}
+                aria-pressed={mode === m.id}
                 onClick={() => setState((s) => setMode(s, m.id))}
                 className={`rounded-[5px] px-2 py-[3px] text-[10.5px] font-semibold ${
-                  file.mode === m.id ? 'bg-accent/15 text-blue' : 'text-muted hover:text-text-2'
+                  mode === m.id ? 'bg-accent/15 text-blue' : 'text-muted hover:text-text-2'
                 } ${FOCUS}`}
               >
                 {m.label}
@@ -279,9 +285,25 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
           <div className="px-4 py-3 font-mono text-[11px] text-faint">
             File could not be read{file.gitState === 'deleted' ? ' (deleted)' : ''}.
           </div>
-        ) : file.mode === 'preview' && kind ? (
+        ) : mode === 'preview' && kind ? (
           // Preview renders the draft, so unsaved edits show up live.
           <Preview kind={kind} source={file.draft} path={path} worktreeId={worktreeId} onLink={onPreviewLink} />
+        ) : mode === 'edit' ? (
+          // Seeded from the draft when shown (switching modes remounts it), so
+          // edits in Raw carry over. Only a real edit reports back: opening a
+          // file here doesn't rewrite it in the editor's own markdown style.
+          <MarkdownEditor
+            key={path}
+            label={`Edit ${path}`}
+            value={file.draft}
+            onChange={(next) => {
+              setState((s) => edit(s, next))
+              keepTab()
+            }}
+            placeholder="Write something…"
+            className="h-full"
+            docClassName="mx-auto max-w-[860px] !px-8 !pt-6"
+          />
         ) : (
           <CodeEditor
             path={path}

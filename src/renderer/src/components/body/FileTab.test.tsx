@@ -159,6 +159,36 @@ describe('FileTab', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
+  it('offers Raw / Edit / Preview for markdown, and Edit shows the draft formatted', async () => {
+    disk['README.md'] = '# hi\n\n* one\n'
+    await mount({ filePath: 'README.md' })
+    expect(mode('Raw').getAttribute('aria-pressed')).toBe('true')
+    // An edit in Raw carries over to Edit.
+    type('# hi there\n\n* one\n')
+    fireEvent.click(mode('Edit'))
+    const doc = screen.getByRole('textbox', { name: 'Edit README.md' })
+    expect(within(doc).getByRole('heading', { name: 'hi there' })).toBeTruthy()
+    expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeTruthy()
+    // Back in Raw the text is as typed: showing it in the editor rewrote nothing.
+    fireEvent.click(mode('Raw'))
+    expect(editor().value).toBe('# hi there\n\n* one\n')
+  })
+
+  it('opening a markdown file in Edit does not mark it unsaved', async () => {
+    disk['README.md'] = '* one\n* two\n'
+    await mount({ filePath: 'README.md' })
+    fireEvent.click(mode('Edit'))
+    await flush()
+    expect(dirty()).toBe(false)
+  })
+
+  it('keeps File for other files, with no Edit', async () => {
+    disk['page.html'] = '<p>hi</p>'
+    await mount({ filePath: 'page.html' })
+    expect(mode('File')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  })
+
   it('says why a file could not be read', async () => {
     bridge.readFile.mockRejectedValueOnce(new Error('file is too large to open'))
     await mount()

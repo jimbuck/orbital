@@ -16,7 +16,8 @@ import type { FileDiff, GitFileState } from '@shared/types'
 import { imageMime } from './markdownAssets'
 import { samePath } from './filePaths'
 
-export type ViewMode = 'file' | 'diff' | 'preview'
+/** `file` is the raw text; `edit` is markdown in the rich editor. */
+export type ViewMode = 'file' | 'edit' | 'diff' | 'preview'
 
 /** The file's identity plus everything fetched or typed for it. */
 export interface FileBuffer {
