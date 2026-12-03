@@ -105,7 +105,7 @@ function FilesTree({ worktreeId, active }: { worktreeId: string; active: boolean
   useEffect(() => {
     expandedByWorktree.set(worktreeId, expanded)
   }, [worktreeId, expanded])
-  const [menu, setMenu] = useState<{ node: FileNode; pos: MenuPos } | null>(null)
+  const [menu, setMenu] = useState<{ node: FileNode; pos: MenuPos; shift: boolean } | null>(null)
 
   // The file of the active pane's active tab — what the tree highlights.
   const selectedPath = useStore((s) => {
@@ -180,7 +180,7 @@ function FilesTree({ worktreeId, active }: { worktreeId: string; active: boolean
     // The height passed to the clamp is the tallest variant (a changed file,
     // which adds the git block); over-estimating only biases the menu upward,
     // whereas under-estimating would let the bottom items fall off-screen.
-    setMenu({ node, pos: clampMenuPos(e, FILE_MENU_WIDTH, 340) })
+    setMenu({ node, pos: clampMenuPos(e, FILE_MENU_WIDTH, 340), shift: e.shiftKey })
   }, [])
 
   /**
@@ -269,6 +269,7 @@ function FilesTree({ worktreeId, active }: { worktreeId: string; active: boolean
           worktreeId={worktreeId}
           node={menu.node}
           pos={menu.pos}
+          shiftAtOpen={menu.shift}
           unsavedPaths={unsavedPaths}
           onClose={() => setMenu(null)}
           onMutated={onFileMutated}

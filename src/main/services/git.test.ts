@@ -339,6 +339,23 @@ describe('git.trashPath', () => {
     await expect(git.trashPath(repo, 'src/never-was.ts')).rejects.toThrow(/no longer exists/)
     expect(trashItem).not.toHaveBeenCalled()
   })
+
+  it('deletes a file outright, skipping the bin, when permanent', async () => {
+    await git.trashPath(repo, 'src/existing.ts', true)
+    expect(existsSync(join(repo, 'src', 'existing.ts'))).toBe(false)
+    expect(trashItem).not.toHaveBeenCalled()
+  })
+
+  it('deletes a folder and everything in it when permanent', async () => {
+    await git.trashPath(repo, 'src', true)
+    expect(existsSync(join(repo, 'src'))).toBe(false)
+    expect(trashItem).not.toHaveBeenCalled()
+  })
+
+  it('still refuses the checkout root when permanent', async () => {
+    await expect(git.trashPath(repo, '', true)).rejects.toThrow(/root cannot be deleted/)
+    expect(existsSync(repo)).toBe(true)
+  })
 })
 
 /* ---- Read / write containment --------------------------------------------

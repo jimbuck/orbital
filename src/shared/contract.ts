@@ -450,8 +450,11 @@ export const contract = {
   createDirectory: invoke<(worktreeId: string, parentDir: string, name: string) => Promise<string>>(),
   /** Rename a file/directory in place; resolves to its new relative path. */
   renamePath: invoke<(worktreeId: string, path: string, newName: string) => Promise<string>>(),
-  /** Send a file/directory to the OS recycle bin (recoverable, unlike unlink). */
-  trashPath: invoke<(worktreeId: string, path: string) => Promise<void>>(),
+  /**
+   * Send a file/directory to the OS recycle bin (recoverable, unlike unlink),
+   * or with `permanent`, delete it outright.
+   */
+  trashPath: invoke<(worktreeId: string, path: string, permanent?: boolean) => Promise<void>>(),
   /**
    * Absolute path of a checkout-relative path, for "Copy Path". Rejects any
    * path that LEXICALLY leaves the Worktree (`../…`, absolute); it does not

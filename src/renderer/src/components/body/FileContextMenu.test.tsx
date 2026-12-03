@@ -128,6 +128,37 @@ describe('delete', () => {
     expect(closed).toBe(1)
   })
 
+  it('turns into Permanently Delete while Shift is held, and back when it is let go', () => {
+    show(file)
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    expect(screen.getByText('Permanently Delete')).toBeTruthy()
+    expect(screen.getByText('skips recycle bin')).toBeTruthy()
+    fireEvent.keyUp(window, { key: 'Shift', shiftKey: false })
+    expect(screen.getByText('Delete')).toBeTruthy()
+    expect(screen.queryByText('Permanently Delete')).toBeNull()
+  })
+
+  it('starts as Permanently Delete when Shift was held on the right-click', () => {
+    render(
+      <FileContextMenu worktreeId="w1" node={dir} pos={{ x: 10, y: 10 }} shiftAtOpen onClose={() => {}} onMutated={() => {}} />
+    )
+    expect(screen.getByText('Permanently Delete')).toBeTruthy()
+  })
+
+  it('deletes outright, after a confirm that says it cannot be undone', async () => {
+    show(dir)
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    fireEvent.click(screen.getByText('Permanently Delete'))
+    // Letting go of Shift on the confirm doesn't change what was chosen.
+    fireEvent.keyUp(window, { key: 'Shift', shiftKey: false })
+    expect(screen.getByText('Permanently delete "src"?')).toBeTruthy()
+    expect(screen.getByText(/can't be undone/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Delete permanently'))
+
+    await waitFor(() => expect(bridge.trashPath).toHaveBeenCalledWith('w1', 'src', true))
+    await waitFor(() => expect(mutations).toEqual([{ kind: 'deleted', path: 'src' }]))
+  })
+
   it('keeps the confirm open and shows why when the bin fails', async () => {
     // The failure that must never be silent. `shell.trashItem` rejects for
     // entirely ordinary reasons on Windows — the file is locked by another

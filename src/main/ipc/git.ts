@@ -119,8 +119,8 @@ export function register(): void {
     gitChanged(worktreeId)
     return next
   })
-  h(IPC.trashPath, async (_e, worktreeId, path) => {
-    await git.trashPath(worktreeRepoPath(worktreeId), path)
+  h(IPC.trashPath, async (_e, worktreeId, path, permanent) => {
+    await git.trashPath(worktreeRepoPath(worktreeId), path, permanent === true)
     gitChanged(worktreeId)
   })
   h(IPC.resolvePath, (_e, worktreeId, path) =>

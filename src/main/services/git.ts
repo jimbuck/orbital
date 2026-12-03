@@ -20,7 +20,8 @@ import {
   stat as fsStat,
   realpath as fsRealpath,
   mkdir,
-  readdir
+  readdir,
+  rm as fsRm
 } from 'node:fs/promises'
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from 'node:path'
 import { shell } from 'electron'
@@ -916,11 +917,20 @@ async function renamePath(repoPath: string, relPath: string, newName: string): P
  * Send a file or directory to the OS recycle bin / trash. Recoverable by
  * design — an editor tree is a place people misclick, and `unlink` there would
  * be an unrecoverable data loss with no undo anywhere in the app.
+ *
+ * `permanent` skips the bin and removes it outright, for the times binning is
+ * wrong (a huge build folder, a bin that won't take it): only on an explicit
+ * Shift+Delete, after a confirm that says it can't be undone. A symlink is
+ * removed itself, never what it points at.
  */
-async function trashPath(repoPath: string, relPath: string): Promise<void> {
+async function trashPath(repoPath: string, relPath: string, permanent = false): Promise<void> {
   const full = await resolveInRepoReal(repoPath, relPath)
   if (full === resolve(repoPath)) throw new Error('The Worktree root cannot be deleted here')
   if (!(await pathExists(full))) throw new Error(`"${relPath}" no longer exists`)
+  if (permanent) {
+    await fsRm(full, { recursive: true, force: false, maxRetries: 2 })
+    return
+  }
   // Rejects with the OS error when the item can't be binned (e.g. a locked file).
   await shell.trashItem(full)
 }

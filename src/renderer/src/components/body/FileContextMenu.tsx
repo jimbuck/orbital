@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import {
   Clipboard,
   Copy,
@@ -92,6 +92,7 @@ export default function FileContextMenu({
   worktreeId,
   node,
   pos,
+  shiftAtOpen = false,
   unsavedPaths = [],
   onClose,
   onMutated
@@ -99,6 +100,8 @@ export default function FileContextMenu({
   worktreeId: string
   node: FileNode
   pos: MenuPos
+  /** Shift was held on the right-click: Delete starts out as Permanently Delete. */
+  shiftAtOpen?: boolean
   /**
    * Paths of the files open in tabs with edits not yet saved. The delete
    * confirm says so when the row is one of them, or a folder containing any —
@@ -111,6 +114,23 @@ export default function FileContextMenu({
   const [stage, setStage] = useState<Stage>('menu')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Holding Shift turns Delete into Permanently Delete (skipping the recycle
+  // bin), the way a file manager's Shift+Delete does. Followed live while the
+  // item list is up; the choice is fixed once its confirm opens.
+  const [shift, setShift] = useState(shiftAtOpen)
+  const [permanent, setPermanent] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => setShift(e.shiftKey)
+    const onBlur = (): void => setShift(false)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
 
   const isDir = node.type === 'dir'
   /**
@@ -179,7 +199,8 @@ export default function FileContextMenu({
 
   const trash = (): void => {
     void run(async () => {
-      await window.orbital.trashPath(worktreeId, node.path)
+      if (permanent) await window.orbital.trashPath(worktreeId, node.path, true)
+      else await window.orbital.trashPath(worktreeId, node.path)
       onMutated({ kind: 'deleted', path: node.path })
     })
   }
@@ -216,16 +237,18 @@ export default function FileContextMenu({
         />
       ) : stage === 'delete' ? (
         <MenuConfirm
-          message={`Delete "${node.name}"?`}
+          message={permanent ? `Permanently delete "${node.name}"?` : `Delete "${node.name}"?`}
           hint={
-            `Moved to the recycle bin${isDir ? ', with everything inside it' : ''} — you can restore it from there.` +
+            (permanent
+              ? `Deleted outright${isDir ? ', with everything inside it' : ''}, skipping the recycle bin. This can't be undone.`
+              : `Moved to the recycle bin${isDir ? ', with everything inside it' : ''} — you can restore it from there.`) +
             (losesEdits
               ? isDir
                 ? ` Your unsaved edits to ${namesOf(unsavedInside)} will be lost.`
                 : ' Your unsaved edits will be lost.'
               : '')
           }
-          confirmLabel="Delete"
+          confirmLabel={permanent ? 'Delete permanently' : 'Delete'}
           busy={busy}
           busyLabel="Deleting…"
           error={error}
@@ -345,10 +368,13 @@ export default function FileContextMenu({
               <div className="my-1 h-px bg-soft" />
               <MenuItem
                 icon={<Trash2 size={13} strokeWidth={1.5} />}
-                label="Delete"
-                hint="to recycle bin"
+                label={shift ? 'Permanently Delete' : 'Delete'}
+                hint={shift ? 'skips recycle bin' : 'to recycle bin'}
                 danger
-                onClick={go('delete')}
+                onClick={() => {
+                  setPermanent(shift)
+                  go('delete')()
+                }}
               />
             </>
           )}
