@@ -2,6 +2,16 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.55.0](https://github.com/jimbuck/orbital/compare/v1.54.1...v1.55.0) (2026-12-03)
+
+
+### Features
+
+* **chat:** hold long pastes as attachments, and preview attachments on hover ([ae7f8d6](https://github.com/jimbuck/orbital/commit/ae7f8d62bccec0767abccac8d7005e2e7e37551b)), closes [#1](https://github.com/jimbuck/orbital/issues/1)
+* **files:** edit markdown files in the rich editor ([c05b6a3](https://github.com/jimbuck/orbital/commit/c05b6a321e170ce1449242836d638364e28dbbea))
+* **files:** permanently delete from the file tree with Shift ([11f74b7](https://github.com/jimbuck/orbital/commit/11f74b723894f42095c8c93afc650d4405939ca4))
+* **tasks:** a redesigned task window with a rich markdown editor ([ff0ac38](https://github.com/jimbuck/orbital/commit/ff0ac38d8fde5ef923b41c9aa750a47f28a3cb89))
+
 ## [1.54.1](https://github.com/jimbuck/orbital/compare/v1.54.0...v1.54.1) (2026-12-02)
 
 
