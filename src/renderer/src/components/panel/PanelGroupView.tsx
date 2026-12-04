@@ -151,14 +151,25 @@ export function PanelStrip({
               draggingPanel = null
               setMarkerLeft(null)
             }}
-            className={`flex cursor-pointer items-center gap-1.5 px-2.5 ${
-              isActive
-                ? '-mb-px rounded-t-btn border border-line-2 border-b-rail bg-rail text-text'
-                : 'text-text-3 hover:text-text'
+            // Every tab has the same box (border, overlap of the strip's
+            // bottom line), only coloured in when active, so switching tabs
+            // moves no label up or down.
+            className={`-mb-px flex cursor-pointer items-center gap-1.5 rounded-t-btn border px-2.5 ${
+              isActive ? 'border-line-2 border-b-rail bg-rail text-text' : 'border-transparent text-text-3 hover:text-text'
             } ${FOCUS}`}
           >
             <Icon size={13} strokeWidth={1.5} className={isActive ? 'text-muted' : 'text-faint'} />
-            <span className={`text-[11px] ${isActive ? 'font-semibold' : 'font-medium'}`}>{label}</span>
+            {/* The label takes the width of its semibold form either way (a
+                zero-height pseudo-element holds it, adding no text), so the
+                bolder active label doesn't push the tabs beside it. */}
+            <span
+              data-label={label}
+              className={`inline-flex flex-col text-[11px] after:invisible after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-label)] ${
+                isActive ? 'font-semibold' : 'font-medium'
+              }`}
+            >
+              {label}
+            </span>
           </div>
         )
       })}
