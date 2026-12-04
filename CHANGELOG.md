@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+## [1.56.2](https://github.com/jimbuck/orbital/compare/v1.56.1...v1.56.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **build:** restore the lock entry npm ci needs ([b18842d](https://github.com/jimbuck/orbital/commit/b18842d8467c4f0ffcac6512ea71ddc30c8f9acb))
+
 ## [1.56.1](https://github.com/jimbuck/orbital/compare/v1.56.0...v1.56.1) (2026-12-04)
 
 
