@@ -2,6 +2,19 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.56.0](https://github.com/jimbuck/orbital/compare/v1.55.0...v1.56.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **panel:** keep side panel tab labels still when switching tabs ([ab98683](https://github.com/jimbuck/orbital/commit/ab9868341678ad47dcfcb342eeb4b88478056fad))
+
+
+### Features
+
+* **browser:** a right-click menu, and popups that open as tabs ([e0823c4](https://github.com/jimbuck/orbital/commit/e0823c42d1e8d1956721916cd943687138894f55))
+* **chat:** move the session strip under the composer as a status bar ([bf5a3a2](https://github.com/jimbuck/orbital/commit/bf5a3a2cd2df2012b82c4b301ddfa22b332e4048))
+
 # [1.55.0](https://github.com/jimbuck/orbital/compare/v1.54.1...v1.55.0) (2026-12-03)
 
 
