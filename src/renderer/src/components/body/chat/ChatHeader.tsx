@@ -11,7 +11,7 @@ import { FOCUS, ICON_BTN, Picker, type PickerOption } from './ui'
 import { switchAgentView } from './viewSwitch'
 
 /**
- * The strip above a conversation: which agent this is, the two choices that
+ * The status bar under a conversation: which agent this is, the two choices that
  * shape how it works (model, permission mode), how much room is left, and the
  * way back to the terminal.
  *
@@ -151,7 +151,7 @@ function UsageMeter({ session }: { session: ChatSessionInfo }): JSX.Element {
                 setOpen(false)
               }
             }}
-            className="absolute right-0 top-7 z-[41] w-[300px] rounded-card border border-line-strong bg-elev p-3 elev-menu"
+            className="absolute bottom-7 right-0 z-[41] w-[300px] rounded-card border border-line-strong bg-elev p-3 elev-menu"
           >
             <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[11.5px] leading-[1.45]">
               <Row term="Context">
@@ -245,7 +245,7 @@ export function ChatHeader({
   const canCompact = session?.state === 'ready' && !!session.commands?.some((c) => c.name === 'compact')
 
   return (
-    <div className="flex h-8 flex-none items-center gap-1 border-b border-line bg-pane pl-3 pr-1.5">
+    <div className="flex h-8 flex-none items-center gap-1 border-t border-line bg-rail pl-3 pr-1.5">
       <ProviderIcon provider={provider ?? session?.provider} size={13} className="flex-none text-text-3" />
       <span className="mr-1 hidden min-w-0 max-w-[160px] truncate text-[12px] font-semibold text-text-2 @[340px]:inline">{agentName}</span>
       {session?.state === 'starting' && (

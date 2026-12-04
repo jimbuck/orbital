@@ -278,7 +278,6 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
   return (
     <div ref={rootRef} data-chat-view={tabId} onKeyDown={onKeyDown} className={`flex h-full w-full min-w-0 bg-pane ${dragging ? 'select-none' : ''}`}>
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" style={beside ? { flexBasis: 0, flexGrow: 1 - ratio } : undefined}>
-        <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} />
         <DelegationDock tab={tab} />
         <div className="relative min-h-0 flex-1" onContextMenu={contextMenu.onContextMenu}>
           <Conversation
@@ -326,6 +325,7 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
           <RequestDock tabId={tabId} />
         )}
         <Composer tabId={tabId} active={active} blocked={blocked} placeholder={`Message ${agentName}`} />
+        <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} />
       </div>
       {beside && (
         <>

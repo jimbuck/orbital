@@ -143,7 +143,7 @@ export function Picker<T extends string>({
             role="menu"
             aria-label={ariaLabel}
             onKeyDown={onMenuKey}
-            className="absolute left-0 top-7 z-[41] max-h-[320px] w-max min-w-[200px] max-w-[320px] overflow-y-auto rounded-card border border-line-strong bg-elev p-1 elev-menu"
+            className="absolute bottom-7 left-0 z-[41] max-h-[320px] w-max min-w-[200px] max-w-[320px] overflow-y-auto rounded-card border border-line-strong bg-elev p-1 elev-menu"
           >
             {options.map((o) => (
               <button
