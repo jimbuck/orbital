@@ -291,7 +291,7 @@ describe('TerminalTab copy', () => {
     expect(writeClipboard).toHaveBeenCalledWith('selected output')
     expect(handled).toBe(false)
     expect(event.defaultPrevented).toBe(true)
-    // Consistent with right-click copy: the selection is dropped, so the very
+    // The selection is dropped, so the very
     // next Ctrl+C interrupts instead of copying the same text again.
     expect(term.clearSelection).toHaveBeenCalled()
   })
@@ -477,31 +477,14 @@ describe('TerminalTab right-click', () => {
     return { term, event }
   }
 
-  it('pastes even when a selection is live, rather than silently copying it', () => {
-    // The regression this simplification exists to prevent: right-click used to
-    // copy whenever anything was selected, so a paste the user asked for would
-    // vanish — and overwrite their clipboard on the way out.
+  it('neither pastes nor copies', () => {
     readClipboard.mockReturnValue('pasted text')
 
-    const { term } = rightClick('a stray selection')
+    const { term } = rightClick('a selection')
 
-    expect(term.paste).toHaveBeenCalledWith('pasted text')
+    expect(term.paste).not.toHaveBeenCalled()
     expect(writeClipboard).not.toHaveBeenCalled()
     expect(term.clearSelection).not.toHaveBeenCalled()
-  })
-
-  it('pastes with nothing selected', () => {
-    readClipboard.mockReturnValue('pasted text')
-
-    const { term } = rightClick('')
-
-    expect(term.paste).toHaveBeenCalledWith('pasted text')
-  })
-
-  it('suppresses the browser context menu', () => {
-    const { event } = rightClick('')
-
-    expect(event.defaultPrevented).toBe(true)
   })
 })
 

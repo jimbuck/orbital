@@ -250,7 +250,7 @@ export default function TerminalTab({ tab, active }: { tab: Tab; active: boolean
 
     // xterm.js installs its OWN `paste` DOM listener (on both its textarea and
     // screen element) that writes the clipboard straight to the PTY. Our Ctrl+V
-    // key handler and the right-click / Edit-menu paths ALSO paste via
+    // key handler and the Edit-menu path ALSO paste via
     // pasteClipboard(), so every keyboard paste used to land twice —
     // preventDefault() on the keydown does not cancel the browser's follow-up
     // `paste` event. Swallow that native paste in the capture phase, before it
@@ -316,17 +316,9 @@ export default function TerminalTab({ tab, active }: { tab: Tab; active: boolean
       return true
     })
 
-    // Mouse paste (PuTTY model): right-click ALWAYS pastes, and suppresses the
-    // browser's default context menu. It used to copy whenever a selection was
-    // live, which made sense while right-click was the ONLY way to copy at all.
-    // Now that Ctrl+C copies, that branch only bites: a right-click meant as a
-    // paste silently copies instead whenever a stray selection happens to be
-    // active, quietly overwriting the clipboard. One button, one meaning.
-    const onContextMenu = (e: MouseEvent): void => {
-      e.preventDefault()
-      pasteClipboard()
-    }
-    container.addEventListener('contextmenu', onContextMenu)
+    // Right-click does nothing: copy and paste are Ctrl+C (with a selection)
+    // and Ctrl+V. It used to paste (and before that, copy when something was
+    // selected), which surprised more often than it helped.
 
     // Expose copy/paste/select-all to the Edit menu, dispatched by focus.
     const unregisterEdit = registerTerminal(container, {
@@ -377,7 +369,6 @@ export default function TerminalTab({ tab, active }: { tab: Tab; active: boolean
       unsubscribe()
       exitUnsub()
       container.removeEventListener('paste', suppressNativePaste, true)
-      container.removeEventListener('contextmenu', onContextMenu)
       unregisterEdit()
       resizeObserver.disconnect()
       inputDisposable.dispose()
