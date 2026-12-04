@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.57.0](https://github.com/jimbuck/orbital/compare/v1.56.2...v1.57.0) (2026-12-04)
+
+
+### Features
+
+* **chat:** reopen closed chats and resume Claude sessions ([0665401](https://github.com/jimbuck/orbital/commit/0665401bd4472411ad8005b9a56dcba1445b2883))
+
 ## [1.56.2](https://github.com/jimbuck/orbital/compare/v1.56.1...v1.56.2) (2026-12-04)
 
 
