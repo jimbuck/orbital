@@ -86,6 +86,7 @@ const tableNames = (): string[] =>
 
 const ALL_TABLES = [
   'chat_events',
+  'closed_chats',
   'delegation_messages',
   'delegations',
   'panes',
@@ -1849,5 +1850,60 @@ describe('delegations', () => {
     expect(tables.getAppState().delegations.attention).toEqual({ [root]: 1 })
     tables.tabs.remove(root)
     expect(tables.getAppState().delegations).toEqual({ agents: [], attention: {}, inbox: { [child]: 3 } })
+  })
+})
+
+describe('closed chats', () => {
+  let worktreeId: string
+
+  beforeEach(() => {
+    tables.setActiveWorkspaceId(tables.workspaces.list()[0].id)
+    const repo = tables.repos.create({ name: 'c', repoPath: 'C:/c' })
+    worktreeId = tables.worktrees.create({ repoId: repo.id, kind: 'root', name: 'main', path: 'C:/c', branch: 'main' }).id
+  })
+
+  const chat = (id: string, closedAt: number, sessionId: string | null = null): tables.ClosedChat => ({
+    id,
+    worktreeId,
+    sessionId,
+    title: `chat ${id}`,
+    messages: 1,
+    config: { agentId: 'claude', view: 'chat', ...(sessionId ? { agentSessionId: sessionId } : {}) },
+    events: '[]',
+    closedAt
+  })
+
+  it('lists newest first and reads back what was kept', () => {
+    const now = Date.now()
+    tables.closedChats.add(chat('a', now - 2000))
+    tables.closedChats.add(chat('b', now - 1000, '11111111-1111-1111-1111-111111111111'))
+    const list = tables.closedChats.list(worktreeId)
+    expect(list.map((c) => c.id)).toEqual(['b', 'a'])
+    expect(list[0].config.agentSessionId).toBe('11111111-1111-1111-1111-111111111111')
+    expect(tables.closedChats.get('a')?.title).toBe('chat a')
+  })
+
+  it('keeps one entry per session: the latest close', () => {
+    const sid = '22222222-2222-2222-2222-222222222222'
+    const now = Date.now()
+    tables.closedChats.add(chat('first', now - 5000, sid))
+    tables.closedChats.add(chat('second', now, sid))
+    expect(tables.closedChats.list(worktreeId).map((c) => c.id)).toEqual(['second'])
+  })
+
+  it('drops entries past their age and beyond the count', () => {
+    const now = Date.now()
+    tables.closedChats.add(chat('old', now - tables.CLOSED_CHATS_MAX_AGE_MS - 1000))
+    for (let i = 0; i < tables.CLOSED_CHATS_KEPT + 3; i++) tables.closedChats.add(chat(`n${i}`, now - 100 * (40 - i)))
+    const ids = tables.closedChats.list(worktreeId).map((c) => c.id)
+    expect(ids).toHaveLength(tables.CLOSED_CHATS_KEPT)
+    expect(ids).not.toContain('old')
+    expect(ids).not.toContain('n0')
+  })
+
+  it('goes with its worktree', () => {
+    tables.closedChats.add(chat('a', Date.now()))
+    tables.worktrees.remove(worktreeId)
+    expect(tables.closedChats.get('a')).toBeUndefined()
   })
 })

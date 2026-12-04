@@ -26,3 +26,8 @@ export function paletteShortcutPrefix(input: Input): string | null {
   if (input.code === 'KeyO') return ''
   return null
 }
+
+/** Ctrl+Shift+T (Cmd+Shift+T on macOS): reopen the last closed chat, as browsers reopen a closed tab. */
+export function isReopenChatShortcut(input: Input): boolean {
+  return input.type === 'keyDown' && primaryModHeld(input) && input.shift && !input.alt && input.code === 'KeyT'
+}

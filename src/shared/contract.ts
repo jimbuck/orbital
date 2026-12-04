@@ -64,7 +64,8 @@ import type {
   ChatPathTarget,
   ChatSnapshot,
   ChatViewSwitch,
-  PermissionMode
+  PermissionMode,
+  ResumableSession
 } from './chat'
 
 /**
@@ -506,6 +507,12 @@ export const contract = {
    * new-window requests (Ctrl/Cmd-click, target=_blank, window.open) to a new
    * internal browser tab instead of a real OS popup window.
    */
+  /** Closed agent tabs and Claude sessions this worktree can reopen, newest first. */
+  listResumableSessions: invoke<(worktreeId: string) => Promise<ResumableSession[]>>(),
+  /** Reopen one (by its key) as an agent tab in `paneId` (null: the first pane). */
+  resumeSession: invoke<(worktreeId: string, key: string, paneId: string | null) => Promise<Tab>>(),
+  /** Drop a closed chat from the list. Claude's own sessions are not Orbital's to delete. */
+  forgetClosedChat: invoke<(worktreeId: string, key: string) => Promise<void>>(),
   registerBrowserView: invoke<(webContentsId: number, worktreeId: string, paneId: string) => Promise<void>>(),
   /** Copy the image at a point of a browser tab's page (the guest's own coordinates) to the clipboard. */
   browserCopyImageAt: invoke<(webContentsId: number, x: number, y: number) => Promise<void>>(),
@@ -629,7 +636,9 @@ export const contract = {
    * would otherwise swallow the keystroke. `prefix` seeds the query — `>` for
    * commands, `''` for the mixed everything view.
    */
-  onOpenPalette: event<string>()
+  onOpenPalette: event<string>(),
+  /** Ctrl/Cmd+Shift+T: reopen the active worktree's last closed chat. Handled in main for the same reason. */
+  onReopenClosedChat: event<void>()
 } as const satisfies Record<string, Operation>
 
 /* ---- derived ------------------------------------------------------------- */

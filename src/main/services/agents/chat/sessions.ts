@@ -21,7 +21,7 @@ import { agentExecPathFor, agentProfileFor, clearAgentPrompt, recordAgentSession
 import { claudeTranscriptPath } from '../claude'
 import { buildChildEnv, claudeSdkVersion } from './claude-sdk'
 import { createDriver, hasChatDriver } from './drivers'
-import { sqliteChatEventStore, type ChatEventStore } from './event-log'
+import { sqliteChatEventStore, type ChatEventStore, type StoredChatEvent } from './event-log'
 import {
   ChatSessionService,
   emptyFold,
@@ -296,6 +296,16 @@ export function recentChatItems(tabId: string, n: number): TurnItem[] {
   return state.items.slice(-n)
 }
 
+/** A tab's stored chat log, oldest first: what a closed chat keeps to be reopened with. */
+export function storedChatEvents(tabId: string): StoredChatEvent[] {
+  return eventStore().load(tabId)
+}
+
+/** Put a log back under a (reopened) tab, before its session is made. */
+export function restoreChatEvents(tabId: string, rows: StoredChatEvent[]): void {
+  eventStore().replace(tabId, rows)
+}
+
 /** The tab is closing: end its session and drop its log. */
 export async function closeChatSession(tabId: string): Promise<void> {
   const service = sessions.get(tabId)
@@ -369,7 +379,7 @@ function switchView(tabId: string, view: AgentView, force: boolean): Promise<Cha
 }
 
 /** Turns the tab's session took in the terminal, from Claude's transcript. Best effort. */
-async function loadHistory(tabId: string): Promise<TurnItem[] | null> {
+export async function loadHistory(tabId: string): Promise<TurnItem[] | null> {
   const tab = tables.tabs.get(tabId)
   const worktree = tab ? tables.worktrees.get(tab.worktreeId) : undefined
   const sessionId = tab?.config.agentSessionId

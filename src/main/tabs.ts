@@ -9,6 +9,7 @@ import { prunePastedImages } from './services/pasted-images'
 import { ptyExited, resetWorktree, tabsClosed } from './status'
 import { closeChatSession, defaultAgentView, startChatTab, stopChatSession } from './services/agents/chat/sessions'
 import { logger } from './services/logger'
+import { rememberClosedChat } from './services/agents/chat/closed-chats'
 import { delegationTabClosing } from './delegation'
 
 /** Tab and pane plumbing shared by the IPC handlers and the CLI control channel. */
@@ -19,13 +20,21 @@ import { delegationTabClosing } from './delegation'
  * a chat-view one. An agent tab that doesn't say which view gets the
  * workspace's default (see defaultAgentView); both the UI and the CLI come here.
  */
-export function createTabInWorktree(worktreeId: string, paneId: string | null, type: TabType, config?: TabConfig): Tab {
+export function createTabInWorktree(
+  worktreeId: string,
+  paneId: string | null,
+  type: TabType,
+  config?: TabConfig,
+  /** Runs once the row exists and before its terminal or chat starts: a reopened chat puts its log back here. */
+  beforeStart?: (tab: Tab) => void
+): Tab {
   const worktree = tables.worktrees.get(worktreeId)
   if (!worktree) throw new Error(`worktree ${worktreeId} not found`)
   const targetPane = paneId ?? tables.panes.firstPaneId(worktreeId)
   if (!targetPane) throw new Error(`worktree ${worktreeId} has no pane`)
   const tabConfig = type === 'agent' && !config?.view ? { ...config, view: defaultAgentView(worktree, config ?? {}) } : config
   const tab = tables.tabs.create({ worktreeId, paneId: targetPane, type, config: tabConfig })
+  beforeStart?.(tab)
   if (ownsPty(tab)) startPtyTab(worktree, tab)
   else if (tab.type === 'agent') startChatTab(worktree, tab)
   return tab
@@ -68,6 +77,8 @@ export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 
 export function closeTab(tabId: string, opts: CloseTabOptions = {}): void {
   const tab = tables.tabs.get(tabId)
   if (!tab) return
+  // Before the release: it drops the chat log the snapshot keeps.
+  rememberClosedChat(tab)
   releaseTabRuntime(tab, opts.children)
   tables.tabs.remove(tabId)
   tabsClosed(tab.worktreeId, [tabId])
@@ -82,7 +93,10 @@ export function closePane(worktreeId: string, paneId: string): void {
   if (!worktree) return
   if (worktree.panes.length <= 1) throw new Error('cannot close the last pane')
   const tabs = tables.tabs.inPane(paneId)
-  for (const tab of tabs) releaseTabRuntime(tab)
+  for (const tab of tabs) {
+    rememberClosedChat(tab)
+    releaseTabRuntime(tab)
+  }
   const next = removePane(worktree.layout, paneId)
   if (next) tables.worktrees.setLayout(worktreeId, next)
   tables.panes.remove(paneId) // cascades the pane's tabs

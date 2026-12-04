@@ -356,6 +356,21 @@ function createDelegationTables(d: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_delegation_messages_delegation ON delegation_messages(delegation_id);
     CREATE INDEX IF NOT EXISTS idx_delegation_messages_undelivered
       ON delegation_messages(delegation_id) WHERE delivered_at IS NULL;
+
+    -- An agent tab the user closed, kept so it can be reopened: its tab config
+    -- (with the session id it resumes) and its chat log as it stood, since
+    -- chat_events goes with the tab row. Pruned by age and count per worktree.
+    CREATE TABLE IF NOT EXISTS closed_chats (
+      id           TEXT PRIMARY KEY,
+      worktree_id  TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
+      session_id   TEXT,
+      title        TEXT NOT NULL,
+      messages     INTEGER NOT NULL DEFAULT 0,
+      config       TEXT NOT NULL,
+      events       TEXT NOT NULL,
+      closed_at    INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_closed_chats_worktree ON closed_chats(worktree_id, closed_at);
   `)
   // Phase 2: a closed child's last transcript lines (its chat log goes with its tab).
   addColumnIfMissing(d, 'delegations', 'transcript', 'TEXT')

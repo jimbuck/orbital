@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { reopenLastClosedChat } from './lib/resumeSessions'
 import { useStore } from './store'
 import { useFontLigatures, useTheme } from './lib/theme'
 import { applyAccentColor, useAccentColor } from './lib/accent'
@@ -87,6 +88,7 @@ export default function App(): React.JSX.Element {
   // The palette's shortcuts arrive from main (Ctrl+Shift+P / Ctrl+Shift+O),
   // which sees the keystroke before xterm can swallow it.
   useEffect(() => window.orbital.onOpenPalette((prefix) => useStore.getState().openPalette(prefix)), [])
+  useEffect(() => window.orbital.onReopenClosedChat(() => void reopenLastClosedChat()), [])
 
   // Plain Ctrl+P (Cmd+P on macOS) is the editor convention for "go to file", but it is also
   // readline's "previous command" — so it is bound HERE, in the renderer, and

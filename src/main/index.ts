@@ -13,7 +13,7 @@ import {
 import { getSettings } from './services/settings'
 import { refreshJumpList } from './services/jump-list'
 import { zoom } from './services/zoom'
-import { paletteShortcutPrefix } from './services/palette-shortcut'
+import { isReopenChatShortcut, paletteShortcutPrefix } from './services/palette-shortcut'
 import { primaryModHeld } from './services/shortcut-mod'
 import { applicationMenu } from './services/app-menu'
 import { adoptLoginShellPath } from './services/login-env'
@@ -113,6 +113,11 @@ function createWindow(): BrowserWindow {
     if (prefix !== null) {
       event.preventDefault()
       win.webContents.send(IPC.evtOpenPalette, prefix)
+      return
+    }
+    if (isReopenChatShortcut(input)) {
+      event.preventDefault()
+      win.webContents.send(IPC.evtReopenClosedChat)
       return
     }
     if (zoom.handleInput(win, input)) event.preventDefault()

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { openResumePicker } from '@renderer/lib/resumeSessions'
 import {
+  History,
   Terminal,
   Globe,
   Plus,
@@ -420,6 +422,19 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                   {label}
                 </button>
               ))}
+
+              <div className="my-1 h-px bg-soft" />
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setAddOpen(false)
+                  openResumePicker(worktree.id, pane.id)
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-chip px-2.5 py-1.5 text-left text-xs font-medium text-text-2 hover:bg-hover ${FOCUS}`}
+              >
+                <History size={14} strokeWidth={1.5} className="text-muted" />
+                Resume session…
+              </button>
 
               {/* Live dev servers (registered via `orbital server add`) open as browser tabs. */}
               {servers.length > 0 && (

@@ -1,4 +1,5 @@
 import { IPC } from '@shared/contract'
+import { forgetClosedChat, listResumableSessions, resumeSession } from '../services/agents/chat/closed-chats'
 import {
   chatSession,
   openChatExternalFile,
@@ -16,6 +17,9 @@ import { handle } from './handle'
 export function register(): void {
   handle(IPC.chatSnapshot, (_e, tabId) => chatSession(tabId).snapshot())
   handle(IPC.chatSend, (_e, tabId, input) => chatSession(tabId).send(input))
+  handle(IPC.listResumableSessions, (_e, worktreeId) => listResumableSessions(worktreeId))
+  handle(IPC.resumeSession, (_e, worktreeId, key, paneId) => resumeSession(worktreeId, key, paneId ?? null))
+  handle(IPC.forgetClosedChat, (_e, worktreeId, key) => forgetClosedChat(worktreeId, key))
   handle(IPC.chatInterrupt, (_e, tabId) => chatSession(tabId).interrupt())
   handle(IPC.chatRespond, (_e, tabId, requestId, answer) => chatSession(tabId).respond(requestId, answer))
   handle(IPC.chatSetModel, (_e, tabId, model) => chatSession(tabId).setModel(model))

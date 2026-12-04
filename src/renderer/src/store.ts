@@ -28,6 +28,7 @@ export type ModalType =
   | 'editTask'
   | 'workspaces'
   | 'commitHistory'
+  | 'resumeSession'
   | null
 
 interface UIState {

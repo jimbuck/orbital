@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { openResumePicker, reopenLastClosedChat } from '@renderer/lib/resumeSessions'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -201,6 +202,22 @@ export function buildCommands(ctx: BuildContext): PaletteCommand[] {
     for (const agent of agents) {
       opener(`tab.agent.${agent.id}`, `New ${agent.name} Session`, 'agent', { agentId: agent.id })
     }
+    add({
+      id: 'tab.resume',
+      group: 'Tabs',
+      label: 'Resume Session…',
+      keywords: 'reopen closed chat agent claude history conversation restore',
+      icon: History,
+      run: () => openResumePicker(wid)
+    })
+    add({
+      id: 'tab.reopenClosed',
+      group: 'Tabs',
+      label: 'Reopen Closed Chat',
+      keywords: 'undo close restore last agent ctrl+shift+t',
+      icon: History,
+      run: () => void reopenLastClosedChat()
+    })
     opener('tab.browser', 'New Browser', 'browser')
     opener('tab.search', 'New Search', 'search')
 

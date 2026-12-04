@@ -1717,3 +1717,98 @@ export function getAppState(): Omit<AppState, 'devServers' | 'settings' | 'works
     delegations: delegationsState()
   }
 }
+
+/* ============================================================================
+ * Closed chats
+ * ========================================================================== */
+
+/** An agent tab the user closed, kept to reopen (see closed_chats in db/database.ts). */
+export interface ClosedChat {
+  id: string
+  worktreeId: string
+  sessionId: string | null
+  title: string
+  /** Messages the user sent in it. */
+  messages: number
+  config: TabConfig
+  /** The chat log as it stood, oldest first (StoredChatEvent rows as JSON). */
+  events: string
+  closedAt: number
+}
+
+function mapClosedChat(r: any): ClosedChat {
+  let config: TabConfig = {}
+  try {
+    config = JSON.parse(r.config) as TabConfig
+  } catch {
+    // An unreadable config reopens as a plain agent tab.
+  }
+  return {
+    id: r.id,
+    worktreeId: r.worktree_id,
+    sessionId: r.session_id ?? null,
+    title: r.title,
+    messages: r.messages,
+    config,
+    events: r.events,
+    closedAt: r.closed_at
+  }
+}
+
+/** How many closed chats a worktree keeps, and for how long. */
+export const CLOSED_CHATS_KEPT = 30
+export const CLOSED_CHATS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+export const closedChats = {
+  add(chat: ClosedChat): void {
+    writeTx(() => {
+      const d = getDb()
+      d.prepare(
+        `INSERT OR REPLACE INTO closed_chats (id, worktree_id, session_id, title, messages, config, events, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        chat.id,
+        chat.worktreeId,
+        chat.sessionId,
+        chat.title,
+        chat.messages,
+        JSON.stringify(chat.config),
+        chat.events,
+        chat.closedAt
+      )
+      // The same session closed twice keeps only its latest close.
+      if (chat.sessionId) {
+        d.prepare('DELETE FROM closed_chats WHERE worktree_id = ? AND session_id = ? AND id != ?').run(
+          chat.worktreeId,
+          chat.sessionId,
+          chat.id
+        )
+      }
+      closedChats.prune(chat.worktreeId, chat.closedAt)
+    })
+  },
+  /** A worktree's closed chats, newest first. */
+  list(worktreeId: string): ClosedChat[] {
+    return getDb()
+      .prepare('SELECT * FROM closed_chats WHERE worktree_id = ? ORDER BY closed_at DESC')
+      .all(worktreeId)
+      .map(mapClosedChat)
+  },
+  get(cid: string): ClosedChat | undefined {
+    const r = getDb().prepare('SELECT * FROM closed_chats WHERE id = ?').get(cid)
+    return r ? mapClosedChat(r) : undefined
+  },
+  remove(cid: string): void {
+    getDb().prepare('DELETE FROM closed_chats WHERE id = ?').run(cid)
+  },
+  /** Drop what is past its age, and all but the newest few. */
+  prune(worktreeId: string, at = now()): void {
+    const d = getDb()
+    d.prepare('DELETE FROM closed_chats WHERE worktree_id = ? AND closed_at < ?').run(worktreeId, at - CLOSED_CHATS_MAX_AGE_MS)
+    d.prepare(
+      `DELETE FROM closed_chats WHERE worktree_id = ? AND id NOT IN
+         (SELECT id FROM closed_chats WHERE worktree_id = ? ORDER BY closed_at DESC LIMIT ?)`
+    ).run(worktreeId, worktreeId, CLOSED_CHATS_KEPT)
+  }
+}
+

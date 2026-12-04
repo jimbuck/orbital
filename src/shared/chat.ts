@@ -243,6 +243,30 @@ export type ChatEvent =
   /** Drop every item (a /clear, or history rebuilt from the transcript). */
   | { t: 'reset'; items?: TurnItem[] }
 
+/**
+ * A conversation a worktree can pick up again: an agent tab Orbital closed
+ * (with its chat as it stood), or a Claude session in the worktree's folder
+ * that no tab holds (started in a terminal, or closed before Orbital kept them).
+ */
+export interface ResumableSession {
+  /** `closed:<id>` or `claude:<agentId>:<sessionId>`; what resumeSession takes. */
+  key: string
+  source: 'closed' | 'claude'
+  title: string
+  /** When it was closed, or (Claude) last written; ms since the epoch. */
+  at: number
+  /** The agent profile it runs under, and its provider. */
+  agentId: string
+  agentName: string
+  provider: string
+  /** Messages the user sent (closed chats). */
+  messages?: number
+  /** Transcript size in bytes (Claude sessions). */
+  size?: number
+  /** Git branch at its last turn (Claude sessions), when it says. */
+  branch?: string
+}
+
 export interface ChatEventEnvelope {
   tabId: string
   seq: number

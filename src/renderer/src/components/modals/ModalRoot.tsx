@@ -10,6 +10,7 @@ import ArchivedTasks from './ArchivedTasks'
 import About from './About'
 import Workspaces from './Workspaces'
 import CommitHistory from './CommitHistory'
+import ResumeSession from './ResumeSession'
 
 /* ============================================================================
  * Shared modal primitives
@@ -150,6 +151,7 @@ export default function ModalRoot(): React.JSX.Element | null {
           {entry.type === 'about' && <About />}
           {entry.type === 'workspaces' && <Workspaces />}
           {entry.type === 'commitHistory' && <CommitHistory />}
+          {entry.type === 'resumeSession' && <ResumeSession />}
         </div>
       ))}
     </>

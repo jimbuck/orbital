@@ -222,6 +222,20 @@ const COMMANDS = {
     )
   },
 
+  // A key event sent from MAIN (webContents.sendInputEvent), e.g. `mainkey T control shift`.
+  // Unlike `press` (CDP, renderer-only), it goes through before-input-event, so
+  // the shortcuts main handles (Ctrl+Shift+P, Ctrl+Shift+T, zoom) can be driven.
+  async mainkey(rest) {
+    if (!app) return console.log('ERROR: launch first')
+    const [keyCode, ...modifiers] = rest.trim().split(/\s+/)
+    await app.evaluate(({ BrowserWindow }, ev) => {
+      const wc = BrowserWindow.getAllWindows()[0].webContents
+      wc.sendInputEvent({ type: 'keyDown', ...ev })
+      wc.sendInputEvent({ type: 'keyUp', ...ev })
+    }, { keyCode, modifiers })
+    console.log(`mainkey ${[...modifiers, keyCode].join('+')}`)
+  },
+
   async sleep(ms) {
     await sleep(parseInt(ms, 10) || 500)
   },

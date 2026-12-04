@@ -57,6 +57,7 @@ Screenshots land in `%TEMP%\orbital-shots` (override: `SCREENSHOT_DIR`).
 | `panel` | print the right rail's text (git status + tasks) — the quickest state check |
 | `msg <text>` | fill the commit textarea (`\n` → newline) |
 | `type <text>` / `press <key>` | keyboard input |
+| `mainkey <key> [mods…]` | key event sent from main, e.g. `mainkey T control shift`: reaches shortcuts main handles in `before-input-event` (Ctrl+Shift+P/T, zoom), which `press` does not |
 | `wait <css-sel>` | wait for element (10s) |
 | `waittext <substr>` | poll page text for substring (15s); `waittext !<substr>` waits for it to disappear |
 | `eval <js>` / `text [sel]` | evaluate JS / print innerText |
