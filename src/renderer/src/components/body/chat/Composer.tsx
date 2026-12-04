@@ -45,7 +45,7 @@ const MENU_ROWS = 40
 const drafts = new Map<string, { text: string; images: ChatImage[]; pastes?: Paste[] }>()
 
 /** The live composer per tab, for text added from elsewhere (the conversation's Quote in reply). */
-const inserters = new Map<string, (text: string) => void>()
+const inserters = new Map<string, (text: string, images?: ChatImage[]) => void>()
 
 /** Text added to a draft: on a paragraph of its own after what is already there. */
 export function appendToDraft(draft: string, add: string): string {
@@ -55,15 +55,22 @@ export function appendToDraft(draft: string, add: string): string {
 ${add}` : add
 }
 
-/** Add text to a tab's composer and put the caret after it; kept in the draft when the composer is not mounted. */
-export function addToComposer(tabId: string, text: string): void {
+/**
+ * Add text (and images) to a tab's composer and put the caret after it; kept in
+ * the draft when the composer is not mounted.
+ */
+export function addToComposer(tabId: string, text: string, images: ChatImage[] = []): void {
   const live = inserters.get(tabId)
   if (live) {
-    live(text)
+    live(text, images)
     return
   }
   const draft = drafts.get(tabId) ?? { text: '', images: [] }
-  drafts.set(tabId, { ...draft, text: appendToDraft(draft.text, text) })
+  drafts.set(tabId, {
+    ...draft,
+    text: text ? appendToDraft(draft.text, text) : draft.text,
+    images: [...draft.images, ...images].slice(0, MAX_IMAGES)
+  })
 }
 
 export function __resetDrafts(): void {
@@ -242,7 +249,9 @@ export function Composer({
   /** Where the caret goes once text added from outside has rendered. */
   const caretAfterAdd = useRef<number | null>(null)
   useEffect(() => {
-    inserters.set(tabId, (add) => {
+    inserters.set(tabId, (add, added) => {
+      if (added?.length) setImages((cur) => [...cur, ...added].slice(0, MAX_IMAGES))
+      if (!add) return
       setText((cur) => {
         const next = appendToDraft(cur, add)
         caretAfterAdd.current = next.length

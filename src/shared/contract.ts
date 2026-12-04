@@ -59,6 +59,7 @@ import type {
   ApiKeyStatus,
   ChatAnswer,
   ChatEventEnvelope,
+  ChatImage,
   ChatInput,
   ChatPathTarget,
   ChatSnapshot,
@@ -506,6 +507,10 @@ export const contract = {
    * internal browser tab instead of a real OS popup window.
    */
   registerBrowserView: invoke<(webContentsId: number, worktreeId: string, paneId: string) => Promise<void>>(),
+  /** Copy the image at a point of a browser tab's page (the guest's own coordinates) to the clipboard. */
+  browserCopyImageAt: invoke<(webContentsId: number, x: number, y: number) => Promise<void>>(),
+  /** A screenshot of what a browser tab shows, sized and encoded to attach to a chat message. */
+  browserCapture: invoke<(webContentsId: number) => Promise<ChatImage>>(),
   /**
    * Hand an entry in a Worktree to the OS: open it with its registered
    * application (a folder opens in the file manager).

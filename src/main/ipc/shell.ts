@@ -11,6 +11,26 @@ import { createTabInWorktree } from '../tabs'
 import { handle } from './handle'
 import { projectSessionPath, repoPathOf, worktreeRepoPath } from './resolve'
 
+/** Where each registered browser tab's popups open, by its guest's webContents id. */
+const browserViews = new Map<number, { worktreeId: string; paneId: string }>()
+
+/** How long a blank popup has to navigate somewhere before it is shown as the window it is. */
+const POPUP_WAIT_MS = 3000
+const CAPTURE_MAX_WIDTH = 1600
+const CAPTURE_MAX_PNG_BYTES = 3 * 1024 * 1024
+
+/** What a popup may become: a page an Orbital browser tab can load. */
+function isTabUrl(url: string): boolean {
+  return /^(https?|blob):/i.test(url)
+}
+
+/** A browser tab's guest page, and only that: the renderer names it by id. */
+function guestOf(webContentsId: number): Electron.WebContents {
+  const wc = webContents.fromId(webContentsId)
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') throw new Error(`no browser view ${webContentsId}`)
+  return wc
+}
+
 /** Hand-offs to the OS and the embedded browser: external links, webview popups, Explorer, external terminals. */
 export function register(): void {
   const h = handle
@@ -24,16 +44,68 @@ export function register(): void {
   // intercepted on the guest's webContents in main. Route them to a NEW internal
   // browser tab in the same worktree/pane and deny the real popup window.
   h(IPC.registerBrowserView, (_e, webContentsId, worktreeId, paneId) => {
-    const wc = webContents.fromId(webContentsId)
-    if (!wc) return
+    const wc = guestOf(webContentsId)
+    // Called on every page load of the tab: the pane is refreshed (the tab may
+    // have moved), the listeners are bound once.
+    const known = browserViews.get(wc.id)
+    browserViews.set(wc.id, { worktreeId, paneId })
+    if (known) return
+    wc.once('destroyed', () => browserViews.delete(webContentsId))
+
+    const openAsTab = (url: string): void => {
+      const at = browserViews.get(webContentsId)
+      if (!at || !tables.worktrees.get(at.worktreeId)) return
+      createTabInWorktree(at.worktreeId, at.paneId, 'browser', { url })
+      runtime.broadcastState()
+    }
+
     wc.setWindowOpenHandler((details) => {
       const url = details.url
-      if (/^https?:\/\//i.test(url) && tables.worktrees.get(worktreeId)) {
-        createTabInWorktree(worktreeId, paneId, 'browser', { url })
-        runtime.broadcastState()
+      if (isTabUrl(url)) {
+        openAsTab(url)
+        return { action: 'deny' }
       }
+      // A blank popup is one the page fills itself: `window.open()` then
+      // `w.location = url` (Azure DevOps' "View raw log", OAuth flows). Let it
+      // open, unseen, and turn its first real navigation into a tab.
+      if (url === '' || url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: { show: false } }
+      logger.info('browser popup refused', { url: url.slice(0, 200) })
       return { action: 'deny' }
     })
+
+    wc.on('did-create-window', (win) => {
+      let settled = false
+      const settle = (): void => {
+        settled = true
+        clearTimeout(timer)
+      }
+      win.webContents.on('did-start-navigation', (details) => {
+        if (settled || !details.isMainFrame || !isTabUrl(details.url)) return
+        settle()
+        openAsTab(details.url)
+        win.destroy()
+      })
+      // Nothing navigated: the page wrote the popup's content itself, so the
+      // window is the only place it can be seen. Show it as it is.
+      const timer = setTimeout(() => {
+        if (settled || win.isDestroyed()) return
+        settle()
+        win.show()
+      }, POPUP_WAIT_MS)
+      win.once('closed', settle)
+    })
+  })
+  h(IPC.browserCopyImageAt, (_e, webContentsId, x, y) => {
+    guestOf(webContentsId).copyImageAt(Math.round(x), Math.round(y))
+  })
+  h(IPC.browserCapture, async (_e, webContentsId) => {
+    let image = await guestOf(webContentsId).capturePage()
+    const { width } = image.getSize()
+    if (width > CAPTURE_MAX_WIDTH) image = image.resize({ width: CAPTURE_MAX_WIDTH, quality: 'good' })
+    const png = image.toPNG()
+    // A busy page as PNG can outgrow what a chat image may be; JPEG keeps it small.
+    if (png.length <= CAPTURE_MAX_PNG_BYTES) return { mediaType: 'image/png', data: png.toString('base64'), name: 'page.png' }
+    return { mediaType: 'image/jpeg', data: image.toJPEG(85).toString('base64'), name: 'page.jpg' }
   })
   /* ---- OS hand-offs ------------------------------------------------------
    *

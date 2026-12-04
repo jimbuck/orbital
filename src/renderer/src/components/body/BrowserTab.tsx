@@ -3,12 +3,13 @@ import type { FC, HTMLAttributes, Ref } from 'react'
 import { ArrowLeft, ArrowRight, RotateCw, ExternalLink } from 'lucide-react'
 import type { Tab } from '@shared/types'
 import { fireAndForget } from '@renderer/lib/bridge'
+import { BrowserContextMenu, type BrowserMenuParams } from './BrowserContextMenu'
 
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
 // `webview` is a built-in Electron tag with no JSX typings — cast it loosely.
 const WebView = 'webview' as unknown as FC<
-  HTMLAttributes<HTMLElement> & { src?: string; ref?: Ref<HTMLElement> }
+  HTMLAttributes<HTMLElement> & { src?: string; ref?: Ref<HTMLElement>; allowpopups?: string }
 >
 
 /** Add a scheme if the user typed a bare host/path. */
@@ -69,6 +70,19 @@ export default function BrowserTab({ tab }: { tab: Tab }): JSX.Element {
     }
   }, [url, tab.worktreeId, tab.paneId])
 
+  // The page's right-click menu: Electron gives a <webview> none of its own.
+  const [menu, setMenu] = useState<{ params: BrowserMenuParams; at: { left: number; top: number } } | null>(null)
+  useEffect(() => {
+    const wv = webviewRef.current
+    if (!wv) return
+    const onMenu = (e: { params: BrowserMenuParams }): void => {
+      const box = (wv as HTMLElement).getBoundingClientRect()
+      setMenu({ params: e.params, at: { left: box.left, top: box.top } })
+    }
+    wv.addEventListener('context-menu', onMenu)
+    return () => wv.removeEventListener('context-menu', onMenu)
+  }, [url])
+
   const navigate = (): void => {
     const next = normalizeUrl(input)
     if (!next) return
@@ -116,11 +130,17 @@ export default function BrowserTab({ tab }: { tab: Tab }): JSX.Element {
         </button>
       </div>
       {url ? (
-        <WebView ref={webviewRef} src={url} className="min-h-0 w-full flex-1" />
+        // allowpopups: without it the page's new windows (target=_blank, window.open)
+        // are refused before main's handler sees them, and the click does nothing.
+        // Main turns each into a browser tab (see registerBrowserView).
+        <WebView ref={webviewRef} src={url} allowpopups="true" className="min-h-0 w-full flex-1" />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-faint">
           Enter a URL to start browsing
         </div>
+      )}
+      {menu && webviewRef.current && (
+        <BrowserContextMenu tab={tab} webview={webviewRef.current} params={menu.params} at={menu.at} onClose={() => setMenu(null)} />
       )}
     </div>
   )
