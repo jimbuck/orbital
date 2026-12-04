@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+## [1.56.1](https://github.com/jimbuck/orbital/compare/v1.56.0...v1.56.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **terminal:** right-click no longer pastes ([170254f](https://github.com/jimbuck/orbital/commit/170254f21b0392e6336ac7e9c981b04ee710094a))
+
 # [1.56.0](https://github.com/jimbuck/orbital/compare/v1.55.0...v1.56.0) (2026-12-04)
 
 
