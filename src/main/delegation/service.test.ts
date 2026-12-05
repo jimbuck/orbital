@@ -623,8 +623,7 @@ describe('blocked wakes from requests', () => {
 
 describe('approvalRefusal', () => {
   const cwd = resolve('/repo/wt')
-  it('approves reads in any mode, and edits inside the worktree in acceptEdits or auto', () => {
-    expect(approvalRefusal('claude', 'default', permission('a', 'Read', { file_path: '/etc/hosts' }), cwd)).toBeNull()
+  it('approves edits inside the worktree in acceptEdits or auto', () => {
     expect(approvalRefusal('claude', 'auto', permission('a', 'Edit', { file_path: 'src/a.ts' }), cwd)).toBeNull()
     expect(approvalRefusal('claude', 'acceptEdits', permission('a', 'NotebookEdit', { notebook_path: join(cwd, 'n.ipynb') }), cwd)).toBeNull()
   })
@@ -637,6 +636,20 @@ describe('approvalRefusal', () => {
     expect(approvalRefusal('claude', 'auto', permission('a', 'Bash', { command: 'ls' }), cwd)).toMatch(/can't tell whether/)
     expect(approvalRefusal('codex', 'acceptEdits', permission('a', 'shell', { command: 'ls' }), cwd)).toMatch(/beyond its sandbox/)
     expect(approvalRefusal('gemini', 'auto', permission('a', 'Read', {}), cwd)).toMatch(/gemini/)
+  })
+
+  it('never approves a read: one only asks when the mode does not allow it', () => {
+    expect(approvalRefusal('claude', 'default', permission('a', 'Read', { file_path: '/etc/hosts' }), cwd)).toMatch(/only asks when its mode/)
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Grep', { pattern: 'x' }), cwd)).toMatch(/only asks when its mode/)
+  })
+
+  it('never approves an edit to a protected path, inside the worktree or not', () => {
+    for (const file of ['.git/config', '.claude/settings.json', 'sub/.Claude/agents/x.md', '.vscode/tasks.json', '.husky/pre-commit', '.mcp.json', '.gitmodules', '.git']) {
+      expect(approvalRefusal('claude', 'auto', permission('a', 'Write', { file_path: file }), cwd)).toMatch(/protected path/)
+    }
+    // Lookalikes are ordinary files.
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Write', { file_path: '.github/workflows/ci.yml' }), cwd)).toBeNull()
+    expect(approvalRefusal('claude', 'auto', permission('a', 'Edit', { file_path: 'docs/.claude-notes.md' }), cwd)).toBeNull()
   })
 })
 

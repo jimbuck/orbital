@@ -980,19 +980,44 @@ export function requestText(req: ChatRequest): string {
   }
 }
 
-/** Claude tools that only read: every mode allows them. */
+/** Claude tools that only read. One only asks when its mode doesn't allow it (outside the allowed dirs, or a rule). */
 const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead'])
 /** Claude tools that edit the one file named by `file_path` (or `notebook_path`). */
 const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+/**
+ * Paths Claude Code asks about in every mode: its own config, git's internals,
+ * editor and hook config, shell profiles. A prompt for one of these is the
+ * human's call, so a parent may never approve it.
+ */
+const PROTECTED_DIRS: ReadonlySet<string> = new Set(['.git', '.claude', '.vscode', '.idea', '.husky'])
+const PROTECTED_FILES: ReadonlySet<string> = new Set([
+  '.gitconfig',
+  '.gitmodules',
+  '.mcp.json',
+  '.claude.json',
+  '.bashrc',
+  '.bash_profile',
+  '.zshrc',
+  '.profile'
+])
+
+/** Whether a path inside the worktree is one {@link PROTECTED_DIRS} / {@link PROTECTED_FILES} covers. */
+export function isProtectedPath(rel: string): boolean {
+  const parts = rel.split(/[\\/]+/).filter(Boolean).map((p) => p.toLowerCase())
+  const name = parts.at(-1) ?? ''
+  return parts.some((p) => PROTECTED_DIRS.has(p)) || PROTECTED_FILES.has(name)
+}
 
 /**
  * Why a parent may not approve a child's permission request, or null if it
  * may. A parent can never approve beyond the child's mode, and Orbital only
- * says yes where it can tell for sure what the mode allows: reads, and (in
- * acceptEdits or auto) edits to a file inside the child's worktree. Anything
- * else (shell commands, the web, other MCP tools) turns on permission rules
- * and a classifier Orbital can't see, so it is refused. So is every Codex
- * request: Codex only asks to go beyond the sandbox its mode sets.
+ * says yes where it can tell for sure what the mode allows: edits (in
+ * acceptEdits or auto) to an ordinary file inside the child's worktree.
+ * Anything else turns on permission rules and a classifier Orbital can't
+ * see, so it is refused: reads (which only ask when the mode doesn't allow
+ * them), protected paths (.git/, .claude/, ...), shell commands, the web,
+ * other MCP tools. So is every Codex request: Codex only asks to go beyond
+ * the sandbox its mode sets.
  */
 export function approvalRefusal(
   provider: string,
@@ -1004,7 +1029,9 @@ export function approvalRefusal(
     return "Codex only asks to go beyond its sandbox (workspace-write), which is exactly what its mode doesn't allow."
   }
   if (provider !== 'claude') return `Orbital can't tell what a ${provider} agent's mode allows.`
-  if (READ_TOOLS.has(req.tool)) return null
+  if (READ_TOOLS.has(req.tool)) {
+    return `a ${req.tool} only asks when its mode doesn't allow it (outside the worktree, or a permission rule).`
+  }
   if (EDIT_TOOLS.has(req.tool)) {
     if (mode !== 'acceptEdits' && mode !== 'auto') return `its mode (${mode ?? 'default'}) asks before every edit.`
     const input = (req.input ?? {}) as Record<string, unknown>
@@ -1012,6 +1039,7 @@ export function approvalRefusal(
     if (!file) return `Orbital can't tell which file the ${req.tool} call edits.`
     const rel = relative(cwd, resolve(cwd, file))
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) return `${file} is outside its worktree, where its mode doesn't let it edit.`
+    if (isProtectedPath(rel)) return `${file} is a protected path, which every mode asks the human about.`
     return null
   }
   return `Orbital can't tell whether its mode (${mode ?? 'default'}) allows ${req.tool}.`
