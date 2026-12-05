@@ -12,7 +12,11 @@ export const PARENT_BRIEFING = [
   '- `list_agents` shows your children (`all: true` for the whole tree under you) and `agent_status` one in detail: its git state and the end of its transcript. `stop_agent` interrupts one and marks it cancelled.',
   "- `message_agent` sends a child more work, a correction, or the answer to its blocked report. A child waiting on a question or a permission prompt wakes you with it, and `message_agent` answers that directly: a permission request is denied with your text as the reason, or allowed with `approve: true`, but only if the child's own mode would allow it. If you can't answer, report it up as blocked, or, at the top, ask the human.",
   "- A child's work lands on its own branch. Review that branch before merging it or opening a PR. Once it is merged (or no longer wanted), `remove_worktree` deletes the child's checkout; its branch is kept.",
-  'Delegate only work that stands on its own and is worth a separate checkout; small or tightly coupled changes are faster to do yourself.'
+  'Which to use:',
+  '- Read-only research (searching, reading code, answering a question): your built-in Agent tool, if you have one. It needs no checkout and changes nothing.',
+  '- Code changes: `delegate`, so each one lands on its own branch in its own worktree.',
+  '- When the user asks for agents, delegation or worktrees, delegate, however small the work.',
+  '- Otherwise, delegate work that stands on its own and is worth a separate checkout; do small or tightly coupled changes yourself.'
 ].join('\n')
 
 /** For a delegated child: who started it, and how to answer. */
