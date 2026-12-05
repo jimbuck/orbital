@@ -262,6 +262,10 @@ export class DelegationService {
   private readonly notified = new Set<string>()
   /** The origin of each tab's running turn. */
   private readonly turnOrigins = new Map<string, ChatOrigin>()
+  /** The messages each tab's running turn carried: back to the inbox if that turn errors. */
+  private readonly carried = new Map<string, string[]>()
+  /** How each tab's last turn ended, for a send told it went out after its turn had already ended. */
+  private readonly lastEnd = new Map<string, TurnEnd['state']>()
 
   constructor(deps: DelegationDeps) {
     this.deps = deps
@@ -542,6 +546,7 @@ export class DelegationService {
   turnStarted(tabId: string, origin: ChatOrigin): void {
     this.reported.delete(tabId)
     this.turnOrigins.set(tabId, origin)
+    this.lastEnd.delete(tabId)
     if (origin === 'human' && this.deps.store.rootWakes(tabId) > 0) this.resetWakes(tabId)
   }
 
@@ -600,6 +605,9 @@ export class DelegationService {
     for (const key of [...this.notified]) if (key.startsWith(requestKey(tabId, ''))) this.notified.delete(key)
     this.reported.delete(tabId)
     this.capNoticed.delete(tabId)
+    this.turnOrigins.delete(tabId)
+    this.carried.delete(tabId)
+    this.lastEnd.delete(tabId)
     this.deps.changed?.()
   }
 
@@ -639,6 +647,16 @@ export class DelegationService {
     const reported = this.reported.has(tabId)
     this.reported.delete(tabId)
     this.turnOrigins.delete(tabId)
+    this.lastEnd.set(tabId, end.state)
+    // What an errored turn carried never got its answer: it waits again, and
+    // goes with the next send or wake rather than straight back into the error.
+    const carried = this.carried.get(tabId)
+    this.carried.delete(tabId)
+    if (end.state === 'error' && carried?.length) {
+      this.deps.store.markUndelivered(carried)
+      this.deps.changed?.()
+    }
+    const retryNow = !(end.state === 'error' && carried?.length)
     const facts = this.deps.tab(tabId)
     const link = facts?.delegation
     const d = link ? this.deps.store.get(link.id) : undefined
@@ -649,7 +667,7 @@ export class DelegationService {
       if (end.state === 'done' && !reported) {
         // Still waiting on children it started: their reports wake it, and it
         // reports when it has them. Ending the turn now isn't being done.
-        if (facts && this.waitingOnChildren(tabId, facts.projectId)) return this.afterTurn(tabId, end)
+        if (facts && this.waitingOnChildren(tabId, facts.projectId)) return this.afterTurn(tabId, end, retryNow)
         // The parent must never be left waiting because the model forgot to report.
         const text = end.lastMessage ?? '(It ended its turn without writing anything.)'
         this.post(d, text.trimEnd().endsWith('?') ? 'blocked' : 'done', text, true)
@@ -657,14 +675,27 @@ export class DelegationService {
         this.post(d, 'failed', end.error ?? 'Its turn ended in an error.', true)
       }
     }
-    this.afterTurn(tabId, end)
+    this.afterTurn(tabId, end, retryNow)
   }
 
   /** Delivery once a turn has ended. */
-  private afterTurn(tabId: string, end: TurnEnd): void {
+  private afterTurn(tabId: string, end: TurnEnd, retryNow: boolean): void {
     // An interrupted turn was stopped on purpose (by the human, a view switch,
     // stop_agent): don't start another behind it. What waits goes with the next send.
-    if (end.state !== 'interrupted') void this.deliver(tabId)
+    if (end.state !== 'interrupted' && retryNow) void this.deliver(tabId)
+  }
+
+  /**
+   * Mark what a send carried delivered, remembering it against the turn it
+   * started. Returns false, leaving it waiting, when that turn has already
+   * ended in an error (a driver that fails as it starts).
+   */
+  private carry(tabId: string, ids: string[]): boolean {
+    const running = this.turnOrigins.has(tabId)
+    if (!running && this.lastEnd.get(tabId) === 'error') return false
+    this.deps.store.markDelivered(ids)
+    if (running) this.carried.set(tabId, ids)
+    return true
   }
 
   /** Whether a tab has children it started that are still running (no outcome yet, or orphaned to it). */
@@ -681,8 +712,7 @@ export class DelegationService {
     return {
       text: this.formatInbox(inbox),
       sent: () => {
-        this.deps.store.markDelivered(inbox.map((m) => m.id))
-        this.capNoticed.delete(tabId)
+        if (this.carry(tabId, inbox.map((m) => m.id))) this.capNoticed.delete(tabId)
         this.deps.changed?.()
       }
     }
@@ -866,7 +896,8 @@ export class DelegationService {
     return {
       input: { text: this.formatInbox(inbox), origin },
       sent: () => {
-        this.deps.store.markDelivered(inbox.map((m) => m.id))
+        this.carry(tabId, inbox.map((m) => m.id))
+        // Counted even when the turn errored: a retry is a wake too, so the caps bound them.
         for (const id of waking) this.deps.store.addWake(id)
         this.capNoticed.delete(tabId)
         this.deps.changed?.()

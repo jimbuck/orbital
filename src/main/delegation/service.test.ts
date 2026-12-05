@@ -450,6 +450,36 @@ describe('delivery', () => {
     expect(w.driver('root').sent[1]).toMatchObject({ origin: 'agent-update', text: expect.stringContaining('A done') })
   })
 
+  it('puts what a wake carried back in the inbox when the turn it started errors, without retrying at once', async () => {
+    const w = await twoChildren()
+    w.driver(w.a).finish('done', 'A done')
+    await flush()
+    expect(w.driver('root').sent).toHaveLength(1)
+    expect(w.store.inbox('root')).toEqual([])
+    w.driver('root').finish('error', undefined, 'API overloaded')
+    await flush()
+    expect(w.store.inbox('root')).toMatchObject([{ kind: 'done', text: 'A done', deliveredAt: null }])
+    expect(w.driver('root').sent).toHaveLength(1)
+    // It goes with the next send.
+    await w.session('root')!.send({ text: 'try again' })
+    expect(w.driver('root').sent[1].preamble?.[0].text).toContain('A done')
+    expect(w.store.inbox('root')).toEqual([])
+    // A turn that finishes keeps what it carried delivered.
+    w.driver('root').finish('done', 'ok')
+    await flush()
+    expect(w.store.inbox('root')).toEqual([])
+  })
+
+  it("puts the updates riding with the human's message back when that turn errors", async () => {
+    const w = await twoChildren()
+    w.service.report(w.a, { kind: 'progress', text: 'step 1' })
+    await w.session('root')!.send({ text: 'status?' })
+    expect(w.store.inbox('root')).toEqual([])
+    w.driver('root').finish('error', undefined, 'boom')
+    await flush()
+    expect(w.store.inbox('root')).toMatchObject([{ kind: 'progress', text: 'step 1' }])
+  })
+
   it('stops waking a parent at the per-delegation cap and says so once, until the human sends', async () => {
     const w = await twoChildren({ maxWakesPerDelegation: 1 })
     w.service.report(w.a, { kind: 'blocked', text: 'Which DB?' })

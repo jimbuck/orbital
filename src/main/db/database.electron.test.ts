@@ -1761,6 +1761,11 @@ describe('delegations', () => {
     expect(tables.delegations.inbox(root)).toEqual([])
     tables.delegations.markDelivered([up.id])
     expect(tables.delegations.inbox(child).map((m) => m.id)).toEqual([down.id])
+    // Put back (the turn that carried it errored), then delivered again.
+    tables.delegations.markUndelivered([up.id])
+    expect(tables.delegations.inbox(child).map((m) => m.id)).toEqual([up.id, down.id])
+    tables.delegations.markDelivered([up.id])
+    expect(tables.delegations.inbox(child).map((m) => m.id)).toEqual([down.id])
 
     tables.delegations.addWake(d1.id)
     tables.delegations.addWake(d2.id)

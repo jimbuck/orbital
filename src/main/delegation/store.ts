@@ -60,6 +60,8 @@ export interface DelegationStore {
    */
   inbox(tabId: string): DelegationMessage[]
   markDelivered(ids: string[]): void
+  /** Put delivered messages back in their inbox (the turn that carried them errored). */
+  markUndelivered(ids: string[]): void
 }
 
 /**
@@ -156,6 +158,9 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
     markDelivered(list) {
       const t = now()
       for (const m of msgs) if (list.includes(m.id)) m.deliveredAt = t
+    },
+    markUndelivered(list) {
+      for (const m of msgs) if (list.includes(m.id)) m.deliveredAt = null
     }
   }
   return store

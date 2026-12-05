@@ -1639,6 +1639,13 @@ export const delegations = {
       const set = getDb().prepare('UPDATE delegation_messages SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL')
       for (const mid of ids) set.run(t, mid)
     })
+  },
+  markUndelivered(ids) {
+    if (!ids.length) return
+    writeTx(() => {
+      const unset = getDb().prepare('UPDATE delegation_messages SET delivered_at = NULL WHERE id = ?')
+      for (const mid of ids) unset.run(mid)
+    })
   }
 } satisfies DelegationStore
 
