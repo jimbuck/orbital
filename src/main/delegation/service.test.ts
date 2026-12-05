@@ -180,7 +180,7 @@ function world(limits: Partial<DelegationSettings> = {}, extra: Partial<Delegati
     service.tabClosing(id, { children, transcript: sessions.get(id)?.recentItems(20) })
     tabs.delete(id)
     sessions.delete(id)
-    for (const d of store.listOpen()) if (d.parentTabId === id) store.setParent(d.id, null)
+    store.tabRemoved(id)
   }
 
   /** The app quits mid-whatever and starts again: new sessions over the same logs and tables. */
@@ -768,6 +768,15 @@ describe('closing tabs', () => {
     expect(w.store.list('p1').map((d) => d.outcome)).toEqual(['cancelled', 'cancelled'])
     expect(w.tabs.get(g)?.status).toBe('idle')
     expect(w.store.messages(w.store.bySeq('p1', 2)!.id)).toEqual([])
+  })
+
+  it('lets an orphan whose root closed delegate, heading its own tree', async () => {
+    const w = await withChild()
+    w.closeTab('root')
+    expect(w.d()).toMatchObject({ rootTabId: null, outcome: 'orphaned' })
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    expect(w.store.bySeq('p1', 2)).toMatchObject({ parentTabId: w.child, rootTabId: w.child, depth: 2 })
+    expect(w.tabs.get(g)?.delegation).toMatchObject({ parentTabId: w.child, rootTabId: w.child })
   })
 
   it("keeps the reports of a closed root's orphans on their delegation", async () => {

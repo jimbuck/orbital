@@ -280,7 +280,11 @@ export class DelegationService {
     if (!brief) throw new Error('A brief is required: the child sees nothing but it.')
     const limits = this.deps.settings()
     const depth = (caller.delegation?.depth ?? 0) + 1
-    const rootTabId = caller.delegation?.rootTabId ?? callerTabId
+    // From the row, not the tab's config: the row's root goes NULL when the
+    // root tab closes, and the config's id would then point at no tab. An
+    // orphan whose root is gone heads its own tree from here down.
+    const own = caller.delegation ? this.deps.store.get(caller.delegation.id) : undefined
+    const rootTabId = own?.rootTabId ?? callerTabId
     if (depth > limits.maxDepth) {
       throw new Error(
         `Can't delegate: the child would be ${depth} levels deep, and the limit is ${limits.maxDepth}. Do this part yourself${caller.delegation ? ', or report it to your parent as blocked' : ''}.`

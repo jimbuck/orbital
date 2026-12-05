@@ -73,12 +73,22 @@ export function isOpen(outcome: DelegationOutcome | null): boolean {
 }
 
 /** In-memory {@link DelegationStore}, for tests. */
-export function memoryDelegationStore(now: () => number = Date.now): DelegationStore {
+export function memoryDelegationStore(now: () => number = Date.now): DelegationStore & {
+  /** A tab's row went: its id goes NULL wherever it is used, as ON DELETE SET NULL does. */
+  tabRemoved(tabId: string): void
+} {
   const rows = new Map<string, Delegation>()
   const msgs: DelegationMessage[] = []
   let ids = 0
   const open = (d: Delegation): boolean => isOpen(d.outcome)
-  const store: DelegationStore = {
+  const store: DelegationStore & { tabRemoved(tabId: string): void } = {
+    tabRemoved(tabId) {
+      for (const d of rows.values()) {
+        if (d.parentTabId === tabId) d.parentTabId = null
+        if (d.childTabId === tabId) d.childTabId = null
+        if (d.rootTabId === tabId) d.rootTabId = null
+      }
+    },
     create(input) {
       const seq = Math.max(0, ...[...rows.values()].filter((d) => d.projectId === input.projectId).map((d) => d.seq)) + 1
       const t = now()
