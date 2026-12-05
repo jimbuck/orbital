@@ -143,6 +143,15 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true
 }
 
+
+/** The artifact each chat tab has docked beside it, and how wide, across remounts. */
+const dockedBeside = new Map<string, { id: string; ratio: number }>()
+
+/** Test hook. */
+export function __resetDockedBeside(): void {
+  dockedBeside.clear()
+}
+
 export default function ChatView({ tab, active }: { tab: Tab; active: boolean }): JSX.Element {
   installChatStyles()
   const tabId = tab.id
@@ -194,11 +203,17 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
   }
 
   /* ---- The artifact docked beside --------------------------------------- */
-  const [besideId, setBesideId] = useState<string | null>(null)
+  // Kept per tab outside the component: splitting or closing a pane remounts
+  // the view, and the docked artifact should still be there after.
+  const [besideId, setBesideId] = useState<string | null>(() => dockedBeside.get(tabId)?.id ?? null)
   const beside = useChat(tabId, (s) =>
     besideId ? s?.items.find((i): i is ItemOf<'artifact'> => i.kind === 'artifact' && i.id === besideId) : undefined
   )
-  const [ratio, setRatio] = useState(0.46)
+  const [ratio, setRatio] = useState(() => dockedBeside.get(tabId)?.ratio ?? 0.46)
+  useEffect(() => {
+    if (besideId) dockedBeside.set(tabId, { id: besideId, ratio })
+    else dockedBeside.delete(tabId)
+  }, [tabId, besideId, ratio])
   const [dragging, setDragging] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const dragCleanup = useRef<(() => void) | null>(null)

@@ -4,7 +4,7 @@ import type { AgentSetupStatus, ChatAnswer, ChatEvent, ChatEventEnvelope, ChatIn
 import type { Tab, Worktree } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { __flushChat, __resetChatStore, chatState } from '@renderer/lib/chatStore'
-import ChatView from './ChatView'
+import ChatView, { __resetDockedBeside } from './ChatView'
 import { __resetDrafts } from './Composer'
 import { __resetFileRefs } from './fileRefs'
 import {
@@ -113,6 +113,7 @@ beforeEach(() => {
   __resetDrafts()
   __resetFileRefs()
   __resetMarkdownCache()
+  __resetDockedBeside()
   vi.clearAllMocks()
   useViewSwitch.setState({ prompt: null, switching: null })
   bridge = null
@@ -250,6 +251,18 @@ describe('the conversation', () => {
     expect(screen.getByTestId('artifact-pane').textContent).toContain('Status flow')
     expect(screen.getByRole('separator', { name: 'Resize the artifact pane' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close pane' }))
+    expect(screen.queryByTestId('artifact-pane')).toBeNull()
+  })
+
+  it('keeps the docked artifact when the view remounts (a pane split or close)', async () => {
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Open beside' }))
+    cleanup()
+    await mount()
+    expect(screen.getByTestId('artifact-pane').textContent).toContain('Status flow')
+    fireEvent.click(screen.getByRole('button', { name: 'Close pane' }))
+    cleanup()
+    await mount()
     expect(screen.queryByTestId('artifact-pane')).toBeNull()
   })
 
