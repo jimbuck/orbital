@@ -96,7 +96,9 @@ jobs:
   build:
     needs: version
     strategy:
-      fail-fast: true
+      # Publish needs every platform anyway; letting the others finish means a
+      # flake on one is a single "re-run failed jobs", not three.
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -133,7 +135,17 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # npm ci flakes now and then (a prebuild download that fails, then a
+      # node-gyp fallback with no compiler): try it up to three times.
+      - name: npm ci (with retries)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            npm ci && exit 0
+            echo "::warning::npm ci failed (attempt $attempt of 3)"
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - run: npm run typecheck
 
