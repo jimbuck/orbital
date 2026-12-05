@@ -567,9 +567,12 @@ describe('worktree remove', () => {
 
   beforeEach(() => removeWorktree.mockClear())
 
-  /** As the CLI sends it from a terminal in `from`. */
-  const remove = (from: string, args: Record<string, unknown>) =>
-    handleControl({ cmd: 'worktree-remove', repoId, worktreeId: from, args })
+  /** As the CLI sends it from a terminal in `from` (a shell tab opened there). */
+  const remove = (from: string, args: Record<string, unknown>) => {
+    const wt = tables.worktrees.get(from)!
+    const shell = tables.tabs.create({ worktreeId: from, paneId: wt.panes[0].id, type: 'terminal' })
+    return handleControl({ cmd: 'worktree-remove', repoId, worktreeId: from, terminalId: shell.id, args })
+  }
 
   it('removes a worktree by name, branch or id, checkout and all, and keeps the branch', async () => {
     const { here, login } = checkouts()
@@ -594,14 +597,32 @@ describe('worktree remove', () => {
     expect(removeWorktree).not.toHaveBeenCalled()
   })
 
-  it('refuses a worktree whose agent is working or waiting, unless forced', async () => {
+  it('refuses a worktree whose agent is working or waiting, unless told to stop it; --force alone does not', async () => {
     const { here, login } = checkouts()
     for (const status of ['working', 'needs_attention'] as const) {
       tables.tabs.updateStatus(login.tab.id, status)
-      expect(await remove(here.wt.id, { worktree: 'login' })).toMatchObject({ ok: false, error: expect.stringMatching(/is working.*--force/) })
+      expect(await remove(here.wt.id, { worktree: 'login' })).toMatchObject({ ok: false, error: expect.stringMatching(/is working.*--stop-agents/) })
+      expect(await remove(here.wt.id, { worktree: 'login', force: true })).toMatchObject({ ok: false, error: expect.stringMatching(/is working/) })
     }
     expect(removeWorktree).not.toHaveBeenCalled()
-    expect((await remove(here.wt.id, { worktree: 'login', force: true })).ok).toBe(true)
+    // Stopping the agent doesn't discard changes: the lifecycle still refuses them without --force.
+    expect((await remove(here.wt.id, { worktree: 'login', stopAgents: true })).ok).toBe(true)
+    expect(removeWorktree).toHaveBeenLastCalledWith(login.wt.id, { removeWorktree: true, force: false })
+    expect((await remove(here.wt.id, { worktree: 'login', stopAgents: true, force: true })).ok).toBe(true)
+    expect(removeWorktree).toHaveBeenLastCalledWith(login.wt.id, { removeWorktree: true, force: true })
+  })
+
+  it('needs a terminal Orbital knows, and refuses a delegated agent', async () => {
+    const { here, login } = checkouts()
+    const bare = await handleControl({ cmd: 'worktree-remove', repoId, worktreeId: here.wt.id, args: { worktree: 'login' } })
+    expect(bare).toMatchObject({ ok: false, error: expect.stringMatching(/no ORBITAL_TERMINAL_ID/) })
+    const ghost = await handleControl({ cmd: 'worktree-remove', repoId, worktreeId: here.wt.id, terminalId: 'nope', args: { worktree: 'login' } })
+    expect(ghost).toMatchObject({ ok: false, error: expect.stringMatching(/no terminal 'nope'/) })
+    // The agent in `here` was started by another agent's delegate.
+    tables.tabs.updateConfig(here.tab.id, { delegation: { id: 'd1', parentTabId: login.tab.id, rootTabId: login.tab.id, depth: 1 } })
+    const delegated = await handleControl({ cmd: 'worktree-remove', repoId, worktreeId: here.wt.id, terminalId: here.tab.id, args: { worktree: 'login' } })
+    expect(delegated).toMatchObject({ ok: false, error: expect.stringMatching(/remove_worktree tool/) })
+    expect(removeWorktree).not.toHaveBeenCalled()
   })
 
   it("passes on the lifecycle's own refusal of uncommitted changes", async () => {

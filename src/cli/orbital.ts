@@ -34,7 +34,7 @@ Usage:
   orbital worktree new [--worktree <branch>] [--existing-branch <branch>] [--base <ref>] [--task <number>] [--repo <name|id>] [name]
                        [--agent] [--profile <name>] [--prompt "<text>"]
   orbital worktree sync
-  orbital worktree remove <name|branch|id> [--force] [--repo <name|id>]
+  orbital worktree remove <name|branch|id> [--stop-agents] [--force] [--repo <name|id>]
   orbital tab new <terminal|browser|file|agent|search> [arg] [--repo <name|id>] [--worktree <name|branch>]
   orbital tab new agent [profile] --prompt "<text>" [--repo <name|id>] [--worktree <name|branch>]
   orbital task add "<title>" [--description <text>] [--tags <a,b,c>] [--repo <name|id> | --no-repo]
@@ -81,8 +81,9 @@ Options:
                how to hand it back) unless --prompt says otherwise.
   --profile    on \`worktree new\` / \`task start\`: which configured agent to start
                (implies --agent). Without it the repo's default runs.
-  --force      on \`worktree remove\`: remove it even while its agent is working, and
-               discard its uncommitted changes. Without it either one refuses.
+  --stop-agents  on \`worktree remove\`: remove it even while its agent is working.
+  --force      on \`worktree remove\`: discard its uncommitted changes. Without the
+               two flags, a working agent or uncommitted changes refuse.
   --all        on \`agents\`: every delegated agent of the project, finished ones too.
                Without it only the open ones (working, waiting, blocked, or orphaned).
   --any        on \`agent wait\`: return when any one of the agents settles, not all.
@@ -172,7 +173,7 @@ interface ParsedArgs {
  * Flags that never take a value, so the token after one stays a positional:
  * `task add --no-repo "Title"` must not read "Title" as the flag's value.
  */
-const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent', 'any', 'force'])
+const BOOLEAN_FLAGS = new Set(['all', 'archived', 'no-repo', 'all-repos', 'rail', 'top', 'agent', 'any', 'force', 'stop-agents'])
 
 /**
  * Split tokens into positionals and `--flag value` / `--flag=value` pairs.
@@ -318,7 +319,17 @@ function buildRequest(argv: string[]): ControlRequest {
       if (rest[0] === 'remove') {
         const { positionals, flags } = parseArgs(rest.slice(1))
         if (positionals.length !== 1) usageError()
-        return request('worktree-remove', withRepo({ worktree: positionals[0], ...('force' in flags ? { force: true } : {}) }, flags))
+        return request(
+          'worktree-remove',
+          withRepo(
+            {
+              worktree: positionals[0],
+              ...('force' in flags ? { force: true } : {}),
+              ...('stop-agents' in flags ? { stopAgents: true } : {})
+            },
+            flags
+          )
+        )
       }
       if (rest[0] !== 'new') usageError()
       return worktreeNewRequest(rest.slice(1))

@@ -176,8 +176,8 @@ when it is created — once. They are not kept in sync afterwards, so if the roo
 checkout's copies have changed, \`orbital worktree sync\` copies them again
 (overwriting this worktree's). \`worktree remove\` is the cockpit's delete, and
 no more: it refuses the root checkout, this terminal's own worktree, uncommitted
-changes, and a worktree whose agent is working; \`--force\` overrides the last
-two (discarding the changes). \`task start\` is the scriptable form of the
+changes, and a worktree whose agent is working. \`--stop-agents\` removes it
+with its agent running; \`--force\` discards the uncommitted changes. \`task start\` is the scriptable form of the
 cockpit's play button: it creates the worktree in the task's repo, links the
 task to it, and moves the task to \`in-progress\`. A task filed under no repo
 needs \`--repo\` to say where; starting it files it under that repo.

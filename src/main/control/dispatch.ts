@@ -290,19 +290,33 @@ const handlers: Record<ControlCommand, Handler> = {
     // For humans and scripts. The caller's identity is only what its env
     // claims (any process can say it is any tab), so this may do no more than
     // the rail's own delete: never the root checkout, never the caller's own
-    // worktree, and not while an agent there is mid-turn unless --force.
+    // worktree, not while an agent there is mid-turn unless --stop-agents, and
+    // uncommitted changes only with --force. It needs a terminal Orbital knows
+    // (scopeRequest has checked it is in the claimed worktree), and refuses a
+    // delegated agent's: those go through remove_worktree, which checks the
+    // worktree is one delegation opened under them.
     const ref = req.args.worktree !== undefined ? String(req.args.worktree).trim() : ''
     if (!ref) return { ok: false, error: 'say which worktree: orbital worktree remove <name|branch|id>' }
+    if (!req.terminalId) return { ok: false, error: 'run this from a terminal in Orbital (no ORBITAL_TERMINAL_ID in environment)' }
+    const caller = tables.tabs.get(req.terminalId)
+    if (!caller) return { ok: false, error: `no terminal '${req.terminalId}' in Orbital` }
+    if (caller.config.delegation) {
+      return { ok: false, error: 'a delegated agent removes worktrees with the remove_worktree tool, not the CLI' }
+    }
     const target = tabTarget(req)
     const wt = target.worktreeId ? tables.worktrees.get(target.worktreeId) : undefined
     if (!wt) return { ok: false, error: target.error ?? `no worktree '${ref}'` }
     if (wt.kind !== 'linked') return { ok: false, error: `${wt.name} is the repo's root checkout, which is never removed` }
-    if (wt.id === req.worktreeId) return { ok: false, error: `${wt.name} is this terminal's own worktree; remove it from another one, or from the cockpit` }
+    if (wt.id === caller.worktreeId || wt.id === req.worktreeId) {
+      return { ok: false, error: `${wt.name} is this terminal's own worktree; remove it from another one, or from the cockpit` }
+    }
+    // Two separate overrides: one stops a running agent, the other discards work.
     const force = flag(req.args.force)
+    const stopAgents = flag(req.args.stopAgents)
     // needs_attention is a turn held on a request: as live as working.
     const busy = wt.panes.flatMap((p) => p.tabs).filter((t) => t.type === 'agent' && (t.status === 'working' || t.status === 'needs_attention'))
-    if (busy.length && !force) {
-      return { ok: false, error: `an agent in ${wt.name} is working; stop it first, or pass --force to remove the worktree anyway` }
+    if (busy.length && !stopAgents) {
+      return { ok: false, error: `an agent in ${wt.name} is working; stop it first, or pass --stop-agents to remove the worktree anyway` }
     }
     // The same path as the rail's delete: it refuses uncommitted changes
     // unless forced, before tearing anything down, and keeps the branch.
