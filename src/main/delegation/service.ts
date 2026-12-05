@@ -119,6 +119,8 @@ export interface ChildLaunch {
   repo: string | null
   branch: string
   path: string
+  /** The worktree's id when it was opened for this child (not an existing one it was started in). */
+  createdWorktreeId?: string
 }
 
 export interface DelegationDeps {
@@ -298,7 +300,7 @@ export class DelegationService {
       this.deps.changed?.()
       throw err
     }
-    this.deps.store.setChild(d.id, child.tabId)
+    this.deps.store.setChild(d.id, child.tabId, child.createdWorktreeId ?? null)
     this.deps.changed?.()
     const handle = handleOf(d)
     return [
@@ -367,8 +369,10 @@ export class DelegationService {
 
   /**
    * Remove the worktree a child ran in (docs/agent-delegation-plan.md §9):
-   * only a child's under the caller, never a root checkout or the caller's
-   * own, and not one holding agents from outside the caller's subtree. Its
+   * only a child's under the caller, and only one delegation opened for a
+   * child in the caller's subtree (never one an agent was merely started in),
+   * never a root checkout or the caller's own, and not one holding agents
+   * from outside the caller's subtree. Its
    * agents are stopped first; an open delegation ends `cancelled`, a settled
    * one keeps its outcome. The branch is kept. Uncommitted changes refuse
    * unless `force`, checked before anything is stopped.
@@ -385,6 +389,9 @@ export class DelegationService {
     }
     if (wt.kind !== 'linked') throw new Error(`${handle} runs in ${wt.name}, a root checkout, which is never removed.`)
     if (worktreeOf(callerTabId)?.id === wt.id) throw new Error(`${wt.name} is your own worktree; you can't remove it from inside.`)
+    if (!this.openedUnder(wt.id, callerTabId)) {
+      throw new Error(`${wt.name} wasn't opened by a delegation under you (${handle} was started in it), so it isn't yours to remove.`)
+    }
     const strangers = wt.agentTabIds.filter((t) => !this.underCaller(t, callerTabId))
     if (strangers.length) {
       throw new Error(`${wt.name} also holds ${strangers.length === 1 ? 'an agent' : 'agents'} not under you, so it isn't yours to remove.`)
@@ -408,7 +415,8 @@ export class DelegationService {
 
   /**
    * A root's child worktrees that can go without losing anything: each one a
-   * settled child of the tree ran in, idle, holding no agents from elsewhere,
+   * worktree the tree opened for a child that has settled, idle, holding no
+   * agents from elsewhere,
    * with no uncommitted changes and its branch merged into the root's branch
    * (same repo) or its repo's root checkout branch. Git runs on every call,
    * so the renderer asks for it when it offers the cleanup, not per broadcast.
@@ -425,6 +433,8 @@ export class DelegationService {
       if (!d.childTabId || isOpen(d.outcome)) continue
       const wt = worktreeOf(d.childTabId)
       if (!wt || wt.kind !== 'linked' || wt.id === root?.id) continue
+      // Only a worktree this tree opened for a child, never one a child was merely started in.
+      if (!all.some((o) => o.worktreeId === wt.id)) continue
       const entry = byWorktree.get(wt.id) ?? { wt, ds: [] }
       entry.ds.push(d)
       byWorktree.set(wt.id, entry)
@@ -723,6 +733,13 @@ export class DelegationService {
   private async interrupt(d: Delegation): Promise<void> {
     const session = d.childTabId ? this.deps.session(d.childTabId) : undefined
     if (session?.busy()) await session.interrupt().catch(() => undefined)
+  }
+
+  /** Whether a delegation in the caller's subtree opened this worktree for its child. */
+  private openedUnder(worktreeId: string, callerTabId: string): boolean {
+    const projectId = this.deps.tab(callerTabId)?.projectId
+    if (!projectId) return false
+    return this.deps.store.list(projectId).some((d) => d.worktreeId === worktreeId && this.inSubtree(d, callerTabId))
   }
 
   /** Whether a tab is a delegated child somewhere under the caller. */

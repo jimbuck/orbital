@@ -582,6 +582,11 @@ export interface Delegation {
    * something to show. Null while the tab is open.
    */
   transcript: string | null
+  /**
+   * The worktree delegation opened for this child, or null when it started in
+   * one that already existed. Only these may be removed by remove_worktree.
+   */
+  worktreeId: string | null
   createdAt: number
   updatedAt: number
 }

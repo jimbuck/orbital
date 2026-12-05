@@ -154,8 +154,17 @@ function world(limits: Partial<DelegationSettings> = {}, extra: Partial<Delegati
         if (args.worktree === 'boom') throw new Error('git failed')
         const id = `c${++n}`
         const tab = addTab(id, link)
+        // Started in an existing worktree when one is named; otherwise one is opened for it.
+        if (args.worktree) tab.worktree = args.worktree
         void session(id)!.send({ text: args.brief, origin: 'delegation-brief' })
-        return { tabId: id, worktree: tab.worktree, repo: tab.repo, branch: tab.branch, path: tab.path }
+        return {
+          tabId: id,
+          worktree: tab.worktree,
+          repo: tab.repo,
+          branch: tab.branch,
+          path: tab.path,
+          ...(args.worktree ? {} : { createdWorktreeId: tab.worktree })
+        }
       }
     },
     ...extra
@@ -871,6 +880,23 @@ describe('remove_worktree', () => {
     await expect(w.service.removeWorktree(c1, { handle: '@3' })).rejects.toThrow(/tab is closed/)
     expect(w.removed).toEqual([])
     expect(w.store.list('p1').map((d) => d.outcome)).toEqual([null, null, 'cancelled'])
+  })
+
+  it('refuses a worktree delegation did not open, even for a child started in it', async () => {
+    const w = withWorktrees()
+    w.addTab('human').worktree = 'wt-mine'
+    const child = w.childOf(await w.service.delegate('root', { brief: 'do it', worktree: 'wt-mine' }))
+    w.tabs.delete('human')
+    await flush()
+    expect(w.store.bySeq('p1', 1)).toMatchObject({ worktreeId: null })
+    await expect(w.service.removeWorktree('root', { handle: '@1' })).rejects.toThrow(/wt-mine wasn't opened by a delegation under you/)
+    expect(w.removed).toEqual([])
+    expect(w.tabs.get(child)?.status).toBe('working')
+    // Nor is it offered for cleanup once the child is done and its branch merged.
+    w.driver(child).finish('done', 'done')
+    await flush()
+    w.merged.add('b-wt-mine->b-root')
+    expect(await w.service.mergedChildWorktrees('root')).toEqual([])
   })
 
   it('refuses uncommitted changes before stopping anything, unless forced', async () => {

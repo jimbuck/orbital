@@ -1491,6 +1491,7 @@ function mapDelegation(r: any): Delegation {
     result: r.result ?? null,
     autoWakes: r.auto_wakes,
     transcript: r.transcript ?? null,
+    worktreeId: r.worktree_id ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at
   }
@@ -1545,8 +1546,10 @@ export const delegations = {
   list(projectId) {
     return getDb().prepare('SELECT * FROM delegations WHERE project_id = ? ORDER BY seq').all(projectId).map(mapDelegation)
   },
-  setChild(did, tabId) {
-    getDb().prepare('UPDATE delegations SET child_tab_id = ?, updated_at = ? WHERE id = ?').run(tabId, now(), did)
+  setChild(did, tabId, worktreeId = null) {
+    getDb()
+      .prepare('UPDATE delegations SET child_tab_id = ?, worktree_id = ?, updated_at = ? WHERE id = ?')
+      .run(tabId, worktreeId, now(), did)
   },
   setParent(did, tabId) {
     getDb().prepare('UPDATE delegations SET parent_tab_id = ?, updated_at = ? WHERE id = ?').run(tabId, now(), did)

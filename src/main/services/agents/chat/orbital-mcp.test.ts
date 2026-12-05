@@ -239,7 +239,8 @@ describe('orbital MCP delegation tools', () => {
       session: () => undefined,
       prepareChild: async () => async (link) => {
         const t = add(`c${++n}`, link)
-        return { tabId: t.tabId, worktree: t.worktree, repo: t.repo, branch: t.branch, path: t.path }
+        // Each child gets a worktree opened for it.
+        return { tabId: t.tabId, worktree: t.worktree, repo: t.repo, branch: t.branch, path: t.path, createdWorktreeId: t.worktree }
       },
       // One worktree per tab, the root's a root checkout.
       worktreeOf: (id) => {

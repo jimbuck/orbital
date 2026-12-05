@@ -374,6 +374,8 @@ function createDelegationTables(d: Database.Database): void {
   `)
   // Phase 2: a closed child's last transcript lines (its chat log goes with its tab).
   addColumnIfMissing(d, 'delegations', 'transcript', 'TEXT')
+  // The worktree delegation opened for the child (no FK: the id outlives the row, harmlessly).
+  addColumnIfMissing(d, 'delegations', 'worktree_id', 'TEXT')
 }
 
 /**

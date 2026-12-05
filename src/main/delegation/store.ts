@@ -34,7 +34,8 @@ export interface DelegationStore {
   byChildTab(tabId: string): Delegation | undefined
   /** A project's delegations, oldest first. */
   list(projectId: string): Delegation[]
-  setChild(id: string, tabId: string): void
+  /** The child's tab, and the worktree delegation opened for it (null: it started in an existing one). */
+  setChild(id: string, tabId: string, worktreeId?: string | null): void
   /** Hand an orphaned child to another living ancestor, or to nobody (null). */
   setParent(id: string, tabId: string | null): void
   setOutcome(id: string, outcome: DelegationOutcome | null, result?: string | null): void
@@ -88,6 +89,7 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
         result: null,
         autoWakes: 0,
         transcript: null,
+        worktreeId: null,
         createdAt: t,
         updatedAt: t
       }
@@ -98,9 +100,9 @@ export function memoryDelegationStore(now: () => number = Date.now): DelegationS
     bySeq: (projectId, seq) => [...rows.values()].find((d) => d.projectId === projectId && d.seq === seq),
     byChildTab: (tabId) => [...rows.values()].find((d) => d.childTabId === tabId),
     list: (projectId) => [...rows.values()].filter((d) => d.projectId === projectId).map((d) => ({ ...d })),
-    setChild(id, tabId) {
+    setChild(id, tabId, worktreeId = null) {
       const d = rows.get(id)
-      if (d) Object.assign(d, { childTabId: tabId, updatedAt: now() })
+      if (d) Object.assign(d, { childTabId: tabId, worktreeId, updatedAt: now() })
     },
     setParent(id, tabId) {
       const d = rows.get(id)

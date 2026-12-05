@@ -224,7 +224,7 @@ async function prepareChild(caller: TabFacts, args: DelegateArgs) {
       logger.warn('delegation: worktree opened without its agent', { worktree: wt.name })
       throw new Error(`Opened worktree ${wt.name} (${wt.path}), but the agent could not start in it.`)
     }
-    return { tabId: tab.id, worktree: wt.name, repo: repo.name, branch: wt.branch, path: wt.path }
+    return { tabId: tab.id, worktree: wt.name, repo: repo.name, branch: wt.branch, path: wt.path, createdWorktreeId: wt.id }
   }
 }
 

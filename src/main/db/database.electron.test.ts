@@ -1738,8 +1738,11 @@ describe('delegations', () => {
     const otab = tables.tabs.create({ worktreeId: owt.id, paneId: owt.panes[0].id, type: 'agent' }).id
     const c = tables.delegations.create({ projectId: other.projectId, parentTabId: otab, rootTabId: otab, depth: 1, brief: 'c' })
     expect([a.seq, b.seq, c.seq]).toEqual([1, 2, 1])
-    tables.delegations.setChild(b.id, child)
+    tables.delegations.setChild(b.id, child, 'wt-opened')
     expect(tables.delegations.byChildTab(child)?.id).toBe(b.id)
+    // The worktree delegation opened for it is recorded; a child started in an existing one has none.
+    expect(tables.delegations.get(b.id)?.worktreeId).toBe('wt-opened')
+    expect(tables.delegations.get(a.id)?.worktreeId).toBeNull()
     expect(tables.delegations.bySeq(projectId, 2)?.id).toBe(b.id)
     expect(tables.delegations.list(projectId).map((d) => d.seq)).toEqual([1, 2])
   })
