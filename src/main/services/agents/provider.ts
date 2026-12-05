@@ -7,6 +7,7 @@
  * for Gemini / etc. (add a provider + register it here — no other plumbing).
  */
 import type { Repo, Worktree } from '@shared/types'
+import type { AgentShell } from './executable'
 
 /**
  * The conversation an agent launch is pinned to: either one the tab already ran
@@ -54,6 +55,11 @@ export interface ResolvedCommand {
   tail?: string[]
   /** Extra environment the CLI needs for this launch. */
   env?: Record<string, string>
+  /**
+   * `cmd` when `file` is a `.cmd` shim that must run through cmd.exe; the
+   * launch then builds one escaped command line (see toSpawnable).
+   */
+  shell?: AgentShell
 }
 
 /** What a session lookup needs to know about the launch. */

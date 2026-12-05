@@ -40,8 +40,11 @@ export interface SpawnOptions {
   tabId: string
   cwd: string
   shell?: string
-  /** Explicit executable + argv to run instead of an interactive shell (agent tabs). */
-  command?: { file: string; args: string[] }
+  /**
+   * Explicit executable + argv to run instead of an interactive shell (agent
+   * tabs). A string is a ready Windows command line, passed through verbatim.
+   */
+  command?: { file: string; args: string[] | string }
   env: Record<string, string>
   cols?: number
   rows?: number

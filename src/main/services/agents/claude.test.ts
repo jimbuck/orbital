@@ -6,7 +6,7 @@ import type { Repo, Worktree } from '@shared/types'
 
 vi.mock('./executable', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./executable')>()),
-  resolveExecutable: async () => ({ file: 'cmd.exe', prefixArgs: ['/c', 'claude.cmd'] })
+  resolveAgentExecutable: async () => ({ file: 'claude.cmd', prefixArgs: [], shell: 'cmd' })
 }))
 
 import { claudeProjectDirName, claudeProvider, claudeTranscriptPath } from './claude'
@@ -22,8 +22,9 @@ describe('claudeProvider.resolveCommand', () => {
       briefingPath: null,
       session: { id: 'aaaaaaaa-0000-4000-8000-000000000001', resume: false }
     })
-    expect(cmd.file).toBe('cmd.exe')
-    expect(cmd.args).toEqual(['/c', 'claude.cmd', '--session-id', 'aaaaaaaa-0000-4000-8000-000000000001'])
+    expect(cmd.file).toBe('claude.cmd')
+    expect(cmd.shell).toBe('cmd')
+    expect(cmd.args).toEqual(['--session-id', 'aaaaaaaa-0000-4000-8000-000000000001'])
   })
 
   it('resumes a stored session by id, keeping the briefing', async () => {
@@ -34,8 +35,6 @@ describe('claudeProvider.resolveCommand', () => {
       session: { id: 'aaaaaaaa-0000-4000-8000-000000000001', resume: true }
     })
     expect(cmd.args).toEqual([
-      '/c',
-      'claude.cmd',
       '--resume',
       'aaaaaaaa-0000-4000-8000-000000000001',
       '--append-system-prompt-file',
@@ -52,8 +51,6 @@ describe('claudeProvider.resolveCommand', () => {
       session: { id: 'aaaaaaaa-0000-4000-8000-000000000001', resume: false }
     })
     expect(cmd.args).toEqual([
-      '/c',
-      'claude.cmd',
       '--add-dir',
       'C:\\work\\api',
       '--add-dir',
@@ -80,12 +77,12 @@ describe('claudeProvider.resolveCommand', () => {
       prompt: 'Plan "it" & ship\r\nit',
       session: { id: 'aaaaaaaa-0000-4000-8000-000000000001', resume: false }
     })
-    expect(cmd.tail).toEqual(['--', "Plan 'it' & ship it"])
+    expect(cmd.tail).toEqual(['--', 'Plan "it" & ship it'])
   })
 
   it('passes no session flag when none is given', async () => {
     const cmd = await claudeProvider.resolveCommand({ repo, worktree, briefingPath: null })
-    expect(cmd.args).toEqual(['/c', 'claude.cmd'])
+    expect(cmd.args).toEqual([])
   })
 
   it('mints a UUID up front and finds a session by its transcript', async () => {

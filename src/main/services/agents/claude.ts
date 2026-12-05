@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentContext, AgentProvider, ResolvedCommand, SessionLookup } from './provider'
-import { resolveExecutable, shimSafeArg } from './executable'
+import { resolveAgentExecutable, shimSafeArg } from './executable'
 
 /**
  * The folder name Claude Code files a working directory's transcripts under
@@ -46,7 +46,7 @@ export const claudeProvider: AgentProvider = {
   },
 
   async resolveCommand(ctx: AgentContext): Promise<ResolvedCommand> {
-    const { file, prefixArgs } = await resolveExecutable(ctx.execPath, 'claude')
+    const { file, prefixArgs, shell } = await resolveAgentExecutable(ctx.execPath, 'claude')
     const args = [...prefixArgs]
     const addDirs = ctx.addDirs ?? []
     // One flag per directory, ahead of everything else: `--add-dir` takes
@@ -62,10 +62,10 @@ export const claudeProvider: AgentProvider = {
     if (ctx.briefingPath) {
       args.push('--append-system-prompt-file', ctx.briefingPath)
     }
-    const cmd: ResolvedCommand = { file, args }
+    const cmd: ResolvedCommand = { file, args, shell }
     if (addDirs.length) cmd.env = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' }
     // A positional prompt starts the interactive session with it.
-    if (ctx.prompt) cmd.tail = ['--', shimSafeArg(ctx.prompt, prefixArgs)]
+    if (ctx.prompt) cmd.tail = ['--', shimSafeArg(ctx.prompt, shell)]
     return cmd
   }
 }

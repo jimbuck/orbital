@@ -7,6 +7,7 @@ import { cliDir } from './paths'
 import { getProvider, type AgentProvider, type AgentSession, type SessionLookup } from './provider'
 import { agentProfileDir, defaultProfileDir } from './profiles'
 import { expandUserPath } from './user-path'
+import { toSpawnable } from './executable'
 import { writeBriefing, deleteBriefing, briefingText } from './briefing'
 import * as claudeHooks from './claude-hooks'
 import { logger } from '../logger'
@@ -351,7 +352,7 @@ async function spawnAgent(worktree: Worktree, tab: Tab): Promise<void> {
       cwd: worktree.path,
       // Orbital's control vars (ids, socket, PATH) stay authoritative.
       env: { ...spec.profileEnv, ...command.env, ...spec.terminalEnv },
-      command: { file: command.file, args: command.args }
+      command: toSpawnable(command.file, command.args, command.shell)
     })
     if (tab.config.agentPrompt !== undefined) clearAgentPrompt(tab.id)
     if (addDirs.length) logger.info('agent launched with extra directories', { tab: tab.id, addDirs })

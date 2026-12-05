@@ -13,7 +13,7 @@
  */
 import { join } from 'node:path'
 import type { AgentContext, AgentProvider, ResolvedCommand, SessionLookup } from './provider'
-import { resolveExecutable, shimSafeArg } from './executable'
+import { resolveAgentExecutable, shimSafeArg } from './executable'
 import { UUID_RE, files, mtimeMs, readHead, samePath, subdirs } from './sessions'
 
 /** Where Codex files its (unarchived) sessions under the profile dir. */
@@ -180,7 +180,7 @@ export const codexProvider: AgentProvider = {
   },
 
   async resolveCommand(ctx: AgentContext): Promise<ResolvedCommand> {
-    const { file, prefixArgs } = await resolveExecutable(ctx.execPath, 'codex')
+    const { file, prefixArgs, shell } = await resolveAgentExecutable(ctx.execPath, 'codex')
     const args = [...prefixArgs]
     // Write access to the project's other repos. Root-level flags, before the
     // `resume` subcommand: Codex carries them into a resumed session. Unlike
@@ -188,9 +188,9 @@ export const codexProvider: AgentProvider = {
     for (const dir of ctx.addDirs ?? []) args.push('--add-dir', dir)
     // `resume` is a subcommand, so it leads; a fresh session has no id to pass.
     if (ctx.session?.resume) args.push('resume', ctx.session.id)
-    const cmd: ResolvedCommand = { file, args }
+    const cmd: ResolvedCommand = { file, args, shell }
     // `codex [PROMPT]` opens the interactive session with it.
-    if (ctx.prompt && !ctx.session?.resume) cmd.tail = ['--', shimSafeArg(ctx.prompt, prefixArgs)]
+    if (ctx.prompt && !ctx.session?.resume) cmd.tail = ['--', shimSafeArg(ctx.prompt, shell)]
     return cmd
   }
 }

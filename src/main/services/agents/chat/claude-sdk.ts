@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join } from 'node:path'
 import type { Options, SDKMessage, CanUseTool } from '@anthropic-ai/claude-agent-sdk'
-import { resolveExecutable } from '../executable'
+import { resolveExecutable, unwrapCmdShim } from '../executable'
 
 export type ClaudeSdk = typeof import('@anthropic-ai/claude-agent-sdk')
 
@@ -56,20 +56,7 @@ export type ClaudeLaunch =
   /** A JS entry point the SDK runs with node. */
   | { kind: 'js'; path: string }
 
-/**
- * An npm global install on Windows gives `claude.cmd`. Node will not spawn a
- * `.cmd` without a shell, and the SDK puts JSON and prompt text on argv that
- * cmd.exe would re-parse. So rather than run the shim, find what it runs: npm's
- * cmd-shim names its target as the LAST quoted `%dp0%\…` path (a JS shim names
- * `%dp0%\node.exe` first, as the interpreter). Returns null when the shim isn't
- * in that shape.
- */
-export function unwrapCmdShim(shimPath: string, shimText: string): ClaudeLaunch | null {
-  const matches = [...shimText.matchAll(/"%~?dp0%?\\([^"%]+\.(exe|js|cjs|mjs))"/gi)]
-  const target = matches.at(-1)
-  if (!target) return null
-  return { kind: target[2].toLowerCase() === 'exe' ? 'exe' : 'js', path: join(dirname(shimPath), target[1]) }
-}
+export { unwrapCmdShim }
 
 /**
  * Resolve the profile's `claude` (an explicit path from settings, else PATH)

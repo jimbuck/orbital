@@ -6,7 +6,7 @@ import type { Repo, Worktree } from '@shared/types'
 
 vi.mock('./executable', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./executable')>()),
-  resolveExecutable: async () => ({ file: 'cmd.exe', prefixArgs: ['/c', 'codex.cmd'] })
+  resolveAgentExecutable: async () => ({ file: 'codex.cmd', prefixArgs: [], shell: 'cmd' })
 }))
 
 import { codexDiscoverThread, codexProvider, codexRolloutCwd, codexRolloutPath, codexThreadIdFromFilename } from './codex'
@@ -59,18 +59,18 @@ describe('codexProvider.resolveCommand', () => {
       briefingPath: null,
       session: { id: ID_A, resume: true }
     })
-    expect(cmd.args).toEqual(['/c', 'codex.cmd', 'resume', ID_A])
+    expect(cmd.args).toEqual(['resume', ID_A])
   })
 
   it('launches plain `codex` when there is nothing to resume', async () => {
     const cmd = await codexProvider.resolveCommand({ repo, worktree, briefingPath: null })
-    expect(cmd.args).toEqual(['/c', 'codex.cmd'])
+    expect(cmd.args).toEqual([])
   })
 
   it('grants the project dirs with one --add-dir each, ahead of `resume`', async () => {
     const addDirs = ['C:\\work\\api', 'C:\\work\\my web']
     const fresh = await codexProvider.resolveCommand({ repo, worktree, briefingPath: null, addDirs })
-    expect(fresh.args).toEqual(['/c', 'codex.cmd', '--add-dir', 'C:\\work\\api', '--add-dir', 'C:\\work\\my web'])
+    expect(fresh.args).toEqual(['--add-dir', 'C:\\work\\api', '--add-dir', 'C:\\work\\my web'])
     const resumed = await codexProvider.resolveCommand({
       repo,
       worktree,
@@ -79,8 +79,6 @@ describe('codexProvider.resolveCommand', () => {
       session: { id: ID_A, resume: true }
     })
     expect(resumed.args).toEqual([
-      '/c',
-      'codex.cmd',
       '--add-dir',
       'C:\\work\\api',
       '--add-dir',
@@ -97,8 +95,8 @@ describe('codexProvider.resolveCommand', () => {
       briefingPath: null,
       prompt: 'Fix "the" bug\nthen test'
     })
-    expect(cmd.args).toEqual(['/c', 'codex.cmd'])
-    expect(cmd.tail).toEqual(['--', "Fix 'the' bug then test"])
+    expect(cmd.args).toEqual([])
+    expect(cmd.tail).toEqual(['--', 'Fix "the" bug then test'])
   })
 
   it('never sends the prompt into a resumed session', async () => {
