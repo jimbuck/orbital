@@ -660,6 +660,21 @@ describe('message_agent', () => {
     await expect(w.service.messageAgent('root', { handle: '@2', text: 'x' })).rejects.toThrow(/tab is closed/)
   })
 
+  it("keeps a steer out of the human's message in the child, and sends it as its own turn after", async () => {
+    const w = await withChild()
+    w.driver(w.child).finish('interrupted')
+    // Queued while the tab shows the terminal, so the human's message gets there first.
+    w.tabs.get(w.child)!.view = 'terminal'
+    await w.service.messageAgent('root', { handle: '@1', text: 'And update the docs.' })
+    w.tabs.get(w.child)!.view = 'chat'
+    await w.session(w.child)!.send({ text: 'what are you doing?' })
+    expect(w.driver(w.child).sent.at(-1)).toEqual({ text: 'what are you doing?' })
+    expect(w.store.inbox(w.child)).toMatchObject([{ kind: 'steer', text: 'And update the docs.' }])
+    w.driver(w.child).finish('done', 'Just looking.')
+    await flush()
+    expect(w.driver(w.child).sent.at(-1)).toMatchObject({ origin: 'steer', text: expect.stringContaining('And update the docs.') })
+  })
+
   it('queues for a child in the terminal view', async () => {
     const w = await withChild()
     w.tabs.get(w.child)!.view = 'terminal'
@@ -676,6 +691,16 @@ describe('blocked wakes from requests', () => {
     w.service.requestOpened(w.child, QUESTION)
     await flush()
     expect(w.store.messages(w.d().id)).toEqual([])
+  })
+
+  it("doesn't wake the parent for a request in a turn the human started in the child", async () => {
+    const w = await withChild()
+    w.driver(w.child).finish('interrupted')
+    await w.session(w.child)!.send({ text: 'try the migration' })
+    w.driver(w.child).ask(QUESTION)
+    await flush()
+    expect(w.store.messages(w.d().id)).toEqual([])
+    expect(w.driver('root')?.sent ?? []).toEqual([])
   })
 
   it('words each kind of request for the parent', () => {
@@ -756,6 +781,23 @@ describe('closing tabs', () => {
     w.driver(g).finish('done', 'G done.')
     await flush()
     expect(w.store.bySeq('p1', 2)).toMatchObject({ outcome: 'reported' })
+    expect(w.driver('root').sent.at(-1)?.text).toMatch(/@2 \(wt-c2, api\) finished \(from its last message\): "G done\."/)
+  })
+
+  it("hands a closed parent's undelivered reports from settled children to the heir", async () => {
+    const w = await withChild()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    // The child is busy, so the grandchild's report waits in its inbox.
+    w.driver(g).finish('done', 'G done.')
+    await flush()
+    expect(w.store.inbox(w.child)).toHaveLength(1)
+    expect(w.store.bySeq('p1', 2)?.outcome).toBe('reported')
+    w.closeTab(w.child, 'stop')
+    await flush()
+    expect(w.store.bySeq('p1', 2)).toMatchObject({ parentTabId: 'root', outcome: 'reported' })
+    w.driver('root').finish('done', 'ok')
+    await flush()
     expect(w.driver('root').sent.at(-1)?.text).toMatch(/@2 \(wt-c2, api\) finished \(from its last message\): "G done\."/)
   })
 
@@ -985,6 +1027,23 @@ describe('remove_worktree', () => {
     await flush()
     w.merged.add('b-wt-mine->b-root')
     expect(await w.service.mergedChildWorktrees('root')).toEqual([])
+  })
+
+  it('reopens what it cancelled when the removal itself fails', async () => {
+    const w = withWorktrees()
+    w.childOf(await w.service.delegate('root', { brief: 'do it' }))
+    await flush()
+    // Clean when checked, dirty by the time the lifecycle looks.
+    const isClean = async (): Promise<boolean> => {
+      w.dirty.add('C:/wt/wt-c1')
+      return true
+    }
+    Object.assign(w.service['deps'], { isClean })
+    await expect(w.service.removeWorktree('root', { handle: '@1' })).rejects.toThrow(
+      /Couldn't remove wt-c1: The worktree has uncommitted changes\. Its agents were interrupted, but their delegations are still open/
+    )
+    expect(w.store.bySeq('p1', 1)?.outcome).toBeNull()
+    expect(w.removed).toEqual([])
   })
 
   it('refuses uncommitted changes before stopping anything, unless forced', async () => {

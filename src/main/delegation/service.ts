@@ -409,15 +409,29 @@ export class DelegationService {
     if (!force && this.deps.isClean && !(await this.deps.isClean(wt.path))) {
       throw new Error(`${wt.name} has uncommitted changes. Have ${handle} commit them, or pass force: true to discard them.`)
     }
+    const cancelled: { id: string; outcome: Delegation['outcome'] }[] = []
     for (const tabId of wt.agentTabIds) {
       const own = this.deps.store.byChildTab(tabId)
       if (!own) continue
       // Settled first, so closing the tab doesn't read as the child being closed on its parent.
-      if (isOpen(own.outcome)) await this.cancel(own)
-      else await this.interrupt(own)
+      if (isOpen(own.outcome)) {
+        cancelled.push({ id: own.id, outcome: own.outcome })
+        await this.cancel(own)
+      } else await this.interrupt(own)
     }
     this.deps.changed?.()
-    await removeWorktree(wt.id, { force })
+    try {
+      await removeWorktree(wt.id, { force })
+    } catch (err) {
+      // Nothing was removed: what was cancelled for it is open again. An
+      // interrupt can't be undone, but message_agent carries an agent on.
+      for (const own of cancelled) this.deps.store.setOutcome(own.id, own.outcome)
+      this.deps.changed?.()
+      const why = err instanceof Error ? err.message : String(err)
+      throw new Error(
+        `Couldn't remove ${wt.name}: ${why}${cancelled.length ? ` Its agents were interrupted, but their delegations are still open; message_agent carries them on.` : ''}`
+      )
+    }
     return `Removed worktree ${wt.name} (${handle}). Its branch ${wt.branch} is kept.`
   }
 
@@ -558,10 +572,13 @@ export class DelegationService {
    * A tab is waiting on a request (a permission prompt, a Codex escalation, a
    * question). For a delegated child nobody is watching, so its parent is
    * woken with a `blocked` report holding the request; once per request.
+   * Not in a turn the human started there: they are watching it.
    */
   requestOpened(tabId: string, req: ChatRequest): void {
     const key = requestKey(tabId, req.id)
     if (this.notified.has(key)) return
+    // The human started this turn in the child's tab, so the human is there to answer it.
+    if (this.turnOrigins.get(tabId) === 'human') return
     const link = this.deps.tab(tabId)?.delegation
     const d = link ? this.deps.store.get(link.id) : undefined
     if (!d || d.outcome === 'cancelled') return
@@ -595,10 +612,28 @@ export class DelegationService {
       }
     }
     const open = this.deps.store.listOpen()
+    const heir = this.livingAncestor(tabId)
+    // Reports from children that have already settled, still undelivered,
+    // would go nowhere with this tab: they go to the heir, whatever the choice.
+    const settledWithReports = new Set(
+      this.deps.store
+        .inbox(tabId)
+        .filter((m) => m.direction === 'up')
+        .map((m) => m.delegationId)
+    )
+    let handedOn = false
+    if (heir) {
+      for (const id of settledWithReports) {
+        const d = this.deps.store.get(id)
+        if (!d || isOpen(d.outcome) || d.parentTabId !== tabId) continue
+        this.deps.store.setParent(d.id, heir)
+        handedOn = true
+      }
+    }
     if (opts.children === 'stop') {
       for (const d of open) if (this.inSubtree(d, tabId)) void this.cancel(d)
+      if (heir && handedOn) void this.deliver(heir)
     } else {
-      const heir = this.livingAncestor(tabId)
       for (const d of open) {
         if (d.parentTabId !== tabId) continue
         this.deps.store.setParent(d.id, heir)
@@ -709,9 +744,14 @@ export class DelegationService {
       .some((c) => c.parentTabId === tabId && (c.outcome === null || c.outcome === 'orphaned'))
   }
 
-  /** Everything waiting for a tab, to go along with the human's message. Wakes caps don't apply: a human sent it. */
+  /**
+   * The reports waiting for a tab, to go along with the human's message. Wake
+   * caps don't apply: a human sent it. Steers from its parent stay behind: a
+   * turn the human starts doesn't report back, so a steer folded into it
+   * would never be answered. They go as their own turn when this one ends.
+   */
   pendingUpdates(tabId: string): { text: string; sent(): void } | null {
-    const inbox = this.deps.store.inbox(tabId)
+    const inbox = this.deps.store.inbox(tabId).filter((m) => m.direction === 'up')
     if (!inbox.length) return null
     return {
       text: this.formatInbox(inbox),
