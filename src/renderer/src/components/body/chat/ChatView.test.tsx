@@ -131,6 +131,7 @@ beforeEach(() => {
     chatSend,
     chatRespond,
     chatInterrupt,
+    chatSetQueued: vi.fn(async () => undefined),
     chatSetModel,
     chatSetPermissionMode,
     chatSetView,

@@ -118,7 +118,8 @@ function world(limits: Partial<DelegationSettings> = {}, extra: Partial<Delegati
           turnStarted: (id, origin) => service.turnStarted(id, origin),
           turnEnded: (id, end) => service.turnEnded(id, end),
           pendingUpdates: (id) => service.pendingUpdates(id),
-          requestOpened: (id, req) => service.requestOpened(id, req)
+          requestOpened: (id, req) => service.requestOpened(id, req),
+          queueCleared: (id) => void service.deliver(id)
         }
       )
       sessions.set(tabId, s)
@@ -412,6 +413,41 @@ describe('delivery', () => {
     })
     expect(w.store.inbox('root')).toEqual([])
     expect(w.store.get(w.tabs.get(w.a)!.delegation!.id)!.autoWakes).toBe(0)
+  })
+
+  it("lets the human's queued message go first at turn end, with the updates riding along", async () => {
+    const w = await twoChildren()
+    await w.session('root')!.send({ text: 'keep planning' })
+    // The human typed while the turn ran: the renderer queued it, and says so.
+    w.session('root')!.setHumanQueued(true)
+    w.driver(w.a).finish('done', 'A done')
+    w.driver('root').finish('done', 'ok')
+    await flush()
+    // Delivery held back for it rather than starting an agent-update turn.
+    expect(w.driver('root').sent).toHaveLength(1)
+    // The renderer sends the queued message, then reports the queue empty.
+    void w.session('root')!.send({ text: 'and add docs' })
+    w.session('root')!.setHumanQueued(false)
+    await flush()
+    expect(w.driver('root').sent).toHaveLength(2)
+    expect(w.driver('root').sent[1]).toMatchObject({
+      text: 'and add docs',
+      preamble: [{ origin: 'agent-update', text: expect.stringContaining('A done') }]
+    })
+    expect(w.store.inbox('root')).toEqual([])
+  })
+
+  it('delivers what waited once the human takes the queued message back', async () => {
+    const w = await twoChildren()
+    await w.session('root')!.send({ text: 'keep planning' })
+    w.session('root')!.setHumanQueued(true)
+    w.driver(w.a).finish('done', 'A done')
+    w.driver('root').finish('done', 'ok')
+    await flush()
+    expect(w.driver('root').sent).toHaveLength(1)
+    w.session('root')!.setHumanQueued(false)
+    await flush()
+    expect(w.driver('root').sent[1]).toMatchObject({ origin: 'agent-update', text: expect.stringContaining('A done') })
   })
 
   it('stops waking a parent at the per-delegation cap and says so once, until the human sends', async () => {

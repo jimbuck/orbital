@@ -21,6 +21,7 @@ export function register(): void {
   handle(IPC.resumeSession, (_e, worktreeId, key, paneId) => resumeSession(worktreeId, key, paneId ?? null))
   handle(IPC.forgetClosedChat, (_e, worktreeId, key) => forgetClosedChat(worktreeId, key))
   handle(IPC.chatInterrupt, (_e, tabId) => chatSession(tabId).interrupt())
+  handle(IPC.chatSetQueued, (_e, tabId, queued) => chatSession(tabId).setHumanQueued(queued === true))
   handle(IPC.chatRespond, (_e, tabId, requestId, answer) => chatSession(tabId).respond(requestId, answer))
   handle(IPC.chatSetModel, (_e, tabId, model) => chatSession(tabId).setModel(model))
   handle(IPC.chatSetPermissionMode, (_e, tabId, mode) => chatSession(tabId).setPermissionMode(mode))

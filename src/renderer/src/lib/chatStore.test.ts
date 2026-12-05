@@ -117,6 +117,8 @@ let snapshots: ChatSnapshot[]
 let pendingSnapshot: ((s: ChatSnapshot) => void) | null
 let sent: ChatInput[]
 let sendFails: boolean
+/** chatSend and chatSetQueued calls, in the order main would get them. */
+let calls: string[]
 const chatSnapshot = vi.fn()
 
 const emit = (events: ChatEvent[], after: number): void => {
@@ -134,6 +136,7 @@ beforeEach(() => {
   pendingSnapshot = null
   sent = []
   sendFails = false
+  calls = []
   chatSnapshot.mockReset()
   chatSnapshot.mockImplementation(() => {
     const next = snapshots.shift()
@@ -151,8 +154,12 @@ beforeEach(() => {
     },
     chatSnapshot,
     chatSend: vi.fn(async (_tabId: string, input: ChatInput) => {
+      calls.push(`send ${input.text}`)
       if (sendFails) throw new Error('no session')
       sent.push(input)
+    }),
+    chatSetQueued: vi.fn(async (_tabId: string, queued: boolean) => {
+      calls.push(`queued ${queued}`)
     })
   })
 })
@@ -333,6 +340,33 @@ describe('sending and the queue', () => {
     const id = chatState(TAB)!.queue[0].id
     removeQueued(TAB, id)
     expect(chatState(TAB)?.queue).toEqual([])
+    expect(calls).toEqual(['queued false', 'queued true', 'queued false'])
+    off()
+  })
+
+  it('tells main while messages are queued, and only after the send that empties the queue', async () => {
+    const off = await connect({ turn: { turnId: 'turn-1', state: 'running' } })
+    // The first load tells main the (empty) queue as it stands.
+    expect(calls).toEqual(['queued false'])
+    await sendChat(TAB, { text: 'first' })
+    await sendChat(TAB, { text: 'second' })
+    expect(calls).toEqual(['queued false', 'queued true'])
+    emit([{ t: 'turn', turnId: 'turn-1', state: 'done' }], 100)
+    __flushChat(TAB)
+    await settle()
+    // Still one queued: nothing new to say.
+    expect(calls).toEqual(['queued false', 'queued true', 'send first'])
+    emit(
+      [
+        { t: 'turn', turnId: 'turn-2', state: 'running' },
+        { t: 'turn', turnId: 'turn-2', state: 'done' }
+      ],
+      101
+    )
+    __flushChat(TAB)
+    await settle()
+    // The send is in line in main before main hears the queue is empty.
+    expect(calls).toEqual(['queued false', 'queued true', 'send first', 'send second', 'queued false'])
     off()
   })
 

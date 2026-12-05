@@ -363,6 +363,8 @@ export const contract = {
   /** Send a user message (starts or resumes the session if needed). */
   chatSend: invoke<(tabId: string, input: ChatInput) => Promise<void>>(),
   chatInterrupt: invoke<(tabId: string) => Promise<void>>(),
+  /** Whether the user has messages queued for when the turn ends: agent updates wait behind them. */
+  chatSetQueued: invoke<(tabId: string, queued: boolean) => Promise<void>>(),
   /** Answer a pending permission / question / plan request. */
   chatRespond: invoke<(tabId: string, requestId: string, answer: ChatAnswer) => Promise<void>>(),
   chatSetModel: invoke<(tabId: string, model: string) => Promise<void>>(),

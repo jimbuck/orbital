@@ -192,6 +192,11 @@ export interface ChatServiceDeps {
    * now waits on someone. Delegation wakes a child's parent with it.
    */
   requestOpened?(tabId: string, req: ChatRequest): void
+  /**
+   * The human's queued messages are gone (sent, or taken back) while the
+   * session is idle: Orbital's own sends, which waited behind them, may go.
+   */
+  queueCleared?(tabId: string): void
 }
 
 export interface ChatTabInfo {
@@ -247,6 +252,13 @@ export class ChatSessionService {
   private stopping = false
   /** The stored log ended mid-turn: the app quit (or crashed) while this tab's turn ran. */
   private cutOff = false
+  /**
+   * The human has messages queued in the renderer for when the turn ends.
+   * The renderer sends them as it sees the turn end, after Orbital's own
+   * delivery has already run, so delivery waits on them rather than winning
+   * the race: the human's message goes first and the updates ride along.
+   */
+  private humanQueued = false
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
     this.tabId = info.tabId
@@ -350,13 +362,31 @@ export class ChatSessionService {
    */
   sendWhenIdle(build: () => QueuedSend | null): Promise<boolean> {
     return this.enqueue(async () => {
-      if (this.disposed || this.stopping || this.busy() || !this.mayRun()) return false
+      if (this.disposed || this.stopping || this.humanQueued || this.busy() || !this.mayRun()) return false
       const next = build()
       if (!next) return false
       await this.sendNow(next.input)
       next.sent()
       return true
     })
+  }
+
+  /**
+   * Whether the human has messages queued for when the turn ends (the
+   * renderer says so whenever that changes). While they do, Orbital's own
+   * sends wait. The renderer reports the queue emptying after it has sent
+   * the message that emptied it, so that send is already in line here.
+   */
+  setHumanQueued(queued: boolean): void {
+    const cleared = this.humanQueued && !queued
+    this.humanQueued = queued
+    if (cleared && !this.busy()) {
+      try {
+        this.deps.queueCleared?.(this.tabId)
+      } catch (err) {
+        logger.error('chat: the queue hook threw', { tab: this.tabId, error: String(err) })
+      }
+    }
   }
 
   /** Requests open on the human (or, for a delegated child, on its parent). */

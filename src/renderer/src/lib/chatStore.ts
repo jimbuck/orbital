@@ -11,6 +11,7 @@ import type {
   TurnState,
   TurnUsage
 } from '@shared/chat'
+import { fireAndForget } from './bridge'
 import { onChatEvent } from './chatStream'
 
 /**
@@ -326,6 +327,8 @@ function load(tabId: string, conn: Conn, resync = false): void {
       const first = conn.pending.find((e) => e.seq > core.seq)
       if (resync && first && first.seq > core.seq + 1) conn.tolerateGaps = true
       patchTab(tabId, { ...core, phase: 'live', loadError: null })
+      // A reloaded window starts with no queue: main may still think it has one.
+      if (!resync) reportQueued(tabId, true)
       if (conn.pending.length > 0) fold(tabId, conn)
       else drainQueue(tabId, conn)
     })
@@ -430,6 +433,22 @@ export function isBusy(state: ChatTabState | undefined, tabId?: string): boolean
 
 let queueSeq = 0
 
+/** What main was last told about each tab's queue (see reportQueued). */
+const reportedQueued = new Map<string, boolean>()
+
+/**
+ * Tell main whether this tab has messages queued, when that changed (or
+ * always, with `force`). Main holds agent updates back while it does, so the
+ * human's message goes first when the turn ends. Called after any send that
+ * emptied the queue, so main has that send in line before it hears.
+ */
+function reportQueued(tabId: string, force = false): void {
+  const queued = (chatState(tabId)?.queue.length ?? 0) > 0
+  if (!force && (reportedQueued.get(tabId) ?? false) === queued) return
+  reportedQueued.set(tabId, queued)
+  fireAndForget(window.orbital.chatSetQueued(tabId, queued))
+}
+
 function dispatch(tabId: string, input: ChatInput): Promise<void> {
   const conn = conns.get(tabId)
   if (conn) {
@@ -465,7 +484,9 @@ function drainQueue(tabId: string, conn: Conn): void {
     // Put it back at the head, so a failed send loses nothing.
     const cur = chatState(tabId)
     if (cur) patchTab(tabId, { queue: [next, ...cur.queue] })
+    reportQueued(tabId)
   })
+  reportQueued(tabId)
 }
 
 /**
@@ -478,6 +499,7 @@ export async function sendChat(tabId: string, input: ChatInput): Promise<'sent' 
   if (isBusy(state, tabId) || (state?.queue.length ?? 0) > 0) {
     const queued: QueuedInput = { id: `q${++queueSeq}`, text: input.text, images: input.images }
     patchTab(tabId, { queue: [...(state?.queue ?? []), queued] })
+    reportQueued(tabId)
     return 'queued'
   }
   await dispatch(tabId, input)
@@ -487,6 +509,7 @@ export async function sendChat(tabId: string, input: ChatInput): Promise<'sent' 
 export function removeQueued(tabId: string, id: string): void {
   const state = chatState(tabId)
   if (state) patchTab(tabId, { queue: state.queue.filter((q) => q.id !== id) })
+  reportQueued(tabId)
 }
 
 /** Send the head of a held queue now (after an interrupt or an error). */
@@ -498,7 +521,9 @@ export function sendQueuedNow(tabId: string): void {
   dispatch(tabId, { text: next.text, images: next.images }).catch(() => {
     const cur = chatState(tabId)
     if (cur) patchTab(tabId, { queue: [next, ...cur.queue] })
+    reportQueued(tabId)
   })
+  reportQueued(tabId)
 }
 
 /** Whether the queue is waiting on the user rather than on a turn. */
@@ -527,6 +552,7 @@ export function __resetChatStore(): void {
     if (conn.awaitingTimer) clearTimeout(conn.awaitingTimer)
   }
   conns.clear()
+  reportedQueued.clear()
   queueSeq = 0
   useChatStore.setState({ tabs: {} })
 }
