@@ -71,7 +71,7 @@ const deps: ChatServiceDeps = {
   sdkVersion: claudeSdkVersion,
   // Delegation hangs off turns: auto-report when a child's turn ends, and
   // delivery of agent updates between a tab's turns.
-  turnStarted: (tabId, origin) => delegation().turnStarted(tabId, origin),
+  turnStarted: (tabId, origin, opts) => delegation().turnStarted(tabId, origin, opts),
   turnEnded: (tabId, end) => delegation().turnEnded(tabId, end),
   pendingUpdates: (tabId) => delegation().pendingUpdates(tabId),
   // A delegated child waiting on a request wakes its parent with it.

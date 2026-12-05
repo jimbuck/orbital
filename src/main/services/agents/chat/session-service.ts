@@ -178,8 +178,12 @@ export interface ChatServiceDeps {
   canRun?(tabId: string): boolean
   /** The SDK version, to compare with the agent CLI's at session start. */
   sdkVersion?: () => string | undefined
-  /** A turn started, by a send of this origin. */
-  turnStarted?(tabId: string, origin: ChatOrigin): void
+  /**
+   * A turn started, by a send of this origin. `unsolicited`: no send started
+   * it (the agent went on by itself, say when a background task finished);
+   * its origin then reads as `human` only because nothing else claimed it.
+   */
+  turnStarted?(tabId: string, origin: ChatOrigin, opts?: { unsolicited?: boolean }): void
   /** A turn the driver ran has ended. Called after the end is folded in, so the session reads idle. */
   turnEnded?(tabId: string, end: TurnEnd): void
   /**
@@ -248,6 +252,8 @@ export class ChatSessionService {
   /** The origin of the send in flight, claimed by the turn it starts. */
   private nextOrigin: ChatOrigin | null = null
   private turnOrigin: ChatOrigin = 'human'
+  /** The running turn was started by no send of ours (see ChatServiceDeps.turnStarted). */
+  private turnUnsolicited = false
   /** stop() is under way: Orbital's own sends must not start the session again behind it. */
   private stopping = false
   /** The stored log ended mid-turn: the app quit (or crashed) while this tab's turn ran. */
@@ -586,6 +592,7 @@ export class ChatSessionService {
       if (e.info.version && !this.versionChecked) this.checkVersion(e.info.version)
     }
     if (e.t === 'turn' && e.state === 'running' && !this.state.turn) {
+      this.turnUnsolicited = this.nextOrigin === null
       this.turnOrigin = this.nextOrigin ?? 'human'
       this.nextOrigin = null
     }
@@ -605,7 +612,7 @@ export class ChatSessionService {
   private turnHook(e: Extract<ChatEvent, { t: 'turn' }>): void {
     try {
       if (e.state === 'running') {
-        this.deps.turnStarted?.(this.tabId, this.turnOrigin)
+        this.deps.turnStarted?.(this.tabId, this.turnOrigin, this.turnUnsolicited ? { unsolicited: true } : undefined)
         return
       }
       const lastMessage = this.lastAssistantMessage()

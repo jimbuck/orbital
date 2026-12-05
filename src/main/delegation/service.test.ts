@@ -115,7 +115,7 @@ function world(limits: Partial<DelegationSettings> = {}, extra: Partial<Delegati
           },
           recordSession: () => undefined,
           canRun: (id) => tabs.get(id)?.view === 'chat',
-          turnStarted: (id, origin) => service.turnStarted(id, origin),
+          turnStarted: (id, origin, opts) => service.turnStarted(id, origin, opts),
           turnEnded: (id, end) => service.turnEnded(id, end),
           pendingUpdates: (id) => service.pendingUpdates(id),
           requestOpened: (id, req) => service.requestOpened(id, req),
@@ -909,6 +909,12 @@ describe('wake-cap reset', () => {
     // A turn the human starts in a child is not the root's: nothing resets.
     await w.session(b)!.send({ text: 'hello' })
     expect(w.store.rootWakes('root')).toBe(1)
+
+    // A turn the root's agent started by itself (no send) is not the human either.
+    w.driver('root').emit({ t: 'turn', turnId: 'Tbg', state: 'running' })
+    expect(w.store.rootWakes('root')).toBe(1)
+    w.driver('root').emit({ t: 'turn', turnId: 'Tbg', state: 'done' })
+    await flush()
 
     await w.session('root')!.send({ text: 'carry on' })
     await flush()

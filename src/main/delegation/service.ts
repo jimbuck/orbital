@@ -559,13 +559,14 @@ export class DelegationService {
    * wake counters: the caps exist to stop agents looping unattended, and a
    * human carrying on in the root is the attention they wait for (the cap
    * notice says to send a message there). What the caps held back anywhere in
-   * the tree is retried.
+   * the tree is retried. A turn no send started (`unsolicited`) is not the
+   * human, whatever its origin reads as, so it resets nothing.
    */
-  turnStarted(tabId: string, origin: ChatOrigin): void {
+  turnStarted(tabId: string, origin: ChatOrigin, opts: { unsolicited?: boolean } = {}): void {
     this.reported.delete(tabId)
     this.turnOrigins.set(tabId, origin)
     this.lastEnd.delete(tabId)
-    if (origin === 'human' && this.deps.store.rootWakes(tabId) > 0) this.resetWakes(tabId)
+    if (origin === 'human' && !opts.unsolicited && this.deps.store.rootWakes(tabId) > 0) this.resetWakes(tabId)
   }
 
   /**
