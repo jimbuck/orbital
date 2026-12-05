@@ -191,6 +191,14 @@ export async function removeWorktree(repoPath: string, worktreePath: string, for
     return
   }
 
+  // A half-finished removal: on Windows git can unregister the worktree and
+  // then fail to delete its folder (a process still had it as its cwd). Every
+  // `git worktree remove` after that fails with "is not a working tree", so
+  // treat it as already removed and clear away what is left.
+  if (!(await isRegisteredWorktree(repoPath, worktreePath))) {
+    return removeLeftoverFolder(repoPath, worktreePath)
+  }
+
   // On Windows the directory can stay locked for a beat after the Worktree's PTYs
   // are killed: conpty releases the shell's cwd handle asynchronously (kill() is
   // fire-and-forget), and a directory watcher may not have fully torn down yet.
@@ -211,6 +219,9 @@ export async function removeWorktree(repoPath: string, worktreePath: string, for
       await git.worktreeRemove(repoPath, worktreePath, force)
       return
     } catch (err) {
+      // git unregistered the worktree on an earlier attempt but couldn't delete
+      // its folder: nothing is left for git to remove, only the folder itself.
+      if (isNotAWorkingTreeError(err)) return removeLeftoverFolder(repoPath, worktreePath)
       lastErr = err
     }
   }
@@ -232,5 +243,45 @@ export async function removeWorktree(repoPath: string, worktreePath: string, for
     throw lastErr ?? err
   }
   // Directory is gone; make git drop the now-dangling worktree admin entry.
+  await git.worktreePrune(repoPath).catch(() => {})
+}
+
+/** git's refusal for a path it no longer lists as a worktree. */
+function isNotAWorkingTreeError(err: unknown): boolean {
+  return err instanceof Error && /is not a working tree/i.test(err.message)
+}
+
+/**
+ * Whether git still lists `worktreePath` as a live worktree of `repoPath`. An
+ * entry git flags as prunable (its checkout is broken) does not count. When
+ * git can't be asked, assume it is: the caller then takes the normal path.
+ */
+export async function isRegisteredWorktree(repoPath: string, worktreePath: string): Promise<boolean> {
+  try {
+    const entries = await git.worktreeList(repoPath)
+    const want = normPath(worktreePath)
+    return entries.some((e) => !e.prunable && normPath(e.path) === want)
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Finish a removal git already did its half of: drop any dangling admin entry,
+ * then delete the folder it left behind. fs.rm retries while Windows releases
+ * the last handles; if the folder is still locked after that, say why.
+ */
+async function removeLeftoverFolder(repoPath: string, worktreePath: string): Promise<void> {
+  await git.worktreePrune(repoPath).catch(() => {})
+  try {
+    await rm(worktreePath, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    throw new Error(
+      `git no longer tracks ${worktreePath}, but its folder could not be deleted` +
+        `${code ? ` (${code})` : ''}. Something still has it open, such as a terminal or ` +
+        'editor whose current directory is inside it. Close that, then remove the worktree again.'
+    )
+  }
   await git.worktreePrune(repoPath).catch(() => {})
 }

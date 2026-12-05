@@ -10,7 +10,7 @@ import {
 } from '@shared/types'
 import { runtime, tables } from './runtime'
 import { git } from './services/git'
-import { createLinkedWorktree, removeWorktree as removeCheckout, slugify } from './services/worktree'
+import { createLinkedWorktree, isRegisteredWorktree, removeWorktree as removeCheckout, slugify } from './services/worktree'
 import { planWorktreeSync, pathsBeingCreated, WorktreesWatcher } from './services/worktree-scan'
 import { copyNodeModulesTree, hasIncompleteCopy, syncEnvFiles, targetsNodeModules } from './services/env-sync'
 import { startPtyTab } from './services/agents/launch'
@@ -142,7 +142,13 @@ export async function removeWorktree(worktreeId: string, opts: RemoveWorktreeOpt
   if (worktree.kind === 'folder') throw new Error("a project's folder session cannot be removed")
   const repo = opts.removeWorktree && worktree.repoId ? tables.repos.get(worktree.repoId) : undefined
   if (repo) {
-    if (!opts.force && !(await git.status(worktree.path)).clean) {
+    // A checkout git has already unregistered (a half-finished removal) has no
+    // status to ask for and no work for git to protect: it is just a folder.
+    if (
+      !opts.force &&
+      (await isRegisteredWorktree(repo.repoPath, worktree.path)) &&
+      !(await git.status(worktree.path)).clean
+    ) {
       throw new Error('The worktree has uncommitted changes.')
     }
     // Release everything holding handles inside the worktree before git

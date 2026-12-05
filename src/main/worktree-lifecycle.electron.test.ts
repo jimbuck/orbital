@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Repo, Worktree } from '@shared/types'
 import { closeDb, initDb } from './db/database'
 import * as tables from './db/repositories'
@@ -284,6 +284,64 @@ describe('removing a Worktree', () => {
     expect(rt.startPtyTab.mock.calls[0][1]).toMatchObject({ id: terminal.id })
     expect(rt.state).toHaveBeenCalled()
   })
+
+  // On Windows git can unregister a worktree and then fail to delete its
+  // folder (something still had it as its cwd). Stand that state in by hand:
+  // git's admin entry gone, the folder (and the files in it) left behind.
+  const halfRemoved = (w: Worktree): void => {
+    const admin = gitIn(w.path, 'rev-parse', '--absolute-git-dir')
+    rmSync(admin, { recursive: true, force: true })
+    expect(gitIn(repoPath, 'worktree', 'list', '--porcelain')).not.toContain(basename(w.path))
+    expect(existsSync(join(w.path, 'README.md'))).toBe(true)
+  }
+
+  it('finishes a half-done removal: git no longer tracks it, so the leftover folder and row go', async () => {
+    const w = await made()
+    halfRemoved(w)
+    // What the user hit: git itself refuses the path from here on.
+    expect(() => gitIn(repoPath, 'worktree', 'remove', w.path)).toThrow(/is not a working tree/)
+
+    await removeWorktree(w.id, { removeWorktree: true })
+
+    expect(existsSync(w.path)).toBe(false)
+    expect(tables.worktrees.get(w.id)).toBeUndefined()
+  })
+
+  it('clears a leftover folder at the checkout level, where git would say "is not a working tree"', async () => {
+    const w = await made()
+    halfRemoved(w)
+    await checkout.removeWorktree(repoPath, w.path, false)
+    expect(existsSync(w.path)).toBe(false)
+  })
+
+  it.runIf(process.platform === 'win32')(
+    'says what is holding a leftover folder it cannot delete',
+    async () => {
+      const w = await made()
+      halfRemoved(w)
+      // A live process whose cwd is the folder: Windows won't delete it.
+      const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+        cwd: w.path,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: 'ignore'
+      })
+      try {
+        await new Promise((r) => setTimeout(r, 300))
+        await expect(removeWorktree(w.id, { removeWorktree: true })).rejects.toThrow(
+          /no longer tracks .*could not be deleted.*current directory is inside it/s
+        )
+        expect(tables.worktrees.get(w.id)).toBeDefined()
+      } finally {
+        holder.kill()
+        await new Promise((r) => holder.once('exit', r))
+      }
+      // Once nothing holds it, removing again finishes the job.
+      await removeWorktree(w.id, { removeWorktree: true })
+      expect(existsSync(w.path)).toBe(false)
+      expect(tables.worktrees.get(w.id)).toBeUndefined()
+    },
+    20_000
+  )
 
   it('is a no-op for a Worktree that is already gone', async () => {
     await removeWorktree('nope', { removeWorktree: true })
