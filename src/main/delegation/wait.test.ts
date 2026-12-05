@@ -54,4 +54,21 @@ describe('waitForAgents', () => {
     expect(res).toMatchObject({ timedOut: true, agents: [{ handle: '@1', outcome: null }] })
     expect(await waitForAgents(() => [agent('@1')], { timeoutMs: 0 })).toMatchObject({ timedOut: true })
   })
+
+  it('stops polling as soon as its signal aborts, long before the timeout', async () => {
+    const ac = new AbortController()
+    let reads = 0
+    const started = Date.now()
+    const waiting = waitForAgents(
+      () => {
+        reads++
+        return [agent('@1')]
+      },
+      { timeoutMs: 60_000, pollMs: 30_000, signal: ac.signal }
+    )
+    setTimeout(() => ac.abort(), 20)
+    expect(await waiting).toMatchObject({ timedOut: true })
+    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(reads).toBe(1)
+  })
 })

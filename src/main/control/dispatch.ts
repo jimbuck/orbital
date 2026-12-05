@@ -44,7 +44,7 @@ import {
  * typed exhaustively, so adding a command to the union without a handler here
  * is a compile error rather than a runtime "unknown command".
  */
-type Handler = (req: ControlRequest) => Promise<ControlResponse>
+type Handler = (req: ControlRequest, signal?: AbortSignal) => Promise<ControlResponse>
 
 /** `task archive` / `task unarchive` (and the legacy `task delete`). */
 async function archiveTask(req: ControlRequest, archive: boolean): Promise<ControlResponse> {
@@ -557,7 +557,7 @@ const handlers: Record<ControlCommand, Handler> = {
   },
   // Held open until the agents settle (an outcome, or a request waiting on
   // someone) or the timeout; the CLI's response budget follows the timeout.
-  'agent-wait': async (req) => {
+  'agent-wait': async (req, signal) => {
     const pid = projectIdOf(req)
     if (!pid) return { ok: false, error: 'no ORBITAL_WORKTREE_ID in environment' }
     const handles = Array.isArray(req.args.handles) ? req.args.handles.map(String) : []
@@ -576,7 +576,7 @@ const handlers: Record<ControlCommand, Handler> = {
       const d = tables.delegations.get(id)
       return d ? [summarize(d, deps)] : []
     })
-    return { ok: true, data: await waitForAgents(read, { any: flag(req.args.any), timeoutMs }) }
+    return { ok: true, data: await waitForAgents(read, { any: flag(req.args.any), timeoutMs, signal }) }
   },
   'quit-for-update': async () => {
     // Sent by the instance whose Update button was clicked (peer-instances.ts).
@@ -586,7 +586,7 @@ const handlers: Record<ControlCommand, Handler> = {
   }
 }
 
-export async function handleControl(req: ControlRequest): Promise<ControlResponse> {
+export async function handleControl(req: ControlRequest, signal?: AbortSignal): Promise<ControlResponse> {
   // Record every incoming CLI command up front so a crash mid-dispatch still
   // leaves a trail of what the CLI was asking the app to do.
   logger.cli(req.cmd, { args: req.args, worktreeId: req.worktreeId, repoId: req.repoId })
@@ -597,7 +597,7 @@ export async function handleControl(req: ControlRequest): Promise<ControlRespons
     // up front, so every handler's `req.repoId` is one it may act on.
     const scoped = scopeRequest(req)
     if (!scoped.req) return { ok: false, error: scoped.error }
-    return await handler(scoped.req)
+    return await handler(scoped.req, signal)
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
     logger.error(`cli ${req.cmd} failed`, { error })

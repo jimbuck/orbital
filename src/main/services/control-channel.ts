@@ -6,8 +6,10 @@ import { ControlRequest, ControlResponse, controlPipePath } from '@shared/types'
  * Handles one decoded {@link ControlRequest} from the `orbital` CLI and resolves
  * with the {@link ControlResponse} to write back. Throwing is tolerated by the
  * channel — the error is surfaced to the CLI as `{ ok: false, error }`.
+ * `signal` aborts when the connection closes, so a request held open (an
+ * `agent wait`) can stop once nobody is waiting for its answer.
  */
-export type ControlHandler = (req: ControlRequest) => Promise<ControlResponse>
+export type ControlHandler = (req: ControlRequest, signal?: AbortSignal) => Promise<ControlResponse>
 
 /**
  * Local IPC server backing the `orbital` CLI control protocol (PRD §9, types.ts).
@@ -59,6 +61,8 @@ export class ControlChannel {
       // Buffer raw bytes and dispatch on newline boundaries so a request split
       // across TCP/pipe chunks is reassembled before parsing.
       let buffer = ''
+      // Aborted when the client goes away, for the requests still running.
+      const gone = new AbortController()
 
       const flush = (line: string): void => {
         const trimmed = line.trim()
@@ -72,7 +76,7 @@ export class ControlChannel {
           return
         }
 
-        handler(req)
+        handler(req, gone.signal)
           .then((res) => this.send(socket, res))
           .catch((err) => this.send(socket, { ok: false, error: String(err) }))
       }
@@ -96,6 +100,7 @@ export class ControlChannel {
 
       const drop = (): void => {
         this.sockets.delete(socket)
+        gone.abort()
       }
       socket.on('close', drop)
       socket.on('error', drop)
