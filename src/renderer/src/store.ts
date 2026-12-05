@@ -84,7 +84,7 @@ interface UIState {
    * search hit), for a file tab to show its file a particular way: as a diff,
    * or scrolled to a line. A TabConfig has no room for either, so lib/openTab
    * opens the tab and then leaves this for it; `seq` makes a repeat of the same
-   * file a fresh request. Renderer-only.
+   * file a fresh request. The tab clears it once acted on. Renderer-only.
    */
   fileOpen: FileOpenRequest | null
   /**
@@ -216,6 +216,8 @@ interface Actions {
   setActivePane: (worktreeId: string, paneId: string) => void
   /** Ask file tab `tabId` to show its file a particular way (see `fileOpen`). */
   requestFileOpen: (tabId: string, target: FileOpenTarget) => void
+  /** The addressed tab has acted on `request`: clear it, unless a newer one has replaced it. */
+  consumeFileOpen: (request: FileOpenRequest) => void
   /** Record that file tab `tabId` has unsaved edits (see `dirtyTabs`). */
   markTabDirty: (tabId: string) => void
   /** Record that file tab `tabId` has no unsaved edits, or is gone. */
@@ -566,6 +568,10 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({
       fileOpen: { ...target, tabId, staged: !!target.staged, seq: (s.fileOpen?.seq ?? 0) + 1 }
     }))
+  },
+
+  consumeFileOpen(request) {
+    if (get().fileOpen === request) set({ fileOpen: null })
   },
 
   markTabDirty(tabId) {

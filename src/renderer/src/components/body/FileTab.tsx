@@ -39,19 +39,6 @@ import { ImageView, Preview, previewKind } from './FilePreview'
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-accent/60'
 
 /**
- * The open requests (store.fileOpen) a file tab has already acted on.
- *
- * The store keeps the last request for good, so a tab has to know which ones
- * it has dealt with — and that memory has to outlive the component: a tab that
- * is remounted (moved to another pane) must not replay a request it answered
- * before, while a tab mounting for the FIRST time must answer the one waiting
- * for it (a file opened on a line creates the tab and asks for the line
- * straight away, before the tab has rendered). Kept by request object, so
- * nothing has to be cleared.
- */
-const answeredRequests = new WeakSet<object>()
-
-/**
  * Names each fetch, so its results reach only a buffer still waiting on it.
  * Module-wide rather than per component: the buffer outlives the component,
  * and a remounted tab must not reuse the id of a fetch still in flight.
@@ -118,11 +105,14 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
 
   // Something outside the tab asked it to show its file a particular way:
   // the git panel (a diff), the palette (the file), a search hit (a line).
+  // The request waits in the store until the tab it names acts on it (a tab
+  // opened on a line asks before it has rendered), then is cleared, so a tab
+  // remounted later (moved to another pane) has nothing to replay.
   const fileOpen = useStore((s) => s.fileOpen)
   useEffect(() => {
-    if (!fileOpen || fileOpen.tabId !== tabId || answeredRequests.has(fileOpen)) return
-    answeredRequests.add(fileOpen)
+    if (!fileOpen || fileOpen.tabId !== tabId) return
     const ask = fileOpen
+    useStore.getState().consumeFileOpen(ask)
     setState((s) => request(s, ask))
   }, [fileOpen, tabId, setState])
 
