@@ -253,17 +253,23 @@ function isNotAWorkingTreeError(err: unknown): boolean {
 
 /**
  * Whether git still lists `worktreePath` as a live worktree of `repoPath`. An
- * entry git flags as prunable (its checkout is broken) does not count. When
- * git can't be asked, assume it is: the caller then takes the normal path.
+ * entry git flags as prunable (its checkout is broken) does not count, and a
+ * folder git still works in does. When git can't be asked, assume it is: the
+ * caller then takes the normal path.
  */
 export async function isRegisteredWorktree(repoPath: string, worktreePath: string): Promise<boolean> {
   try {
     const entries = await git.worktreeList(repoPath)
     const want = normPath(worktreePath)
-    return entries.some((e) => !e.prunable && normPath(e.path) === want)
+    if (entries.some((e) => !e.prunable && normPath(e.path) === want)) return true
   } catch {
     return true
   }
+  // Not in git's list by name. A symlink, junction or 8.3 short name can make
+  // the same folder look different, and the caller is about to delete it
+  // without asking about uncommitted work: if git still sees a working tree
+  // there, it is not a leftover.
+  return git.isRepo(worktreePath).catch(() => true)
 }
 
 /**
