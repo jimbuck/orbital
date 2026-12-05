@@ -221,6 +221,21 @@ describe('closing an agent whose agents are still open', () => {
     expect(bridge.closeTab.mock.calls).toEqual([['A1', { children: 'orphan' }]])
   })
 
+  it('still confirms the other live tabs in the sweep after the agents are answered', async () => {
+    strip([agentTab('A0', { title: 'Keep' }), agentTab('A1'), stripTab('T1', 'terminal')])
+    bridge.terminalAlive.mockImplementation(async (id: string) => id === 'T1')
+    delegations([open(1, 'A1')])
+    closeOthers('Keep')
+    await flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Leave running' }))
+    await flush()
+    // The shell is still running: that gets its own confirm before anything closes.
+    expect(screen.getByText(/Close 2 tabs\? Some still have running processes\./)).toBeTruthy()
+    expect(bridge.closeTab).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close tabs' }))
+    expect(bridge.closeTab.mock.calls).toEqual([['A1', { children: 'orphan' }], ['T1']])
+  })
+
   it('asks once when closing others, and passes the answer only to the tabs it is about', async () => {
     strip([agentTab('A0', { title: 'Keep' }), agentTab('A1'), agentTab('A2', { title: 'Second' }), stripTab('B1', 'browser')])
     delegations([open(1, 'A1'), open(2, 'A2'), open(3, 'A2'), open(9, 'A0')])

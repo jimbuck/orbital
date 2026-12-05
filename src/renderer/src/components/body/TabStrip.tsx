@@ -29,6 +29,7 @@ import { agentViewOf, switchAgentView } from './chat/viewSwitch'
 import { fileIcon } from '@renderer/lib/fileIcons'
 import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
 import { closeChildrenFirst, closePaneAsked, closeTabsAsked } from '@renderer/lib/delegationClose'
+import { openChildrenOf } from '@renderer/lib/delegation'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -131,7 +132,8 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
   const [paneMenu, setPaneMenu] = useState(false)
   const [tabMenu, setTabMenu] = useState<{ pos: MenuPos; tab: Tab } | null>(null)
   // Close was requested for tabs that still have a live process — confirm first.
-  const [closeConfirm, setCloseConfirm] = useState<{ pos: MenuPos; tabs: Tab[] } | null>(null)
+  /** `then` closes them once confirmed; without it each tab simply closes. */
+  const [closeConfirm, setCloseConfirm] = useState<{ pos: MenuPos; tabs: Tab[]; then?: () => void } | null>(null)
   const dirtyTabs = useStore((s) => s.dirtyTabs)
   // Agents delegating to agents: what a tab's chip says about its tree and its inbox.
   const attention = useStore((s) => s.delegations.attention)
@@ -193,24 +195,35 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
    * then the rest close — after a confirm when any is a terminal or
    * agent whose process is still alive (an exited shell or a non-pty tab
    * closes straight away). An agent whose delegated agents are still open
-   * asks what becomes of them instead (lib/delegationClose): that prompt has
-   * its own Cancel, so it stands in for the confirm.
+   * asks what becomes of them first (lib/delegationClose): that prompt has
+   * its own Cancel, so it stands in for the confirm for that agent, but the
+   * other tabs in the sweep still get theirs.
    */
   const requestClose = (pos: MenuPos, tabs: Tab[]): void => {
     closeUnsavedFirst(tabs, (rest) => void closeLive(pos, rest))
   }
   const closeLive = async (pos: MenuPos, tabs: Tab[]): Promise<void> => {
     if (tabs.length === 0) return
-    if (closeChildrenFirst(tabs, (children) => closeTabsAsked(tabs, children))) return
-    const alive = await Promise.all(
-      tabs.map((t) =>
-        ownsPty(t)
-          ? window.orbital.terminalAlive(t.id)
-          : t.type === 'agent' && (t.status === 'working' || t.status === 'needs_attention')
-      )
-    )
-    if (alive.some(Boolean)) setCloseConfirm({ pos, tabs })
-    else for (const t of tabs) void window.orbital.closeTab(t.id)
+    const asked = closeChildrenFirst(tabs, (children) => {
+      const agents = useStore.getState().delegations.agents
+      const others = tabs.filter((t) => !(t.type === 'agent' && openChildrenOf(agents, t.id).length > 0))
+      void confirmLive(pos, tabs, others, () => closeTabsAsked(tabs, children))
+    })
+    if (asked) return
+    await confirmLive(pos, tabs, tabs, () => {
+      for (const t of tabs) void window.orbital.closeTab(t.id)
+    })
+  }
+  /**
+   * Close `tabs` with `close`, after the still-running confirm if any of
+   * `check` is alive. Only a pty needs asking main; with none, it decides at once.
+   */
+  const confirmLive = async (pos: MenuPos, tabs: Tab[], check: Tab[], close: () => void): Promise<void> => {
+    const agentLive = check.some((t) => !ownsPty(t) && t.type === 'agent' && (t.status === 'working' || t.status === 'needs_attention'))
+    const ptys = check.filter(ownsPty)
+    const alive = agentLive || (ptys.length > 0 && (await Promise.all(ptys.map((t) => window.orbital.terminalAlive(t.id)))).some(Boolean))
+    if (alive) setCloseConfirm({ pos, tabs, then: close })
+    else close()
   }
 
   const closeOthers = (tab: Tab, pos: MenuPos): void => {
@@ -602,7 +615,8 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             }
             confirmLabel={closeConfirm.tabs.length === 1 ? 'Close tab' : 'Close tabs'}
             onConfirm={() => {
-              for (const t of closeConfirm.tabs) void window.orbital.closeTab(t.id)
+              if (closeConfirm.then) closeConfirm.then()
+              else for (const t of closeConfirm.tabs) void window.orbital.closeTab(t.id)
               setCloseConfirm(null)
             }}
             onCancel={() => setCloseConfirm(null)}
