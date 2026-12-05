@@ -308,6 +308,38 @@ describe('auto-report', () => {
     expect(w.driver('root').sent[0].text).toMatch(/reports progress: "halfway"\n- @1 \(wt-c1, api\) finished: "Explicit summary"/)
   })
 
+  it("holds a mid-level agent's report while its own children run, then reports from the turn their reports start", async () => {
+    const w = await started()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.driver(w.child).finish('done', 'Delegated the endpoint to @2.')
+    await flush()
+    // Not done: it is waiting on @2.
+    expect(w.store.messages(w.d().id)).toEqual([])
+    expect(w.d().outcome).toBeNull()
+    w.driver(g).finish('done', 'Endpoint added on b-c2.')
+    await flush()
+    expect(w.driver(w.child).sent.at(-1)).toMatchObject({ origin: 'agent-update' })
+    w.driver(w.child).finish('done', 'Reviewed and merged @2. All done.')
+    await flush()
+    expect(w.store.messages(w.d().id)).toMatchObject([{ kind: 'done', auto: true, text: 'Reviewed and merged @2. All done.' }])
+    expect(w.d().outcome).toBe('reported')
+  })
+
+  it("does not auto-report an agent-update turn once the child's delegation is settled", async () => {
+    const w = await started()
+    const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
+    await flush()
+    w.service.report(w.child, { kind: 'done', text: 'Handed off to @2; nothing more from me.' })
+    w.driver(w.child).finish('done', 'Bye.')
+    await flush()
+    w.driver(g).finish('done', 'G done.')
+    await flush()
+    w.driver(w.child).finish('done', 'Noted.')
+    await flush()
+    expect(w.store.messages(w.d().id).map((m) => [m.kind, m.auto])).toEqual([['done', false]])
+  })
+
   it('reports a turn that ended in an error as failed', async () => {
     const w = await started()
     w.driver(w.child).finish('error', undefined, 'API overloaded')
@@ -694,6 +726,8 @@ describe('restart reconciliation', () => {
     const g = w.childOf(await w.service.delegate(w.child, { brief: 'deeper' }))
     await flush()
     w.tabs.get('root')!.view = 'terminal'
+    // It waits on @2, so it reports for itself rather than leaving it to the auto-report.
+    w.service.report(w.child, { kind: 'done', text: 'C done.' })
     w.driver(w.child).finish('done', 'C done.')
     await flush()
     expect(w.store.inbox('root')).toHaveLength(1)
@@ -706,7 +740,7 @@ describe('restart reconciliation', () => {
     await flush()
     expect(w.store.bySeq('p1', 2)).toMatchObject({ parentTabId: 'root', outcome: 'orphaned' })
     expect(w.driver('root').sent).toHaveLength(1)
-    expect(w.driver('root').sent[0].text).toMatch(/@1 finished \(from its last message\): "C done\."/)
+    expect(w.driver('root').sent[0].text).toMatch(/@1 finished: "C done\."/)
     // The grandchild was cut off too: it gets its steer, and its report now goes to the root.
     expect(w.driver(g).sent[0]).toMatchObject({ origin: 'steer' })
     w.driver('root').finish('done', 'ok')

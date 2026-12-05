@@ -258,6 +258,8 @@ export class DelegationService {
   private readonly capNoticed = new Set<string>()
   /** Requests (see requestKey) whose parent was already woken: a request wakes it once. */
   private readonly notified = new Set<string>()
+  /** The origin of each tab's running turn. */
+  private readonly turnOrigins = new Map<string, ChatOrigin>()
 
   constructor(deps: DelegationDeps) {
     this.deps = deps
@@ -529,6 +531,7 @@ export class DelegationService {
    */
   turnStarted(tabId: string, origin: ChatOrigin): void {
     this.reported.delete(tabId)
+    this.turnOrigins.set(tabId, origin)
     if (origin === 'human' && this.deps.store.rootWakes(tabId) > 0) this.resetWakes(tabId)
   }
 
@@ -625,10 +628,18 @@ export class DelegationService {
   turnEnded(tabId: string, end: TurnEnd): void {
     const reported = this.reported.has(tabId)
     this.reported.delete(tabId)
-    const link = this.deps.tab(tabId)?.delegation
+    this.turnOrigins.delete(tabId)
+    const facts = this.deps.tab(tabId)
+    const link = facts?.delegation
     const d = link ? this.deps.store.get(link.id) : undefined
-    if (d && DELEGATED_ORIGINS.has(end.origin)) {
+    // A child's own children reporting to it wake it with an agent-update
+    // turn: while its delegation is open, that turn is its parent's business too.
+    const owed = !!d && (DELEGATED_ORIGINS.has(end.origin) || (end.origin === 'agent-update' && isOpen(d.outcome)))
+    if (d && owed) {
       if (end.state === 'done' && !reported) {
+        // Still waiting on children it started: their reports wake it, and it
+        // reports when it has them. Ending the turn now isn't being done.
+        if (facts && this.waitingOnChildren(tabId, facts.projectId)) return this.afterTurn(tabId, end)
         // The parent must never be left waiting because the model forgot to report.
         const text = end.lastMessage ?? '(It ended its turn without writing anything.)'
         this.post(d, text.trimEnd().endsWith('?') ? 'blocked' : 'done', text, true)
@@ -636,9 +647,21 @@ export class DelegationService {
         this.post(d, 'failed', end.error ?? 'Its turn ended in an error.', true)
       }
     }
+    this.afterTurn(tabId, end)
+  }
+
+  /** Delivery once a turn has ended. */
+  private afterTurn(tabId: string, end: TurnEnd): void {
     // An interrupted turn was stopped on purpose (by the human, a view switch,
     // stop_agent): don't start another behind it. What waits goes with the next send.
     if (end.state !== 'interrupted') void this.deliver(tabId)
+  }
+
+  /** Whether a tab has children it started that are still running (no outcome yet, or orphaned to it). */
+  private waitingOnChildren(tabId: string, projectId: string): boolean {
+    return this.deps.store
+      .list(projectId)
+      .some((c) => c.parentTabId === tabId && (c.outcome === null || c.outcome === 'orphaned'))
   }
 
   /** Everything waiting for a tab, to go along with the human's message. Wakes caps don't apply: a human sent it. */
