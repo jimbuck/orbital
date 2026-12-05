@@ -53,6 +53,30 @@ describe('transcriptToItems', () => {
     expect(items[2]).toMatchObject({ toolKind: 'search', status: 'running' })
   })
 
+  it('tells a denied tool from a failed one', () => {
+    const items = transcriptToItems(
+      j(
+        asst('a1', [
+          { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf x' } },
+          { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'curl x' } },
+          { type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } },
+          { type: 'tool_use', id: 't4', name: 'Bash', input: { command: 'false' } }
+        ]),
+        user('u1', [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'The user denied this.' }], {
+          toolUseResult: 'Error: The user denied this.'
+        }),
+        user('u2', [{ type: 'tool_result', tool_use_id: 't2', is_error: true, content: 'Permission for this action was denied by auto mode' }], {
+          toolUseResult: 'Error: Permission for this action was denied by auto mode'
+        }),
+        user('u3', [{ type: 'tool_result', tool_use_id: 't3', is_error: true, content: "The user doesn't want to proceed with this tool use." }], {
+          toolUseResult: 'User rejected tool use'
+        }),
+        user('u4', [{ type: 'tool_result', tool_use_id: 't4', is_error: true, content: 'Exit code 1' }], { toolUseResult: 'Error: Exit code 1' })
+      )
+    )
+    expect(items.map((i) => (i.kind === 'tool' ? i.status : ''))).toEqual(['denied', 'denied', 'denied', 'error'])
+  })
+
   it('classifies tools and fills edit', () => {
     const items = transcriptToItems(
       j(

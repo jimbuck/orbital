@@ -155,6 +155,28 @@ function resultOutput(block: Json): { text?: string; images?: ChatImage[]; isErr
   return out
 }
 
+/**
+ * Whether an errored tool result was a denial rather than a failure. The
+ * transcript has no flag for it, so this reads the marks Claude Code and
+ * Orbital leave: the line's toolUseResult ("User rejected tool use", "Error:
+ * Permission for this … was denied …") and the stock rejection texts.
+ * A denial with the person's own feedback as its message still reads as an error.
+ */
+const DENIAL_TEXTS = [
+  "The user doesn't want to proceed with this tool use",
+  'The user denied this.',
+  'The user interrupted.',
+  'The user rejected the plan.'
+]
+export function isDenial(toolUseResult: unknown, text: string | undefined): boolean {
+  if (typeof toolUseResult === 'string') {
+    if (toolUseResult.startsWith('User rejected tool use')) return true
+    if (/^Error: Permission for this .* was denied/.test(toolUseResult)) return true
+  }
+  const t = text?.trim() ?? ''
+  return DENIAL_TEXTS.some((d) => t.startsWith(d)) || /^Permission for this .* was denied/.test(t)
+}
+
 export function transcriptToItems(jsonlText: string, cwd?: string): TurnItem[] {
   const items: TurnItem[] = []
   const tools = new Map<string, ToolItem>()
@@ -196,7 +218,7 @@ export function transcriptToItems(jsonlText: string, cwd?: string): TurnItem[] {
             if (tool) {
               const output = resultOutput(b)
               tool.output = output
-              tool.status = output.isError ? 'error' : 'ok'
+              tool.status = !output.isError ? 'ok' : isDenial(o.toolUseResult, output.text) ? 'denied' : 'error'
             }
           } else if (b.type === 'text' && typeof b.text === 'string') {
             if (b.text.startsWith('[Request interrupted')) interrupted = true
