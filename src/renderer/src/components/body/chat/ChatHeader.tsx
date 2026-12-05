@@ -209,7 +209,8 @@ function UsageMeter({ session }: { session: ChatSessionInfo }): JSX.Element {
  * longest option label it starts with.
  */
 export function matchModelOption(model: string | undefined, options: { value: string; label: string }[]): string | undefined {
-  if (!model) return undefined
+  // Nothing picked yet (before the first turn): the agent runs its default.
+  if (!model) return options.find((o) => o.value === 'default')?.value
   if (options.some((o) => o.value === model)) return model
   const words = (s: string): string => s.toLowerCase().replace(/^claude[-\s]/, '').replace(/[^a-z0-9]+/g, ' ').trim()
   const id = `${words(model)} `
@@ -261,7 +262,7 @@ export function ChatHeader({
         <Picker
           ariaLabel="Model"
           value={matchModelOption(session?.model, models.map((m) => ({ value: m.id, label: m.label })))}
-          fallbackLabel={session?.model ?? 'Model'}
+          fallbackLabel={session?.model ?? 'Default model'}
           options={models.map((m) => ({ value: m.id, label: m.label, description: m.description }))}
           onPick={(id) => fireAndForget(window.orbital.chatSetModel(tabId, id))}
         />

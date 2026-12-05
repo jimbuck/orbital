@@ -21,6 +21,10 @@ describe('matchModelOption', () => {
 
   it('leaves an id no option names as it is', () => {
     expect(matchModelOption('claude-opus-4-1', options)).toBe('claude-opus-4-1')
-    expect(matchModelOption(undefined, options)).toBeUndefined()
+  })
+
+  it('shows the default option before a model is known', () => {
+    expect(matchModelOption(undefined, options)).toBe('default')
+    expect(matchModelOption(undefined, options.filter((o) => o.value !== 'default'))).toBeUndefined()
   })
 })

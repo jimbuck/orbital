@@ -19,7 +19,7 @@ import DiffView from '../DiffView'
 import { ChatMarkdown } from './ChatMarkdown'
 import { editStat, editToFileDiff } from './editDiff'
 import { summarizeWork, type Block, type ThinkingItem, type ToolItem, type WorkEntry } from './rows'
-import { openFileRef } from './tabContext'
+import { openFileRef, worktreePathFor } from './tabContext'
 import { FOCUS, ForcedOpenContext, ImageStrip } from './ui'
 
 /**
@@ -144,10 +144,10 @@ export function ToolDetail({ item, tabId }: { item: ToolItem; tabId: string }): 
             <button
               type="button"
               onClick={() => void openFileRef(tabId, { path: item.edit!.path })}
-              title="Open in editor"
+              title={`Open ${item.edit.path}`}
               className={`min-w-0 truncate rounded font-mono text-[11px] text-text-3 hover:text-accent ${FOCUS}`}
             >
-              {item.edit.path}
+              {worktreePathFor(tabId, item.edit.path) ?? item.edit.path}
             </button>
             {item.edit.created && <span className="text-[10.5px] font-semibold text-green-2">new file</span>}
           </div>

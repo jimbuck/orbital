@@ -120,7 +120,8 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
   if (u?.durationMs !== undefined) parts.push(duration(u.durationMs))
   const tin = tokens(u?.inputTokens)
   const tout = tokens(u?.outputTokens)
-  if (tin && tout) parts.push(`${tin} in, ${tout} out`)
+  // A turn stopped before the model answered reports zeros: nothing to say.
+  if (tin && tout && (u?.inputTokens || u?.outputTokens)) parts.push(`${tin} in, ${tout} out`)
   const cost = costLabel(u, billing)
   if (cost) parts.push(cost)
   // A turn that ended cleanly with nothing known about it needs no epitaph.
