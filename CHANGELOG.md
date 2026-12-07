@@ -2,6 +2,37 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.58.0](https://github.com/jimbuck/orbital/compare/v1.57.0...v1.58.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **agents:** spawn a .cmd shim's target directly, and escape fully for cmd ([c10cd15](https://github.com/jimbuck/orbital/commit/c10cd15b22b720e92a84e612c3ca8eb6d5e0d583))
+* **chat:** bring back a question left open when the app or tab closed ([f17ebff](https://github.com/jimbuck/orbital/commit/f17ebffd8ffca71ea0392c36d349cd77c1dcd504))
+* **chat:** keep the docked artifact when the chat view remounts ([d77d008](https://github.com/jimbuck/orbital/commit/d77d008012a6381d57e41fda2ca0a52fee95a690))
+* **chat:** let the human's queued message beat agent updates at turn end ([af0f4a0](https://github.com/jimbuck/orbital/commit/af0f4a054f717a916cb90428f95c87d7d5f8fe21))
+* **chat:** quieter status bar and diff header details ([88a9bc7](https://github.com/jimbuck/orbital/commit/88a9bc7d50e5879704c69f08baa71337b44e85af))
+* **chat:** show denied tools as denied in rebuilt history ([062392e](https://github.com/jimbuck/orbital/commit/062392e9d99da50e7473770b7ac8ba6695faac32))
+* **cli:** check the caller of worktree remove and split its overrides ([dc431e7](https://github.com/jimbuck/orbital/commit/dc431e72db49d0c9501979964f25e091e4144cdf))
+* **cli:** stop an agent wait whose client has gone away ([9bbc133](https://github.com/jimbuck/orbital/commit/9bbc133ccc4c92e08c884dbe21477b8678400e7f))
+* **delegation:** auto-report around a mid-level agent's own children ([e9a7203](https://github.com/jimbuck/orbital/commit/e9a72034530d86e6d5adc279e73062800669282b))
+* **delegation:** never approve protected paths or reads for a child ([eeef782](https://github.com/jimbuck/orbital/commit/eeef7829db5eeadd61baf94c9db6bfe7b6786ff4))
+* **delegation:** only remove worktrees delegation opened ([e536f07](https://github.com/jimbuck/orbital/commit/e536f07efe2c8e538011887a62b0fb31336d7dd6))
+* **delegation:** put messages back when the turn they started errors ([94ff8a8](https://github.com/jimbuck/orbital/commit/94ff8a8828f01236b9d76a7bf8ee57226c77df20))
+* **delegation:** read an orphan's root from its row when it delegates ([b6e712d](https://github.com/jimbuck/orbital/commit/b6e712d364c0b72446e28681ebd5976739971a56))
+* **delegation:** reset wake caps only for a turn the human sent ([0ff1ba6](https://github.com/jimbuck/orbital/commit/0ff1ba6aece7c618c1c80ff44987f132d13f6a92))
+* **delegation:** smaller review fixes to delivery, requests and removal ([6839439](https://github.com/jimbuck/orbital/commit/68394398e9df2e676881436568a51ef5f9894ff6))
+* **deps:** clear production audit advisories ([18a4634](https://github.com/jimbuck/orbital/commit/18a46348e7369da50eba999c7c6bfef8f7ca61c2))
+* **tabs:** confirm live tabs closed alongside an agent with open children ([203c7c1](https://github.com/jimbuck/orbital/commit/203c7c11270789ca309de6c142ac8c365d169913))
+* **worktrees:** finish a removal git left half done ([4458690](https://github.com/jimbuck/orbital/commit/44586906082f81737a86c5f8021c4fa0ab09930c))
+* **worktrees:** never treat a folder git still works in as leftover ([47e2e22](https://github.com/jimbuck/orbital/commit/47e2e22de3ddec8aebfea5392d8f82855f6a0375))
+
+
+### Features
+
+* **chat:** click a queued message to edit it ([b503262](https://github.com/jimbuck/orbital/commit/b503262bfe70d1d03a20f5366ed6fac9840537d8))
+* **delegation:** say when to delegate and when to use the Agent tool ([9a3fe13](https://github.com/jimbuck/orbital/commit/9a3fe139be59ff376bfd8df1baa582dbc2fe1e51))
+
 # [1.57.0](https://github.com/jimbuck/orbital/compare/v1.56.2...v1.57.0) (2026-12-04)
 
 
