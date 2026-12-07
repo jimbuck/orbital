@@ -168,6 +168,36 @@ describe('ChatSessionService', () => {
     expect(snap.seq).toBeGreaterThan(lastSeq)
   })
 
+  it('keeps a question left open across a restart, and answers it with a message', async () => {
+    const first = setup()
+    await first.service.send({ text: 'hi' })
+    first.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    const q = { kind: 'question' as const, id: 'q', questions: [{ question: 'Which DB?', options: [{ label: 'SQLite' }, { label: 'Postgres' }] }] }
+    first.driver().emit({ t: 'request', req: q })
+
+    const second = setup({ store: first.store })
+    expect(second.service.snapshot().requests).toEqual([{ ...q, stale: true }])
+    // Loading it again does not add it again.
+    expect(setup({ store: first.store }).service.snapshot().requests).toEqual([{ ...q, stale: true }])
+
+    await second.service.respond('q', { kind: 'question', answers: { 'Which DB?': 'Postgres' } })
+    expect(second.service.snapshot().requests).toEqual([])
+    expect(second.driver().sent.at(-1)?.text).toBe(
+      'My answer to the question you asked before the session was interrupted:\n\n- Which DB?\n  → Postgres'
+    )
+  })
+
+  it('dismisses a stale question on an empty answer, sending nothing', async () => {
+    const first = setup()
+    await first.service.send({ text: 'hi' })
+    first.driver().emit({ t: 'request', req: { kind: 'question', id: 'q', questions: [{ question: 'A?', options: [] }] } })
+    const second = setup({ store: first.store })
+    second.service.snapshot()
+    await second.service.respond('q', { kind: 'question', answers: {} })
+    expect(second.service.snapshot().requests).toEqual([])
+    expect(second.drivers.flatMap((d) => d.sent)).toEqual([])
+  })
+
   it('reports working, needs-attention and idle from the driver events', async () => {
     const t = setup()
     await t.service.send({ text: 'go' })

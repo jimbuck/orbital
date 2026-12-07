@@ -24,6 +24,7 @@ import type {
   ChatEventEnvelope,
   ChatInput,
   ChatRequest,
+  QuestionRequest,
   ChatSessionInfo,
   ChatSnapshot,
   ChatViewSwitch,
@@ -305,12 +306,17 @@ export class ChatSessionService {
       this.seq = Math.max(this.seq, row.seq)
     }
     // Nothing is running after a restart: a turn left open was cut off, and
-    // its requests can no longer be answered.
+    // its requests can no longer be answered the way they were asked. A
+    // question is still worth answering, though: it stays, and its answer
+    // goes to the resumed session as a message (see respond).
     if (this.state.turn) {
       this.cutOff = true
       this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
     }
-    for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
+    for (const req of this.state.requests) {
+      if (req.kind !== 'question') this.append({ t: 'request-done', id: req.id })
+      else if (!req.stale) this.append({ t: 'request', req: { ...req, stale: true } })
+    }
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
   }
 
@@ -443,6 +449,13 @@ export class ChatSessionService {
   }
 
   async respond(requestId: string, answer: ChatAnswer): Promise<void> {
+    const open = this.state.requests.find((r) => r.id === requestId)
+    if (open?.kind === 'question' && open.stale) {
+      this.append({ t: 'request-done', id: requestId })
+      const text = answer.kind === 'question' ? staleAnswerText(open, answer.answers) : null
+      if (text) await this.send({ text })
+      return
+    }
     if (!this.driver) {
       // No driver to answer it (the app restarted): just drop it.
       if (this.state.requests.some((r) => r.id === requestId)) this.append({ t: 'request-done', id: requestId })
@@ -692,6 +705,7 @@ export class ChatSessionService {
     const events: ChatEvent[] = [{ t: 'session', info }, { t: 'reset', items: this.state.items }]
     if (this.state.turn) events.push({ t: 'turn', turnId: this.state.turn.turnId, state: 'running' })
     else if (this.state.ended) events.push({ t: 'turn', ...this.state.ended })
+    for (const req of this.state.requests) events.push({ t: 'request', req })
     // Distinct seqs ending at the current one, so a reload resumes numbering from here.
     const rows: StoredChatEvent[] = events.map((event, i) => ({ seq: this.seq - (events.length - 1 - i), event }))
     this.deps.store.replace(this.tabId, rows)
@@ -844,4 +858,17 @@ export function startModeFor(provider: string, mode: AgentPermissionDefault): Pe
   if (provider === 'claude') return mode
   if (provider === 'codex') return mode === 'auto' || mode === 'acceptEdits' ? 'acceptEdits' : 'default'
   return undefined
+}
+
+/**
+ * The message that answers a question its run never got to hear back on.
+ * Null when nothing was answered (the question was dismissed).
+ */
+export function staleAnswerText(req: QuestionRequest, answers: Record<string, string>): string | null {
+  const lines = req.questions
+    .map((q) => ({ q: q.question, a: answers[q.question]?.trim() ?? '' }))
+    .filter((x) => x.a)
+    .map((x) => `- ${x.q}\n  → ${x.a}`)
+  if (!lines.length) return null
+  return `My answer to the question you asked before the session was interrupted:\n\n${lines.join('\n')}`
 }

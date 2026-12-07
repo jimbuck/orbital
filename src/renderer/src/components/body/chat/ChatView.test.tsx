@@ -390,6 +390,13 @@ describe('requests', () => {
     })
   })
 
+  it('says when a question outlived its run, and lets it be dismissed', async () => {
+    await mount({ requests: [{ ...questionRequest, stale: true }] })
+    expect(screen.getByText(/Asked before the session was interrupted/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', { kind: 'question', answers: {} })
+  })
+
   it('moves on when a single choice is clicked, and goes back to an answered step', async () => {
     await mount({ requests: [questionRequest] })
     const card = screen.getByRole('region', { name: 'The agent has 2 questions' })

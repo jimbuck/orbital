@@ -350,9 +350,19 @@ export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<Qu
           {!complete && (!wizard || last) && (
             <span className="text-[11px] text-faint">Answer {total === 1 ? 'it' : 'each one'} to continue.</span>
           )}
+          {req.stale && (
+            <button type="button" disabled={busy} onClick={() => onAnswer({ kind: 'question', answers: {} })} className={BTN_QUIET}>
+              Dismiss
+            </button>
+          )}
         </>
       }
     >
+      {req.stale && (
+        <p className="mb-2 mt-0 text-[11.5px] text-muted">
+          Asked before the session was interrupted. Your answer goes to the agent as a message, and it picks up from there.
+        </p>
+      )}
       {wizard && (
         <nav aria-label="Questions" className="mb-2.5 flex items-center gap-2">
           <ol className="m-0 flex min-w-0 flex-1 list-none flex-wrap items-center gap-1 p-0">

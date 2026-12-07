@@ -204,6 +204,12 @@ export interface PermissionRequest {
 export interface QuestionRequest {
   kind: 'question'
   id: string
+  /**
+   * Asked by a run that has since ended (the app or the tab closed while it
+   * waited). The tool call is gone with that run, so the answer goes to the
+   * resumed session as a message; an empty answer dismisses it.
+   */
+  stale?: boolean
   questions: {
     question: string
     header?: string
