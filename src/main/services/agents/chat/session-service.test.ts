@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvelope, ChatInput, TurnItem } from '@shared/chat'
+import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvelope, ChatInput, PermissionMode, TurnItem } from '@shared/chat'
 import type { TerminalStatus } from '@shared/types'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import { memoryChatEventStore } from './event-log'
@@ -41,6 +41,14 @@ class FakeDriver implements AgentDriver {
   stopped = false
   interrupted = false
   answers: [string, ChatAnswer][] = []
+  modes: string[] = []
+  preApproved: [string, unknown][] = []
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    this.modes.push(mode)
+  }
+  preApprove(tool: string, input: unknown): void {
+    this.preApproved.push([tool, input])
+  }
   async start(opts: ChatStartOptions): Promise<void> {
     this.started = opts
   }
@@ -164,7 +172,7 @@ describe('ChatSessionService', () => {
     const snap = second.service.snapshot()
     expect(snap.items).toEqual([assistant('a', 'partial')])
     expect(snap.turn).toEqual({ turnId: 'T', state: 'interrupted' })
-    expect(snap.requests).toEqual([])
+    expect(snap.requests).toEqual([{ kind: 'plan', id: 'r', plan: 'p', stale: true }])
     expect(snap.seq).toBeGreaterThan(lastSeq)
   })
 
@@ -193,9 +201,44 @@ describe('ChatSessionService', () => {
     first.driver().emit({ t: 'request', req: { kind: 'question', id: 'q', questions: [{ question: 'A?', options: [] }] } })
     const second = setup({ store: first.store })
     second.service.snapshot()
-    await second.service.respond('q', { kind: 'question', answers: {} })
+    await second.service.respond('q', { kind: 'dismiss' })
     expect(second.service.snapshot().requests).toEqual([])
     expect(second.drivers.flatMap((d) => d.sent)).toEqual([])
+  })
+
+  it('approves a stale plan in the mode picked, by message', async () => {
+    const first = setup()
+    await first.service.send({ text: 'plan it' })
+    first.driver().emit({ t: 'request', req: { kind: 'plan', id: 'p', plan: 'Do X' } })
+    const second = setup({ store: first.store })
+    second.service.snapshot()
+    await second.service.respond('p', { kind: 'plan', approve: true, mode: 'acceptEdits' })
+    expect(second.driver().modes).toEqual(['acceptEdits'])
+    expect(second.driver().sent.at(-1)?.text).toMatch(/^I approve the plan you proposed/)
+    expect(second.service.snapshot().requests).toEqual([])
+  })
+
+  it('allows a stale permission once, and drops its "always allow"', async () => {
+    const first = setup()
+    await first.service.send({ text: 'go' })
+    const req = { kind: 'permission' as const, id: 'r', tool: 'Bash', input: { command: 'npm test' }, title: 'Bash: npm test', canAlwaysAllow: true }
+    first.driver().emit({ t: 'request', req })
+    const second = setup({ store: first.store })
+    expect(second.service.snapshot().requests).toEqual([{ ...req, stale: true, canAlwaysAllow: false }])
+    await second.service.respond('r', { kind: 'permission', decision: 'allow' })
+    expect(second.driver().preApproved).toEqual([['Bash', { command: 'npm test' }]])
+    expect(second.driver().sent.at(-1)?.text).toMatch(/you asked to use Bash: npm test\. I allow it/)
+  })
+
+  it('denies a stale permission with the reason, approving nothing', async () => {
+    const first = setup()
+    await first.service.send({ text: 'go' })
+    first.driver().emit({ t: 'request', req: { kind: 'permission', id: 'r', tool: 'Bash', input: {}, title: 'Bash: rm -rf' } })
+    const second = setup({ store: first.store })
+    second.service.snapshot()
+    await second.service.respond('r', { kind: 'permission', decision: 'deny', message: 'Use git clean' })
+    expect(second.drivers.flatMap((d) => d.preApproved)).toEqual([])
+    expect(second.driver().sent.at(-1)?.text).toMatch(/I denied it:\n\nUse git clean$/)
   })
 
   it('reports working, needs-attention and idle from the driver events', async () => {

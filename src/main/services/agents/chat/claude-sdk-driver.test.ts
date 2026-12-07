@@ -292,6 +292,22 @@ describe('ClaudeSdkDriver mapping', () => {
     expect(t.events.filter((e) => e.t === 'request')).toHaveLength(1)
   })
 
+  it('lets a pre-approved call through once, without asking', async () => {
+    const t = setup()
+    await t.start
+    const canUseTool = t.q().options.canUseTool!
+    const opts = (id: string): never => ({ signal: new AbortController().signal, toolUseID: id }) as never
+    t.driver.preApprove('Bash', { description: 'tests', command: 'npm test' })
+    // Same call, keys in another order: through.
+    expect(await canUseTool('Bash', { command: 'npm test', description: 'tests' }, opts('t1'))).toEqual({
+      behavior: 'allow',
+      updatedInput: { command: 'npm test', description: 'tests' }
+    })
+    // Only once: the next one asks.
+    void canUseTool('Bash', { command: 'npm test', description: 'tests' }, opts('t2'))
+    expect(t.events.filter((e) => e.t === 'request')).toHaveLength(1)
+  })
+
   it('turns AskUserQuestion into a question and returns the answers in the input', async () => {
     const t = setup()
     await t.start

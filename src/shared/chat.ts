@@ -188,7 +188,16 @@ export type TurnItem =
 
 export type TurnItemKind = TurnItem['kind']
 
-export interface PermissionRequest {
+/**
+ * `stale`: asked by a run that has since ended (the app or the tab closed
+ * while it waited). The call it was about is gone with that run, so the answer
+ * goes to the resumed session as a message, and `{ kind: 'dismiss' }` drops it.
+ */
+interface MaybeStale {
+  stale?: boolean
+}
+
+export interface PermissionRequest extends MaybeStale {
   kind: 'permission'
   id: string
   tool: string
@@ -201,15 +210,9 @@ export interface PermissionRequest {
   canAlwaysAllow?: boolean
 }
 
-export interface QuestionRequest {
+export interface QuestionRequest extends MaybeStale {
   kind: 'question'
   id: string
-  /**
-   * Asked by a run that has since ended (the app or the tab closed while it
-   * waited). The tool call is gone with that run, so the answer goes to the
-   * resumed session as a message; an empty answer dismisses it.
-   */
-  stale?: boolean
   questions: {
     question: string
     header?: string
@@ -218,7 +221,7 @@ export interface QuestionRequest {
   }[]
 }
 
-export interface PlanApprovalRequest {
+export interface PlanApprovalRequest extends MaybeStale {
   kind: 'plan'
   id: string
   /** The proposed plan, markdown. */
@@ -232,6 +235,8 @@ export type ChatAnswer =
   /** question text → chosen label(s) (comma-joined for multiSelect) or free text */
   | { kind: 'question'; answers: Record<string, string> }
   | { kind: 'plan'; approve: boolean; mode?: PermissionMode; feedback?: string }
+  /** Drop a stale request without answering it (see MaybeStale). */
+  | { kind: 'dismiss' }
 
 export type TurnState = 'running' | 'done' | 'interrupted' | 'error'
 

@@ -108,6 +108,24 @@ interface CardProps<R extends ChatRequest> {
   onAnswer: (answer: ChatAnswer) => void
 }
 
+/** Says a request outlived the run that asked it (see MaybeStale in shared/chat). */
+function StaleNote(): JSX.Element {
+  return (
+    <p className="mb-2 mt-0 text-[11.5px] text-muted">
+      Asked before the session was interrupted. Your answer goes to the agent as a message, and it picks up from there.
+    </p>
+  )
+}
+
+/** Drops a stale request without answering it. */
+function DismissButton({ busy, onAnswer }: { busy: boolean; onAnswer: (answer: ChatAnswer) => void }): JSX.Element {
+  return (
+    <button type="button" disabled={busy} onClick={() => onAnswer({ kind: 'dismiss' })} className={BTN_QUIET}>
+      Dismiss
+    </button>
+  )
+}
+
 export function PermissionCard({ tabId, req, count, busy, error, onAnswer }: CardProps<PermissionRequest>): JSX.Element {
   const [denying, setDenying] = useState(false)
   const [message, setMessage] = useState('')
@@ -156,6 +174,7 @@ export function PermissionCard({ tabId, req, count, busy, error, onAnswer }: Car
                 Always allow
               </button>
             )}
+            {req.stale && <DismissButton busy={busy} onAnswer={onAnswer} />}
             <button type="button" disabled={busy} onClick={() => setDenying(true)} className={`${BTN_DANGER} ml-auto`}>
               Deny…
             </button>
@@ -163,6 +182,7 @@ export function PermissionCard({ tabId, req, count, busy, error, onAnswer }: Car
         )
       }
     >
+      {req.stale && <StaleNote />}
       {req.description && <p className="allow-select m-0 mb-1.5 text-[12px] leading-[1.5] text-text-3">{req.description}</p>}
       <ToolDetail item={subject} tabId={tabId} />
       {denying && (
@@ -350,19 +370,11 @@ export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<Qu
           {!complete && (!wizard || last) && (
             <span className="text-[11px] text-faint">Answer {total === 1 ? 'it' : 'each one'} to continue.</span>
           )}
-          {req.stale && (
-            <button type="button" disabled={busy} onClick={() => onAnswer({ kind: 'question', answers: {} })} className={BTN_QUIET}>
-              Dismiss
-            </button>
-          )}
+          {req.stale && <DismissButton busy={busy} onAnswer={onAnswer} />}
         </>
       }
     >
-      {req.stale && (
-        <p className="mb-2 mt-0 text-[11.5px] text-muted">
-          Asked before the session was interrupted. Your answer goes to the agent as a message, and it picks up from there.
-        </p>
-      )}
+      {req.stale && <StaleNote />}
       {wizard && (
         <nav aria-label="Questions" className="mb-2.5 flex items-center gap-2">
           <ol className="m-0 flex min-w-0 flex-1 list-none flex-wrap items-center gap-1 p-0">
@@ -521,6 +533,7 @@ export function PlanCard({ tabId, req, count, busy, error, onAnswer }: CardProps
             >
               Approve, ask before edits
             </button>
+            {req.stale && <DismissButton busy={busy} onAnswer={onAnswer} />}
             <button type="button" disabled={busy} onClick={() => setRevising(true)} className={`${BTN_QUIET} ml-auto`}>
               Keep planning…
             </button>
@@ -528,6 +541,7 @@ export function PlanCard({ tabId, req, count, busy, error, onAnswer }: CardProps
         )
       }
     >
+      {req.stale && <StaleNote />}
       <div className="rounded-[7px] border border-line-2 bg-bg px-3 py-2">
         <ChatMarkdown markdown={req.plan || '_The plan is empty._'} tabId={tabId} />
       </div>

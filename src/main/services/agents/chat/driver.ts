@@ -94,6 +94,12 @@ export interface AgentDriver {
   respond(requestId: string, answer: ChatAnswer): Promise<void>
   setModel?(model: string): Promise<void>
   setPermissionMode?(mode: PermissionMode): Promise<void>
+  /**
+   * Let the next call of `tool` with exactly `input` through without asking,
+   * once: the user already allowed it on a prompt a previous run never got
+   * the answer to.
+   */
+  preApprove?(tool: string, input: unknown): void
   commands?(): Promise<SlashCommand[]>
   /** End the session and wait for the child process to exit. Idempotent. */
   stop(): Promise<void>

@@ -24,6 +24,7 @@ import type {
   ChatEventEnvelope,
   ChatInput,
   ChatRequest,
+  PermissionRequest,
   QuestionRequest,
   ChatSessionInfo,
   ChatSnapshot,
@@ -306,16 +307,18 @@ export class ChatSessionService {
       this.seq = Math.max(this.seq, row.seq)
     }
     // Nothing is running after a restart: a turn left open was cut off, and
-    // its requests can no longer be answered the way they were asked. A
-    // question is still worth answering, though: it stays, and its answer
-    // goes to the resumed session as a message (see respond).
+    // its requests can no longer be answered the way they were asked. They
+    // are still worth answering, though: each stays, marked stale, and its
+    // answer goes to the resumed session as a message (see respond). "Always
+    // allow" goes: the rule it would have added went with the old run.
     if (this.state.turn) {
       this.cutOff = true
       this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
     }
     for (const req of this.state.requests) {
-      if (req.kind !== 'question') this.append({ t: 'request-done', id: req.id })
-      else if (!req.stale) this.append({ t: 'request', req: { ...req, stale: true } })
+      if (req.stale) continue
+      const stale: ChatRequest = req.kind === 'permission' ? { ...req, stale: true, canAlwaysAllow: false } : { ...req, stale: true }
+      this.append({ t: 'request', req: stale })
     }
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
   }
@@ -450,18 +453,43 @@ export class ChatSessionService {
 
   async respond(requestId: string, answer: ChatAnswer): Promise<void> {
     const open = this.state.requests.find((r) => r.id === requestId)
-    if (open?.kind === 'question' && open.stale) {
-      this.append({ t: 'request-done', id: requestId })
-      const text = answer.kind === 'question' ? staleAnswerText(open, answer.answers) : null
-      if (text) await this.send({ text })
-      return
-    }
+    if (open?.stale) return this.respondStale(open, answer)
     if (!this.driver) {
       // No driver to answer it (the app restarted): just drop it.
       if (this.state.requests.some((r) => r.id === requestId)) this.append({ t: 'request-done', id: requestId })
       return
     }
     await this.driver.respond(requestId, answer)
+  }
+
+  /**
+   * Answer a request its run never heard back on (see load). The answer goes
+   * to the resumed session as a message. An approved plan first switches to
+   * the mode picked; an allowed call is let through once when the agent makes
+   * it again, so it isn't asked about twice.
+   */
+  private async respondStale(req: ChatRequest, answer: ChatAnswer): Promise<void> {
+    if (answer.kind !== 'dismiss' && answer.kind !== req.kind) throw new Error(`answer kind ${answer.kind} does not match request ${req.kind}`)
+    this.append({ t: 'request-done', id: req.id })
+    if (answer.kind === 'dismiss') return
+    if (req.kind === 'question' && answer.kind === 'question') {
+      const text = staleAnswerText(req, answer.answers)
+      if (text) await this.send({ text })
+    } else if (req.kind === 'plan' && answer.kind === 'plan') {
+      if (answer.approve && answer.mode) {
+        await this.setPermissionMode(answer.mode).catch((err: unknown) => {
+          logger.warn('chat: could not switch mode for a stale plan approval', { tab: this.tabId, error: String(err) })
+        })
+      }
+      await this.send({ text: stalePlanText(answer.approve, answer.feedback) })
+    } else if (req.kind === 'permission' && answer.kind === 'permission') {
+      const allow = answer.decision !== 'deny'
+      if (allow) {
+        await this.ensureStarted()
+        this.driver?.preApprove?.(req.tool, req.input)
+      }
+      await this.send({ text: stalePermissionText(req, allow, answer.message) })
+    }
   }
 
   async setModel(model: string): Promise<void> {
@@ -871,4 +899,19 @@ export function staleAnswerText(req: QuestionRequest, answers: Record<string, st
     .map((x) => `- ${x.q}\n  → ${x.a}`)
   if (!lines.length) return null
   return `My answer to the question you asked before the session was interrupted:\n\n${lines.join('\n')}`
+}
+
+/** The message that approves or turns down a plan proposed before the session was interrupted. */
+export function stalePlanText(approve: boolean, feedback?: string): string {
+  if (approve) return 'I approve the plan you proposed before the session was interrupted. Go ahead and carry it out.'
+  const why = feedback?.trim()
+  return `I'm not approving the plan you proposed before the session was interrupted. Keep planning${why ? `:\n\n${why}` : '.'}`
+}
+
+/** The message that allows or denies a call the agent asked about before the session was interrupted. */
+export function stalePermissionText(req: PermissionRequest, allow: boolean, message?: string): string {
+  const what = req.title?.trim() || req.tool
+  if (allow) return `Before the session was interrupted you asked to use ${what}. I allow it: go ahead and run it again.`
+  const why = message?.trim()
+  return `Before the session was interrupted you asked to use ${what}. I denied it${why ? `:\n\n${why}` : '. Do something else instead.'}`
 }

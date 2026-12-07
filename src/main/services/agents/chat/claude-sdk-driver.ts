@@ -1061,8 +1061,20 @@ export class ClaudeSdkDriver implements AgentDriver {
     }
   }
 
+  /** Calls the user allowed on a prompt an earlier run never heard back on: tool + input as JSON. */
+  private readonly preApproved: string[] = []
+
+  preApprove(tool: string, input: unknown): void {
+    this.preApproved.push(approvalKey(tool, input))
+  }
+
   private readonly canUseTool: CanUseTool = (toolName, input, options) => {
     if (AUTO_ALLOW_TOOLS.has(toolName)) return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    const approved = this.preApproved.indexOf(approvalKey(toolName, input))
+    if (approved >= 0) {
+      this.preApproved.splice(approved, 1)
+      return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    }
     // Refused for this session without asking anyone (a delegated child can't ask the human).
     const refusal = this.opts?.deniedTools?.[toolName]
     if (refusal) return Promise.resolve({ behavior: 'deny', message: refusal })
@@ -1126,6 +1138,8 @@ export class ClaudeSdkDriver implements AgentDriver {
           updatedInput: p.input,
           ...(answer.mode ? { updatedPermissions: [{ type: 'setMode', mode: answer.mode, destination: 'session' }] } : {})
         }
+      case 'dismiss':
+        return { behavior: 'deny', message: 'The user dismissed this.' }
       case 'permission':
         if (answer.decision === 'deny') return { behavior: 'deny', message: answer.message?.trim() || 'The user denied this.' }
         return {
@@ -1171,4 +1185,15 @@ const defaultQuery: QueryFn = (args) => {
     },
     close: () => void real.then((q) => q.close(), () => undefined)
   }
+}
+
+/** One call, as preApprove matches it: the tool and its input, keys sorted. */
+function approvalKey(tool: string, input: unknown): string {
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sorted)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])]))
+        : v
+  return `${tool}\u0000${JSON.stringify(sorted(input))}`
 }
