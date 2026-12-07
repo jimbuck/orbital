@@ -9,8 +9,10 @@ import {
   chatState,
   connectChat,
   coreFromSnapshot,
+  editQueued,
   queueHeld,
   removeQueued,
+  saveQueued,
   sendChat,
   sendQueuedNow
 } from './chatStore'
@@ -295,6 +297,54 @@ describe('sending and the queue', () => {
     await settle()
     expect(sent.map((s) => s.text)).toEqual(['first', 'second'])
     expect(chatState(TAB)?.queue).toEqual([])
+    off()
+  })
+
+  it('holds the queue at a message being edited, and lets it go on save', async () => {
+    const off = await connect({ turn: { turnId: 'turn-1', state: 'running' } })
+    await sendChat(TAB, { text: 'one' })
+    await sendChat(TAB, { text: 'two' })
+    await sendChat(TAB, { text: 'three' })
+    const second = chatState(TAB)!.queue[1].id
+    editQueued(TAB, second)
+
+    // The first goes as usual.
+    emit([{ t: 'turn', turnId: 'turn-1', state: 'done' }], 100)
+    __flushChat(TAB)
+    await settle()
+    expect(sent.map((s) => s.text)).toEqual(['one'])
+
+    // Its turn ends while the second is still open: nothing goes.
+    emit(
+      [
+        { t: 'turn', turnId: 'turn-2', state: 'running' },
+        { t: 'turn', turnId: 'turn-2', state: 'done' }
+      ],
+      101
+    )
+    __flushChat(TAB)
+    await settle()
+    expect(sent.map((s) => s.text)).toEqual(['one'])
+    expect(chatState(TAB)?.queue.map((q) => q.text)).toEqual(['two', 'three'])
+
+    // Saving sends the edited text; the third still waits on its turn.
+    saveQueued(TAB, second, '  two, edited  ')
+    await settle()
+    expect(sent.map((s) => s.text)).toEqual(['one', 'two, edited'])
+    expect(chatState(TAB)?.queue.map((q) => q.text)).toEqual(['three'])
+    off()
+  })
+
+  it('keeps the text on a cancelled edit, and drops a message edited to nothing', async () => {
+    const off = await connect({ turn: { turnId: 'turn-1', state: 'running' } })
+    await sendChat(TAB, { text: 'keep' })
+    await sendChat(TAB, { text: 'drop' })
+    const [a, b] = chatState(TAB)!.queue.map((q) => q.id)
+    editQueued(TAB, a)
+    saveQueued(TAB, a)
+    editQueued(TAB, b)
+    saveQueued(TAB, b, '   ')
+    expect(chatState(TAB)?.queue).toEqual([{ id: a, text: 'keep' }])
     off()
   })
 

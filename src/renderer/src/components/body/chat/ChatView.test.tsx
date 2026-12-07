@@ -556,6 +556,22 @@ describe('the composer', () => {
     expect(screen.queryByText('Queued for when this turn finishes:')).toBeNull()
   })
 
+  it('edits a queued message in place, holding it until saved', async () => {
+    await mount({ turn: { turnId: 'turn-1', state: 'running' } })
+    type('Then update the docs')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: /Edit queued message: Then update the docs/ }))
+    const editor = screen.getByLabelText('Edit queued message') as HTMLTextAreaElement
+    fireEvent.change(editor, { target: { value: 'Then update the README' } })
+
+    emit({ t: 'turn', turnId: 'turn-1', state: 'done' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(chatSend).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'Then update the README', images: undefined }))
+  })
+
   it('holds the queue after a stop, until the user sends it or takes it back', async () => {
     await mount({ turn: { turnId: 'turn-1', state: 'running' } })
     type('One more thing')

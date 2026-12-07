@@ -170,6 +170,11 @@ export interface QueuedInput {
   id: string
   text: string
   images?: ChatImage[]
+  /**
+   * Open for editing. The queue stops at it: messages ahead of it still go,
+   * and it (with everything behind it) waits until the edit is saved.
+   */
+  editing?: boolean
 }
 
 export interface ChatTabState extends ChatCore {
@@ -479,6 +484,8 @@ function drainQueue(tabId: string, conn: Conn): void {
   // Only a turn that finished cleanly lets the queue through — see the note above.
   if (state.turn !== null && state.turn.state !== 'done') return
   const [next, ...rest] = state.queue
+  // Being edited: it waits for the save, and so does everything behind it.
+  if (next.editing) return
   patchTab(tabId, { queue: rest })
   dispatch(tabId, { text: next.text, images: next.images }).catch(() => {
     // Put it back at the head, so a failed send loses nothing.
@@ -512,11 +519,39 @@ export function removeQueued(tabId: string, id: string): void {
   reportQueued(tabId)
 }
 
+/** Open a queued message for editing: it (and what is behind it) waits until saved. */
+export function editQueued(tabId: string, id: string): void {
+  const state = chatState(tabId)
+  if (!state?.queue.some((q) => q.id === id)) return
+  patchTab(tabId, { queue: state.queue.map((q) => (q.id === id ? { ...q, editing: true } : q)) })
+}
+
+/**
+ * Save an edited queued message, or drop it when the edit left it empty. It
+ * keeps its place; if the turn it waited on has already finished, it goes now.
+ * `text` undefined keeps the text as it was (the edit was cancelled).
+ */
+export function saveQueued(tabId: string, id: string, text?: string): void {
+  const state = chatState(tabId)
+  const entry = state?.queue.find((q) => q.id === id)
+  if (!state || !entry) return
+  const next = text === undefined ? entry.text : text.trim()
+  const queue =
+    !next && !entry.images?.length
+      ? state.queue.filter((q) => q.id !== id)
+      : state.queue.map((q) => (q.id === id ? { id: q.id, text: next, ...(q.images ? { images: q.images } : {}) } : q))
+  patchTab(tabId, { queue })
+  reportQueued(tabId)
+  const conn = conns.get(tabId)
+  if (conn) drainQueue(tabId, conn)
+}
+
 /** Send the head of a held queue now (after an interrupt or an error). */
 export function sendQueuedNow(tabId: string): void {
   const state = chatState(tabId)
   if (!state || state.queue.length === 0 || isBusy(state, tabId)) return
   const [next, ...rest] = state.queue
+  if (next.editing) return
   patchTab(tabId, { queue: rest })
   dispatch(tabId, { text: next.text, images: next.images }).catch(() => {
     const cur = chatState(tabId)

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX,
 import { ArrowUp, FileText, ImagePlus, ListPlus, Square, X } from 'lucide-react'
 import type { ChatImage, SlashCommand } from '@shared/chat'
 import { fireAndForget } from '@renderer/lib/bridge'
-import { isBusy, queueHeld, removeQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
+import { editQueued, isBusy, queueHeld, removeQueued, saveQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
 import { locateTab } from './tabContext'
 import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
@@ -179,13 +179,64 @@ function PastePreview({ paste }: { paste: Paste }): JSX.Element {
   )
 }
 
+/**
+ * A queued message being edited. It holds the queue at its place until saved:
+ * Enter saves, Shift+Enter is a new line, Escape puts the text back.
+ */
+function QueuedEditor({ tabId, entry }: { tabId: string; entry: QueuedInput }): JSX.Element {
+  const [text, setText] = useState(entry.text)
+  return (
+    <li className="flex flex-col gap-1.5 rounded-[10px] border border-accent/50 bg-panel px-3 py-2 text-[12px]">
+      <textarea
+        autoFocus
+        value={text}
+        rows={Math.min(8, Math.max(2, text.split('\n').length))}
+        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            saveQueued(tabId, entry.id, text)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            saveQueued(tabId, entry.id)
+          }
+        }}
+        aria-label="Edit queued message"
+        className="w-full resize-none bg-transparent text-[12.5px] leading-[1.5] text-text outline-none"
+      />
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-[11px] text-faint">Waits here until you save.</span>
+        <button type="button" onClick={() => saveQueued(tabId, entry.id)} className={`rounded px-1.5 text-[11px] text-muted hover:text-text ${FOCUS}`}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => saveQueued(tabId, entry.id, text)}
+          className={`rounded px-1.5 text-[11px] font-semibold text-accent hover:underline ${FOCUS}`}
+        >
+          Save
+        </button>
+      </div>
+    </li>
+  )
+}
+
 function QueuedRow({ tabId, entry, held, first }: { tabId: string; entry: QueuedInput; held: boolean; first: boolean }): JSX.Element {
+  if (entry.editing) return <QueuedEditor tabId={tabId} entry={entry} />
   return (
     <li className="flex items-center gap-2 rounded-[10px] border border-dashed border-line-strong px-3 py-1 text-[12px]">
       <ListPlus size={13} strokeWidth={1.5} className="flex-none text-muted" />
-      <span className="min-w-0 flex-1 truncate text-text-3">
+      <button
+        type="button"
+        onClick={() => editQueued(tabId, entry.id)}
+        title="Edit this message before it goes"
+        aria-label={`Edit queued message: ${entry.text}`}
+        className={`min-w-0 flex-1 cursor-text truncate rounded text-left text-text-3 hover:text-text ${FOCUS}`}
+      >
         {entry.text || `${entry.images?.length ?? 0} image${entry.images?.length === 1 ? '' : 's'}`}
-      </span>
+      </button>
       {held && first && (
         <button
           type="button"
