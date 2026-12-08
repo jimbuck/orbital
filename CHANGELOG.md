@@ -2,6 +2,20 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.59.0](https://github.com/jimbuck/orbital/compare/v1.58.0...v1.59.0) (2026-12-08)
+
+
+### Bug Fixes
+
+* **terminal:** restart an exited shell on Enter, and clear up after a dead console ([93af440](https://github.com/jimbuck/orbital/commit/93af4409b9589352909c38fc16d3ae3250dac55f))
+
+
+### Features
+
+* **chat:** attach any file to a message, not just images ([b9ae04f](https://github.com/jimbuck/orbital/commit/b9ae04f32877585f6d2b9f307be7b01f1eb89e84))
+* **chat:** bring back permission prompts and plan approvals left open ([ede5c38](https://github.com/jimbuck/orbital/commit/ede5c3868ac39fd5c3a670518ae9c49162a9efe7))
+* **input:** wrap a selection in brackets or marks, and show chat formatting ([a6916f6](https://github.com/jimbuck/orbital/commit/a6916f6fb9e198e787601dddae92f87b10a0359a))
+
 # [1.58.0](https://github.com/jimbuck/orbital/compare/v1.57.0...v1.58.0) (2026-12-07)
 
 
