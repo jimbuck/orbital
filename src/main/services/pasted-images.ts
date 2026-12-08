@@ -8,7 +8,7 @@
  * age at startup so screenshots never accumulate.
  */
 import { mkdirSync, writeFileSync, rmSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app, clipboard } from 'electron'
 
@@ -27,6 +27,27 @@ export function savePastedImage(): string | null {
   return file
 }
 
+/** The largest file a chat attachment without a path of its own is saved for. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+/**
+ * Save a file dropped or pasted into the chat that has no path on disk (a
+ * drag from a web page, a pasted blob), so the agent can read it like any
+ * other attachment. Kept under its own name in a folder of its own, swept by
+ * age with the pasted images. Returns the absolute path.
+ */
+export function saveChatAttachment(name: string, base64: string): string {
+  const data = Buffer.from(base64, 'base64')
+  if (data.length > MAX_ATTACHMENT_BYTES) throw new Error('That file is too large to attach (25 MB at most).')
+  // eslint-disable-next-line no-control-regex
+  const safe = basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'attachment'
+  const dir = join(imageDir(), `file-${randomUUID().slice(0, 8)}`)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, safe)
+  writeFileSync(file, data)
+  return file
+}
+
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Startup sweep: drop pasted images old enough that no live prompt still references them. */
@@ -41,7 +62,7 @@ export function prunePastedImages(): void {
   for (const f of files) {
     const path = join(imageDir(), f)
     try {
-      if (statSync(path).mtimeMs < cutoff) rmSync(path, { force: true })
+      if (statSync(path).mtimeMs < cutoff) rmSync(path, { force: true, recursive: true })
     } catch {
       /* ignore */
     }

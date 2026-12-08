@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
-import { ArrowUp, FileText, ImagePlus, ListPlus, Square, X } from 'lucide-react'
+import { ArrowUp, FileText, Folder, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { ChatImage, SlashCommand } from '@shared/chat'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { editQueued, isBusy, queueHeld, removeQueued, saveQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
+import { addAttachments, fileSize, MAX_FILES, withAttachments, type FileAttachment } from './attachments'
 import { locateTab } from './tabContext'
 import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
 import {
@@ -42,7 +43,7 @@ const MAX_HEIGHT = 240
 const MENU_ROWS = 40
 
 /** What is typed but not sent, per tab: it outlives the view (a Worktree switch unmounts it). */
-const drafts = new Map<string, { text: string; images: ChatImage[]; pastes?: Paste[] }>()
+const drafts = new Map<string, { text: string; images: ChatImage[]; pastes?: Paste[]; files?: FileAttachment[] }>()
 
 /** The live composer per tab, for text added from elsewhere (the conversation's Quote in reply). */
 const inserters = new Map<string, (text: string, images?: ChatImage[]) => void>()
@@ -119,6 +120,24 @@ function readImage(file: File): Promise<ChatImage | null> {
     }
     reader.readAsDataURL(file)
   })
+}
+
+/** A dropped or picked file as an attachment: its own path, or a saved copy when it has none. */
+async function attachmentFor(file: File): Promise<FileAttachment | null> {
+  const path = window.orbital.pathForFile(file)
+  if (path) return { path, name: file.name || path.split(/[\\/]/).pop() || path, size: file.size }
+  try {
+    const url = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onerror = () => reject(reader.error)
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+      reader.readAsDataURL(file)
+    })
+    const saved = await window.orbital.chatSaveAttachment(file.name || 'attachment', url.slice(url.indexOf(',') + 1))
+    return { path: saved, name: file.name || 'attachment', size: file.size }
+  } catch {
+    return null
+  }
 }
 
 type MenuItem = { key: string; primary: string; secondary?: string; hint?: string; insert: string }
@@ -271,6 +290,7 @@ export function Composer({
   // Every long paste of this draft; only those whose marker is still in the
   // text count (deleting or editing the marker drops the paste).
   const [pastes, setPastes] = useState<Paste[]>(() => drafts.get(tabId)?.pastes ?? [])
+  const [attached, setAttached] = useState<FileAttachment[]>(() => drafts.get(tabId)?.files ?? [])
   const shownPastes = useMemo(() => livePastes(text, pastes), [text, pastes])
   const [caret, setCaret] = useState(0)
   /** The trigger text the menu was dismissed for (Escape); typing on reopens it. */
@@ -294,8 +314,8 @@ export function Composer({
   const running = useChat(tabId, (s) => s?.turn?.state === 'running')
 
   useEffect(() => {
-    drafts.set(tabId, { text, images, pastes })
-  }, [tabId, text, images, pastes])
+    drafts.set(tabId, { text, images, pastes, files: attached })
+  }, [tabId, text, images, pastes, attached])
 
   /** Where the caret goes once text added from outside has rendered. */
   const caretAfterAdd = useRef<number | null>(null)
@@ -425,22 +445,31 @@ export function Composer({
     })
   }
 
-  /* ---- Images ---------------------------------------------------------- */
+  /* ---- Attachments ----------------------------------------------------- */
+  /**
+   * Dropped, pasted or picked files. Images go as images when the agent takes
+   * them (and are small enough); everything else, a folder included, goes by
+   * path (see ./attachments). A file with no path on disk (dragged from a web
+   * page) is saved first, so it has one.
+   */
   const addFiles = (list: File[]): void => {
-    const picked = list.filter((f) => f.type.startsWith('image/'))
-    if (picked.length === 0) return
-    const fits = picked.filter((f) => f.size <= MAX_IMAGE_BYTES)
+    if (list.length === 0) return
+    const asImage = (f: File): boolean => canImages && f.type.startsWith('image/') && f.size <= MAX_IMAGE_BYTES
+    const pictures = list.filter(asImage)
+    const others = list.filter((f) => !asImage(f))
     const room = MAX_IMAGES - images.length
-    setNotice(
-      fits.length < picked.length
-        ? 'Images over 5 MB were left out.'
-        : fits.length > room
-          ? `A message carries at most ${MAX_IMAGES} images.`
-          : null
-    )
-    void Promise.all(fits.slice(0, Math.max(0, room)).map(readImage)).then((read) => {
+    const notices: string[] = []
+    if (pictures.length > room) notices.push(`A message carries at most ${MAX_IMAGES} images.`)
+    if (attached.length + others.length > MAX_FILES) notices.push(`A message carries at most ${MAX_FILES} files.`)
+    setNotice(notices.join(' ') || null)
+    void Promise.all(pictures.slice(0, Math.max(0, room)).map(readImage)).then((read) => {
       const ok = read.filter((i): i is ChatImage => i !== null)
       if (ok.length > 0) setImages((cur) => [...cur, ...ok].slice(0, MAX_IMAGES))
+    })
+    void Promise.all(others.map(attachmentFor)).then((made) => {
+      const ok = made.filter((f): f is FileAttachment => f !== null)
+      if (ok.length < made.length) setNotice('Some files could not be attached.')
+      if (ok.length > 0) setAttached((cur) => addAttachments(cur, ok))
     })
   }
 
@@ -470,15 +499,16 @@ export function Composer({
   }
 
   /* ---- Sending --------------------------------------------------------- */
-  const sendable = !blocked && (text.trim() !== '' || images.length > 0)
+  const sendable = !blocked && (text.trim() !== '' || images.length > 0 || attached.length > 0)
 
   const submit = (): void => {
     if (!sendable) return
-    const draft = { text, pastes }
-    const sent = { text: expandPastes(text, shownPastes).trim(), images: images.length > 0 ? images : undefined }
+    const draft = { text, pastes, attached }
+    const sent = { text: withAttachments(expandPastes(text, shownPastes), attached), images: images.length > 0 ? images : undefined }
     setText('')
     setImages([])
     setPastes([])
+    setAttached([])
     setNotice(null)
     setDismissed(null)
     sendChat(tabId, sent).catch(() => {
@@ -487,6 +517,7 @@ export function Composer({
       setText((cur) => (cur === '' ? draft.text : cur))
       setPastes((cur) => (cur.length === 0 ? draft.pastes : cur))
       setImages((cur) => (cur.length === 0 ? (sent.images ?? []) : cur))
+      setAttached((cur) => (cur.length === 0 ? draft.attached : cur))
     })
   }
 
@@ -558,7 +589,7 @@ export function Composer({
         )}
         <div
           onDragOver={(e) => {
-            if (!canImages || !e.dataTransfer.types.includes('Files')) return
+            if (blocked || !e.dataTransfer.types.includes('Files')) return
             e.preventDefault()
             setDragging(true)
           }}
@@ -566,7 +597,7 @@ export function Composer({
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
           }}
           onDrop={(e) => {
-            if (!canImages || !e.dataTransfer.types.includes('Files')) return
+            if (blocked || !e.dataTransfer.types.includes('Files')) return
             e.preventDefault()
             setDragging(false)
             addFiles(Array.from(e.dataTransfer.files))
@@ -616,7 +647,7 @@ export function Composer({
             </div>
           )}
 
-          {(images.length > 0 || shownPastes.length > 0) && (
+          {(images.length > 0 || shownPastes.length > 0 || attached.length > 0) && (
             <ul aria-label="Attachments" className="m-0 flex list-none flex-wrap gap-1.5 px-3 pt-3">
               {images.map((image, i) => {
                 const url = imageDataUrl(image)
@@ -632,6 +663,25 @@ export function Composer({
                   />
                 )
               })}
+              {attached.map((file) => (
+                <AttachmentChip
+                  key={`f${file.path}`}
+                  thumb={
+                    <span className="grid size-7 place-items-center rounded-[4px] bg-panel-2 text-muted">
+                      {file.size === 0 && !/\.[^\\/.]+$/.test(file.name) ? <Folder size={14} strokeWidth={1.5} /> : <FileText size={14} strokeWidth={1.5} />}
+                    </span>
+                  }
+                  name={file.name}
+                  removeLabel={`Remove ${file.name}`}
+                  onRemove={() => setAttached((cur) => cur.filter((f) => f.path !== file.path))}
+                  preview={
+                    <span className="block max-w-[480px] break-all font-mono text-[11px] text-text-3">
+                      {file.path}
+                      {file.size > 0 && <span className="text-faint"> · {fileSize(file.size)}</span>}
+                    </span>
+                  }
+                />
+              ))}
               {shownPastes.map((paste) => (
                 <AttachmentChip
                   key={`p${paste.id}`}
@@ -671,8 +721,8 @@ export function Composer({
             onKeyUp={syncCaret}
             onClick={syncCaret}
             onPaste={(e) => {
-              const pasted = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
-              if (pasted.length > 0 && canImages) {
+              const pasted = Array.from(e.clipboardData.files)
+              if (pasted.length > 0) {
                 e.preventDefault()
                 addFiles(pasted)
                 return
@@ -686,31 +736,26 @@ export function Composer({
           />
 
           <div className="flex items-center gap-1.5 pb-2 pl-2.5 pr-2">
-            {canImages && (
-              <>
-                <button
-                  type="button"
-                  disabled={!!blocked}
-                  onClick={() => fileRef.current?.click()}
-                  aria-label="Attach images"
-                  title="Attach images (or paste, or drop them here)"
-                  className={`flex size-7 flex-none items-center justify-center rounded-full text-muted hover:bg-hover hover:text-text disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted ${FOCUS}`}
-                >
-                  <ImagePlus size={15} strokeWidth={1.5} />
-                </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    addFiles(Array.from(e.target.files ?? []))
-                    e.target.value = ''
-                  }}
-                />
-              </>
-            )}
+            <button
+              type="button"
+              disabled={!!blocked}
+              onClick={() => fileRef.current?.click()}
+              aria-label="Attach files"
+              title={canImages ? 'Attach images or files (or paste, or drop them here)' : 'Attach files (or drop them here)'}
+              className={`flex size-7 flex-none items-center justify-center rounded-full text-muted hover:bg-hover hover:text-text disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted ${FOCUS}`}
+            >
+              <Paperclip size={15} strokeWidth={1.5} />
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                addFiles(Array.from(e.target.files ?? []))
+                e.target.value = ''
+              }}
+            />
             <span className="ml-1 hidden min-w-0 truncate text-[10.5px] text-faint @[560px]:inline">
               {shortcutLabel('Enter to send, Shift+Enter for a new line')}
               {commands ? ', / for commands' : ''}, @ for files

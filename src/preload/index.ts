@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, clipboard, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, clipboard, webUtils, type IpcRendererEvent } from 'electron'
 import { channelOf, contract, type LocalName, type OrbitalApi } from '@shared/contract'
 
 /**
@@ -11,7 +11,14 @@ import { channelOf, contract, type LocalName, type OrbitalApi } from '@shared/co
 /** Operations implemented right here. The contract's `local` entries, no more and no fewer. */
 const local: Pick<OrbitalApi, LocalName> = {
   readClipboard: () => clipboard.readText(),
-  writeClipboard: (text) => clipboard.writeText(text)
+  writeClipboard: (text) => clipboard.writeText(text),
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  }
 }
 
 /** Subscribe to a main->renderer push channel; returns an unsubscribe fn. */

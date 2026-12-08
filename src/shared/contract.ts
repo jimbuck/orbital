@@ -354,6 +354,8 @@ export const contract = {
   readClipboard: local<() => string>(),
   /** Write text to the system clipboard — used for terminal/Edit-menu copy. */
   writeClipboard: local<(text: string) => void>(),
+  /** Where a dropped or picked File lives on disk; '' when it has no path (a drag from a web page). */
+  pathForFile: local<(file: File) => string>(),
   /** Save the clipboard image (if any) to a scratch PNG and return its absolute path — used for terminal image paste. */
   pasteClipboardImage: invoke<() => Promise<string | null>>(),
 
@@ -388,6 +390,8 @@ export const contract = {
    * a kind that would run something.
    */
   chatOpenExternalFile: invoke<(tabId: string, path: string) => Promise<void>>(),
+  /** Save a chat attachment that has no path of its own (base64 contents); resolves with where it went. */
+  chatSaveAttachment: invoke<(name: string, base64: string) => Promise<string>>(),
   /** Ask the session to publish an artifact to claude.ai through Claude Code's own tooling. */
   chatPublishArtifact: invoke<(tabId: string, artifactId: string) => Promise<void>>(),
   /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */

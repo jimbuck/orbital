@@ -32,7 +32,7 @@ describe('the window contract', () => {
   })
 
   it('keeps local operations off the wire', () => {
-    expect(ofKind('local').sort()).toEqual(['readClipboard', 'writeClipboard'])
+    expect(ofKind('local').sort()).toEqual(['pathForFile', 'readClipboard', 'writeClipboard'])
     for (const name of ofKind('local')) {
       expect(channelOf(name, 'local')).toBeNull()
       expect(IPC).not.toHaveProperty(name)

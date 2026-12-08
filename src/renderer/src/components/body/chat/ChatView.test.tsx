@@ -143,7 +143,9 @@ beforeEach(() => {
     createTab: vi.fn(async () => ({ id: 'new' }) as never),
     splitPane: vi.fn(async () => ({ id: 'p2' }) as never),
     setActiveTab: vi.fn(async () => undefined),
-    openExternal: vi.fn(async () => undefined)
+    openExternal: vi.fn(async () => undefined),
+    pathForFile: (file: File) => (file.name === 'pasted.txt' ? '' : `C:/data/${file.name}`),
+    chatSaveAttachment: vi.fn(async (name: string) => `C:/scratch/${name}`)
   })
   useStore.setState({ worktrees: [worktree], repos: [], activeWorktreeId: 'w1', settings: null } as never)
 })
@@ -570,6 +572,27 @@ describe('the composer', () => {
 
     fireEvent.keyDown(editor, { key: 'Enter' })
     await waitFor(() => expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'Then update the README', images: undefined }))
+  })
+
+  it('attaches a dropped file by its path, and sends the path with the message', async () => {
+    await mount()
+    const box = composer().parentElement!
+    const file = new File(['{"a":1}'], 'data.json', { type: 'application/json' })
+    fireEvent.drop(box, { dataTransfer: { types: ['Files'], files: [file] } })
+    await screen.findByRole('button', { name: 'Remove data.json' })
+    type('What is in this?')
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    await waitFor(() =>
+      expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'What is in this?\n\nAttached file:\n- C:/data/data.json', images: undefined })
+    )
+  })
+
+  it('saves a file that has no path of its own before attaching it', async () => {
+    await mount()
+    fireEvent.drop(composer().parentElement!, { dataTransfer: { types: ['Files'], files: [new File(['hi'], 'pasted.txt', { type: 'text/plain' })] } })
+    await screen.findByRole('button', { name: 'Remove pasted.txt' })
+    fireEvent.keyDown(composer(), { key: 'Enter' })
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith(TAB, { text: 'Attached file:\n- C:/scratch/pasted.txt', images: undefined }))
   })
 
   it('holds the queue after a stop, until the user sends it or takes it back', async () => {

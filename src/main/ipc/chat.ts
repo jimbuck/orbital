@@ -7,6 +7,7 @@ import {
   resolveChatPaths,
   setAgentView
 } from '../services/agents/chat/sessions'
+import { saveChatAttachment } from '../services/pasted-images'
 import { handle } from './handle'
 
 /**
@@ -28,6 +29,7 @@ export function register(): void {
   handle(IPC.chatSetView, (_e, tabId, view, force) => setAgentView(tabId, view, force === true))
   handle(IPC.chatResolvePaths, (_e, tabId, paths) => resolveChatPaths(tabId, paths))
   handle(IPC.chatOpenExternalFile, (_e, tabId, path) => openChatExternalFile(tabId, path))
+  handle(IPC.chatSaveAttachment, (_e, name, base64) => saveChatAttachment(String(name), String(base64)))
   handle(IPC.chatPublishArtifact, (_e, tabId, artifactId) =>
     chatSession(tabId).publishArtifact(artifactId, publishInstruction)
   )

@@ -14,7 +14,11 @@ const electron = vi.hoisted(() => {
     invoke: vi.fn(async (..._args: unknown[]): Promise<unknown> => 'reply'),
     send: vi.fn(),
     readText: vi.fn(() => 'clip'),
-    writeText: vi.fn()
+    writeText: vi.fn(),
+    getPathForFile: vi.fn((file: { name: string }): string => {
+      if (file.name === 'blob') throw new Error('no path')
+      return `/data/${file.name}`
+    })
   }
 })
 
@@ -35,7 +39,8 @@ vi.mock('electron', () => ({
       electron.listeners.get(channel)?.delete(fn)
     }
   },
-  clipboard: { readText: electron.readText, writeText: electron.writeText }
+  clipboard: { readText: electron.readText, writeText: electron.writeText },
+  webUtils: { getPathForFile: electron.getPathForFile }
 }))
 
 await import('./index')
@@ -82,5 +87,10 @@ describe('window.orbital', () => {
     expect(electron.writeText).toHaveBeenCalledWith('copied')
     expect(electron.invoke).not.toHaveBeenCalled()
     expect(electron.send).not.toHaveBeenCalled()
+  })
+
+  it('finds a dropped file on disk, and says so plainly when it has no path', () => {
+    expect(api.pathForFile({ name: 'a.json' } as File)).toBe('/data/a.json')
+    expect(api.pathForFile({ name: 'blob' } as File)).toBe('')
   })
 })
