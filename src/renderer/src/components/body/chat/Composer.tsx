@@ -5,6 +5,7 @@ import { fireAndForget } from '@renderer/lib/bridge'
 import { editQueued, isBusy, queueHeld, removeQueued, saveQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
 import { addAttachments, fileSize, MAX_FILES, withAttachments, type FileAttachment } from './attachments'
+import { composerMarks, type MarkKind } from './composerMarks'
 import { locateTab } from './tabContext'
 import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
 import {
@@ -40,6 +41,16 @@ import {
 const MAX_IMAGES = 8
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_HEIGHT = 240
+
+/** How each run of light Markdown shows in the box: colour, tint and shadow only, nothing that changes a glyph's width. */
+const MARK_CLASS: Record<Exclude<MarkKind, 'plain'>, string> = {
+  mark: 'text-faint',
+  code: 'rounded-[3px] bg-accent/10 text-accent',
+  fence: 'rounded-[3px] bg-panel-2 text-text-2',
+  // A hairline shadow reads as bold without the wider glyphs of a heavier weight.
+  bold: 'text-text [text-shadow:0.4px_0_0_currentColor]',
+  italic: 'text-text-2'
+}
 const MENU_ROWS = 40
 
 /** What is typed but not sent, per tab: it outlives the view (a Worktree switch unmounts it). */
@@ -300,6 +311,7 @@ export function Composer({
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const listId = useId()
   const statusId = useId()
@@ -364,6 +376,17 @@ export function Composer({
     el.style.height = `${Math.min(full, MAX_HEIGHT)}px`
     el.style.overflowY = full > MAX_HEIGHT ? 'auto' : 'hidden'
   }, [text, active])
+
+  // The formatting layer behind the textarea: the same scrollbar (so lines
+  // wrap at the same width) and the same scroll position.
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    const back = backdropRef.current
+    if (!el || !back) return
+    back.style.overflowY = el.style.overflowY === 'auto' ? 'scroll' : 'hidden'
+    back.scrollTop = el.scrollTop
+  })
+  const marks = useMemo(() => composerMarks(text), [text])
 
   // Take the keyboard when this tab is shown, or when a request that was
   // blocking the box is answered, unless the user is typing somewhere else.
@@ -699,10 +722,33 @@ export function Composer({
             </ul>
           )}
 
+          <div className="relative">
+          {/* The formatting, drawn behind the textarea (whose own text is transparent). Same box, same font, same wrap. */}
+          <div
+            ref={backdropRef}
+            aria-hidden
+            data-testid="composer-marks"
+            className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text ${blocked ? 'opacity-50' : ''}`}
+          >
+            {marks.map((m, i) =>
+              m.kind === 'plain' ? (
+                m.text
+              ) : (
+                <span key={i} className={MARK_CLASS[m.kind]}>
+                  {m.text}
+                </span>
+              )
+            )}
+            {/* A trailing newline needs a line after it to take up room, as it does in the textarea. */}
+            {'​'}
+          </div>
           <textarea
             ref={inputRef}
             rows={1}
             value={text}
+            onScroll={(e) => {
+              if (backdropRef.current) backdropRef.current.scrollTop = e.currentTarget.scrollTop
+            }}
             disabled={!!blocked}
             placeholder={placeholder}
             aria-describedby={status ? statusId : undefined}
@@ -732,8 +778,9 @@ export function Composer({
               e.preventDefault()
               condensePaste(pastedText)
             }}
-            className="allow-select block max-h-[240px] w-full resize-none overflow-y-hidden bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-text outline-none placeholder:text-faint disabled:cursor-not-allowed"
+            className="allow-select relative block max-h-[240px] w-full resize-none overflow-y-hidden bg-transparent px-4 pb-1.5 pt-3 text-[13px] leading-[1.5] text-transparent caret-text outline-none placeholder:text-faint selection:bg-accent/30 disabled:cursor-not-allowed"
           />
+          </div>
 
           <div className="flex items-center gap-1.5 pb-2 pl-2.5 pr-2">
             <button
