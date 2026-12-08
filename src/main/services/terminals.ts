@@ -9,9 +9,11 @@
  */
 import * as pty from 'node-pty'
 import { EventEmitter } from 'node:events'
+import { execFile } from 'node:child_process'
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import type { TerminalBuffer } from '@shared/types'
+import { logger } from './logger'
 
 /**
  * Lines of history the mirror keeps above the screen. The same as the view's
@@ -35,6 +37,68 @@ const FLUSH_MS = 8
  * that is never viewed (e.g. restored into a background worktree on boot).
  */
 const DEFERRED_SPAWN_FALLBACK_MS = 1500
+
+/**
+ * How long after a PTY reports its exit the shell is checked for still being
+ * alive. On Windows node-pty reports the exit when ConPTY's output pipe closes,
+ * which normally follows the shell's own exit by a moment; a shell still
+ * running well after that lost its console (ConPTY died under it) and is left
+ * holding whatever it started, a dev server's port among them.
+ */
+const ORPHAN_CHECK_MS = 1000
+
+/**
+ * Put the terminal back in a usable state after its program is gone, the way
+ * a terminal does when a full-screen program exits without cleaning up: show
+ * the cursor, stop mouse reporting, bracketed paste and application cursor
+ * keys, and reset colours.
+ */
+const RESET_MODES = '\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b[0m'
+
+/**
+ * Leaving the alternate screen also restores the cursor saved on entering it,
+ * so it is sent only when a program really left the terminal there; on the
+ * normal screen it would put the notice on top of old output.
+ */
+const LEAVE_ALT_SCREEN = '\x1b[?1049l'
+
+/** The line a plain terminal shows once its shell is gone. */
+export function exitNotice(exitCode: number | undefined, onAltScreen = false): string {
+  const code = exitCode ? ` with code ${exitCode}` : ''
+  const reset = (onAltScreen ? LEAVE_ALT_SCREEN : '') + RESET_MODES
+  return `${reset}\r\n\x1b[2m[process exited${code}. Press Enter to restart]\x1b[0m\r\n`
+}
+
+/** What the manager needs from the OS to find and clear a shell left behind. */
+export interface ProcessOps {
+  isAlive(pid: number): boolean
+  killTree(pid: number): void
+}
+
+const systemProcessOps: ProcessOps = {
+  isAlive(pid) {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (err) {
+      // EPERM: it exists, it just isn't ours to signal.
+      return (err as NodeJS.ErrnoException).code === 'EPERM'
+    }
+  },
+  killTree(pid) {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (err) => {
+        if (err) logger.warn('could not stop an orphaned shell', { pid, error: String(err) })
+      })
+    } else {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // already gone
+      }
+    }
+  }
+}
 
 export interface SpawnOptions {
   tabId: string
@@ -108,6 +172,11 @@ interface TerminalEntry {
   /** Last size pushed to the PTY, so an unchanged report is not a ConPTY resize. */
   cols: number
   rows: number
+  /**
+   * The shell has exited but the tab keeps its screen, waiting for Enter to
+   * start a new one. Only plain terminals; an agent's tab closes instead.
+   */
+  exited?: boolean
 }
 
 /**
@@ -116,8 +185,13 @@ interface TerminalEntry {
  * Events:
  *  - 'data' -> { tabId: string, data: string }
  *  - 'exit' -> { tabId: string, exitCode: number }
+ *  - 'restart' -> { tabId: string }: Enter was pressed in an exited terminal
  */
 export class TerminalManager extends EventEmitter {
+  constructor(private readonly processes: ProcessOps = systemProcessOps) {
+    super()
+  }
+
   private readonly terminals = new Map<string, TerminalEntry>()
   /** Spawns registered via prepare() that are waiting for the renderer's first size. */
   private readonly deferred = new Map<string, SpawnOptions>()
@@ -140,8 +214,12 @@ export class TerminalManager extends EventEmitter {
    */
   prepare(opts: SpawnOptions): void {
     const { tabId } = opts
-    if (this.terminals.has(tabId)) this.kill(tabId)
-    const size = this.firstSize.get(tabId)
+    // A restart: the exited terminal's view is already sized, and will not
+    // report a size again that has not changed.
+    const prev = this.terminals.get(tabId)
+    const prevSize = prev && !prev.proc && prev.mirror && prev.cols > 0 ? { cols: prev.cols, rows: prev.rows } : undefined
+    if (prev) this.kill(tabId)
+    const size = this.firstSize.get(tabId) ?? prevSize
     if (size) {
       this.firstSize.delete(tabId)
       this.spawn({ ...opts, cols: size.cols, rows: size.rows })
@@ -208,6 +286,7 @@ export class TerminalManager extends EventEmitter {
       rows: opts.rows || 24
     }
     this.terminals.set(opts.tabId, entry)
+    const startedAt = Date.now()
 
     proc.onData((data) => {
       // Ignore trailing output from a PTY that has already been replaced.
@@ -222,14 +301,51 @@ export class TerminalManager extends EventEmitter {
       this.queue(opts.tabId, data, entry.total)
     })
 
-    proc.onExit(({ exitCode }) => {
+    proc.onExit(({ exitCode, signal }) => {
       // Only react if this PTY is still the current one for the tab; a PTY that
       // was replaced (kill+respawn under the same id) must not clobber its successor.
       if (this.terminals.get(opts.tabId) !== entry) return
-      this.terminals.delete(opts.tabId)
-      disposeMirror(mirror)
+      logger.info('terminal exited', {
+        tab: opts.tabId,
+        file,
+        pid: proc.pid,
+        exitCode,
+        signal,
+        uptimeMs: Date.now() - startedAt
+      })
+      this.watchForOrphan(opts.tabId, file, proc.pid)
+      if (opts.command) {
+        // An agent: its tab closes, so there is no screen to keep.
+        this.terminals.delete(opts.tabId)
+        disposeMirror(mirror)
+      } else {
+        // A shell: keep the screen, say so on it, and wait for Enter (see write()).
+        entry.proc = null
+        entry.exited = true
+        // Which screen it ended on is known once the mirror has parsed the last output.
+        mirror.screen.write('', () => {
+          if (this.terminals.get(opts.tabId) !== entry) return // restarted or closed meanwhile
+          const notice = exitNotice(exitCode, mirror.screen.buffer.active.type === 'alternate')
+          entry.total += notice.length
+          mirror.screen.write(notice)
+          this.queue(opts.tabId, notice, entry.total)
+        })
+      }
       this.emit('exit', { tabId: opts.tabId, exitCode })
     })
+  }
+
+  /**
+   * After an exit, check the shell really is gone; if it is still running, its
+   * console died under it (see ORPHAN_CHECK_MS), so stop it and what it started.
+   */
+  private watchForOrphan(tabId: string, file: string, pid: number | undefined): void {
+    if (!pid) return
+    setTimeout(() => {
+      if (!this.processes.isAlive(pid)) return
+      logger.warn('terminal shell outlived its console; stopping it', { tab: tabId, file, pid })
+      this.processes.killTree(pid)
+    }, ORPHAN_CHECK_MS).unref?.()
   }
 
   /**
@@ -277,9 +393,18 @@ export class TerminalManager extends EventEmitter {
     for (const [tabId, { data, seq }] of batches) this.emit('data', { tabId, data, seq })
   }
 
-  /** Forward keystrokes / input to the terminal, if it has a live PTY. */
+  /**
+   * Forward keystrokes / input to the terminal, if it has a live PTY. In an
+   * exited terminal, Enter asks for a new shell ('restart'); anything else
+   * has nowhere to go.
+   */
   write(tabId: string, data: string): void {
-    this.terminals.get(tabId)?.proc?.write(data)
+    const entry = this.terminals.get(tabId)
+    if (entry?.proc) entry.proc.write(data)
+    else if (entry?.exited && data.includes('\r')) {
+      entry.exited = false // one restart per Enter, however fast it repeats
+      this.emit('restart', { tabId })
+    }
   }
 
   /** Resize the terminal's PTY, or spawn a deferred one now that its size is known. */
@@ -293,6 +418,13 @@ export class TerminalManager extends EventEmitter {
       entry.rows = rows
       entry.proc.resize(cols, rows)
       entry.mirror?.screen.resize(cols, rows)
+      return
+    }
+    if (entry?.mirror) {
+      // An exited shell: keep its screen in step, and remember the size for the restart.
+      entry.cols = cols
+      entry.rows = rows
+      entry.mirror.screen.resize(cols, rows)
       return
     }
     // No live PTY yet: this is the first size for a deferred spawn (spawn it now),

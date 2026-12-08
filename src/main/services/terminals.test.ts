@@ -14,7 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 interface FakePty {
   onData: (cb: (data: string) => void) => void
-  onExit: (cb: (e: { exitCode: number }) => void) => void
+  onExit: (cb: (e: { exitCode: number | undefined }) => void) => void
+  pid: number
+  exit: (exitCode?: number) => void
   write: ReturnType<typeof vi.fn>
   resize: ReturnType<typeof vi.fn>
   kill: ReturnType<typeof vi.fn>
@@ -26,11 +28,16 @@ const hoisted = vi.hoisted(() => ({ ptys: [] as unknown[] }))
 vi.mock('node-pty', () => ({
   spawn: (): unknown => {
     let dataCb: ((data: string) => void) | null = null
+    let exitCb: ((e: { exitCode: number | undefined }) => void) | null = null
     const pty: FakePty = {
       onData: (cb) => {
         dataCb = cb
       },
-      onExit: () => {},
+      onExit: (cb) => {
+        exitCb = cb
+      },
+      pid: 4242,
+      exit: (exitCode) => exitCb?.({ exitCode }),
       write: vi.fn(),
       resize: vi.fn(),
       kill: vi.fn(),
@@ -42,17 +49,19 @@ vi.mock('node-pty', () => ({
 }))
 
 import { Terminal as HeadlessTerminal } from '@xterm/headless'
-import { TerminalManager } from './terminals'
+import { TerminalManager, type ProcessOps } from './terminals'
 
 const lastPty = (): FakePty => hoisted.ptys[hoisted.ptys.length - 1] as FakePty
 
 let tm: TerminalManager
 let events: { tabId: string; data: string; seq: number }[]
+let processes: { isAlive: ReturnType<typeof vi.fn>; killTree: ReturnType<typeof vi.fn> }
 
 beforeEach(() => {
   vi.useFakeTimers()
   hoisted.ptys.length = 0
-  tm = new TerminalManager()
+  processes = { isAlive: vi.fn(() => false), killTree: vi.fn() }
+  tm = new TerminalManager(processes as ProcessOps)
   events = []
   tm.on('data', (e) => events.push(e))
   tm.spawn({ tabId: 't1', cwd: '.', env: {}, cols: 100, rows: 30 })
@@ -218,5 +227,84 @@ describe('TerminalManager resize', () => {
     tm.resize('t1', 120, 30)
     expect(lastPty().resize).toHaveBeenCalledTimes(1)
     expect(lastPty().resize).toHaveBeenCalledWith(120, 30)
+  })
+})
+
+describe('TerminalManager after a shell exits', () => {
+  it('keeps the screen, says how to restart, and resets the modes a program left on', async () => {
+    lastPty().emit('\x1b[?25l\x1b[?1000hready')
+    lastPty().exit(undefined)
+    await vi.runAllTimersAsync()
+    const out = events.map((e) => e.data).join('')
+    expect(out).toContain('[process exited. Press Enter to restart]')
+    expect(out).toContain('\x1b[?25h')
+    expect(out).toContain('\x1b[?1000l')
+    // Not on the alternate screen, so it does not leave it (that would move the cursor).
+    expect(out).not.toContain('\x1b[?1049l')
+    expect(tm.isAlive('t1')).toBe(false)
+    // A remount still sees the screen and the notice.
+    const term = await restore(await snapshotOf('t1'))
+    expect(rowText(term, 1)).toBe('ready')
+    expect(rowText(term, 2)).toContain('Press Enter to restart')
+  })
+
+  it('names a non-zero exit code', async () => {
+    lastPty().exit(3)
+    await vi.runAllTimersAsync()
+    expect(events.at(-1)?.data).toContain('[process exited with code 3. Press Enter to restart]')
+  })
+
+  it('brings back the normal screen when a full-screen program died on the alternate one', async () => {
+    lastPty().emit('shell prompt\x1b[?1049h\x1b[Hfull screen app')
+    lastPty().exit(1)
+    await vi.runAllTimersAsync()
+    expect(events.at(-1)?.data).toContain('\x1b[?1049l')
+    const term = await restore(await snapshotOf('t1'))
+    expect(rowText(term, 1)).toBe('shell prompt')
+  })
+
+  it('asks for a restart on Enter, once, and drops other keys', () => {
+    const restarts: unknown[] = []
+    tm.on('restart', (e) => restarts.push(e))
+    lastPty().exit(0)
+    tm.write('t1', '\x03')
+    tm.write('t1', 'ls')
+    expect(restarts).toEqual([])
+    tm.write('t1', '\r')
+    tm.write('t1', '\r')
+    expect(restarts).toEqual([{ tabId: 't1' }])
+  })
+
+  it('restarts at the size the view already has, without waiting for a report', () => {
+    lastPty().exit(0)
+    tm.resize('t1', 120, 40)
+    const before = hoisted.ptys.length
+    tm.prepare({ tabId: 't1', cwd: '.', env: {} })
+    expect(hoisted.ptys.length).toBe(before + 1)
+    expect(tm.isAlive('t1')).toBe(true)
+  })
+
+  it("closes an agent tab's terminal outright rather than offering a restart", () => {
+    tm.spawn({ tabId: 'a1', cwd: '.', env: {}, command: { file: 'claude', args: [] } })
+    lastPty().exit(0)
+    vi.runOnlyPendingTimers()
+    expect(events.filter((e) => e.tabId === 'a1')).toEqual([])
+    const restarts: unknown[] = []
+    tm.on('restart', (e) => restarts.push(e))
+    tm.write('a1', '\r')
+    expect(restarts).toEqual([])
+  })
+
+  it('stops a shell still running after its console went away, and only then', () => {
+    lastPty().exit(undefined)
+    vi.advanceTimersByTime(1000)
+    expect(processes.isAlive).toHaveBeenCalledWith(4242)
+    expect(processes.killTree).not.toHaveBeenCalled()
+
+    tm.spawn({ tabId: 't2', cwd: '.', env: {} })
+    processes.isAlive.mockReturnValue(true)
+    lastPty().exit(undefined)
+    vi.advanceTimersByTime(1000)
+    expect(processes.killTree).toHaveBeenCalledWith(4242)
   })
 })

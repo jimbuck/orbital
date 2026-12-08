@@ -10,7 +10,7 @@ import { rgba } from '@shared/color'
 import { registerTerminal } from '@renderer/lib/editActions'
 import { decodeOsc52 } from '@renderer/lib/terminalClipboard'
 import { fireAndForget } from '@renderer/lib/bridge'
-import { onTerminalData, onTerminalExit } from '@renderer/lib/terminalStream'
+import { onTerminalData } from '@renderer/lib/terminalStream'
 import { isMac } from '@renderer/lib/platform'
 
 /** Trailing delay before a refit's cols/rows are pushed to the PTY (see fitAndReport). */
@@ -193,9 +193,8 @@ export default function TerminalTab({ tab, active }: { tab: Tab; active: boolean
       if (live) term.write(evt.data)
       else queue.push({ data: evt.data, seq: evt.seq })
     })
-    const exitUnsub = onTerminalExit(tab.id, (evt) => {
-      term.write(`\r\n\x1b[2m[process exited${evt.exitCode ? ` with code ${evt.exitCode}` : ''}]\x1b[0m\r\n`)
-    })
+    // A shell's exit notice ("Press Enter to restart") arrives as output from
+    // main, so a remount shows it too; Enter goes to main, which restarts it.
 
     const goLive = (buffer: TerminalBuffer): void => {
       if (disposed) return
@@ -367,7 +366,6 @@ export default function TerminalTab({ tab, active }: { tab: Tab; active: boolean
       cancelAnimationFrame(raf)
       clearTimeout(reportTimer)
       unsubscribe()
-      exitUnsub()
       container.removeEventListener('paste', suppressNativePaste, true)
       unregisterEdit()
       resizeObserver.disconnect()

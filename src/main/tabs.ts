@@ -124,6 +124,20 @@ export function watchPtyExits(): void {
       else ptyExited(tab.id)
     })
   })
+  // Enter in a terminal whose shell exited: start a new shell in the same tab.
+  runtime.terminals.on('restart', (e: { tabId: string }) => {
+    const tab = tables.tabs.get(e.tabId)
+    const worktree = tab && tables.worktrees.get(tab.worktreeId)
+    if (!tab || !worktree || tab.type !== 'terminal') return
+    try {
+      startPtyTab(worktree, tab)
+    } catch (err) {
+      // node-pty throws synchronously on a missing folder, say.
+      logger.warn('could not restart terminal', { tab: tab.id, error: String(err) })
+      const reason = err instanceof Error ? err.message : String(err)
+      runtime.terminals.notify(tab.id, `\r\n\x1b[31m[could not restart: ${reason}]\x1b[0m\r\n`)
+    }
+  })
 }
 
 /**
