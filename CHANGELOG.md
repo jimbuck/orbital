@@ -2,6 +2,14 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.60.0](https://github.com/jimbuck/orbital/compare/v1.59.0...v1.60.0) (2026-12-09)
+
+
+### Features
+
+* **chat:** copy, fork, edit and delete on chat messages ([af13bc6](https://github.com/jimbuck/orbital/commit/af13bc6655dd4bb1b118cc91f5dea8fd28196362))
+* **chat:** name resumable sessions with Claude Sonnet ([ca15542](https://github.com/jimbuck/orbital/commit/ca15542a003523f5019409acdc8ce6ec9b6ddecf))
+
 # [1.59.0](https://github.com/jimbuck/orbital/compare/v1.58.0...v1.59.0) (2026-12-08)
 
 
