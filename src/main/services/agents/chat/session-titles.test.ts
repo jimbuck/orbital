@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TurnItem } from '@shared/chat'
-import { titleFrom, transcriptMeta, typedMessages } from './session-titles'
+import { isCommand, namingPrompts, titleFrom, titleFromTyped, transcriptMeta, typedMessages } from './session-titles'
 
 const j = (...lines: unknown[]): string => lines.map((l) => JSON.stringify(l)).join('\n')
 const user = (uuid: string, content: unknown, extra: object = {}): object => ({
@@ -35,7 +35,7 @@ describe('typedMessages', () => {
 describe('transcriptMeta', () => {
   it('titles a session by its first prompt, with its branch', () => {
     const head = j(user('u1', 'Add a dark theme\nwith tokens', { gitBranch: 'feat/theme' }), user('u2', 'and tests'))
-    expect(transcriptMeta(head, '')).toEqual({ title: 'Add a dark theme', branch: 'feat/theme' })
+    expect(transcriptMeta(head, '')).toEqual({ title: 'Add a dark theme', branch: 'feat/theme', prompts: ['Add a dark theme\nwith tokens', 'and tests'] })
   })
 
   it('prefers a /rename title, wherever it is', () => {
@@ -57,5 +57,27 @@ describe('transcriptMeta', () => {
   it('ignores a torn line where the head was cut', () => {
     const head = `${j(user('u1', 'kept'))}\n{"type":"user","message":{"role":"us`
     expect(transcriptMeta(head, '')?.title).toBe('kept')
+  })
+})
+
+describe('slash commands', () => {
+  it('knows one when it sees it', () => {
+    expect(isCommand('/clear')).toBe(true)
+    expect(isCommand('  /compact keep the plan')).toBe(true)
+    expect(isCommand('/mcp:server-tool x')).toBe(true)
+    expect(isCommand('fix /src/main.ts')).toBe(false)
+    expect(isCommand('/ not a command')).toBe(false)
+  })
+
+  it('titles a session by its first real prompt, and names it from those', () => {
+    expect(titleFromTyped(['/clear', 'Fix the flaky test'])).toBe('Fix the flaky test')
+    expect(titleFromTyped(['/clear'])).toBe('/clear')
+    expect(namingPrompts(['/clear', 'a', '/compact', 'b', 'c', 'd', 'e', 'f', 'g'])).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+  })
+
+  it('looks past a /clear at the top of a transcript', () => {
+    const command = '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>'
+    const head = j(user('u1', command), user('u2', 'Make the tabs draggable'))
+    expect(transcriptMeta(head, '')).toMatchObject({ title: 'Make the tabs draggable', prompts: ['Make the tabs draggable'] })
   })
 })

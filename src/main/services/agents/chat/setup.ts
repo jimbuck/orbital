@@ -259,6 +259,51 @@ async function probe(
   }
 }
 
+/**
+ * One small call to Claude under an agent profile, isolated like the probe
+ * (no tools, settings, MCP servers or saved session), for Orbital's own
+ * housekeeping: naming sessions. Resolves with the reply's text; rejects on
+ * a failure or after `timeoutMs`.
+ */
+export async function isolatedClaudeCall(
+  agentId: string,
+  call: { model: string; system: string; prompt: string; timeoutMs?: number }
+): Promise<string> {
+  const agent = deps.findAgent(agentId)
+  if (!agent || agent.provider !== 'claude') throw new Error(`'${agentId}' is not a Claude profile`)
+  const launch = await deps.resolveLaunch(agent.execPath)
+  const env = childEnv(deps, agent, deps.apiKey(agentId))
+  const abortController = new AbortController()
+  const timer = setTimeout(() => abortController.abort(), call.timeoutMs ?? 60_000)
+  const options: Options = {
+    pathToClaudeCodeExecutable: launch.path,
+    ...(launch.kind === 'js' ? { executable: 'node' as const } : {}),
+    env,
+    cwd: deps.probeDir(),
+    model: call.model,
+    systemPrompt: call.system,
+    tools: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    settingSources: [],
+    extraArgs: { 'disable-slash-commands': null },
+    persistSession: false,
+    maxTurns: 1,
+    abortController
+  }
+  try {
+    const query = await deps.query()
+    for await (const msg of query({ prompt: call.prompt, options })) {
+      if (msg.type !== 'result') continue
+      if (msg.subtype === 'success' && !msg.is_error) return msg.result
+      throw new Error(redactSecrets(msg.subtype === 'success' ? msg.result : msg.errors.join('\n')) || 'the call failed')
+    }
+    throw new Error('Claude Code exited without a result')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function runClaudeCheck(
   deps: SetupDeps,
   agent: AgentConfig,

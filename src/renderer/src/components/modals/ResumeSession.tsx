@@ -77,6 +77,15 @@ export default function ResumeSession(): JSX.Element {
     }
   }, [data])
 
+  // Claude names sessions in the background as the list is shown: each name replaces its title as it lands.
+  useEffect(
+    () =>
+      window.orbital.onSessionNamed(({ key, title }) =>
+        setList((cur) => cur?.map((s) => (s.key === key ? { ...s, title } : s)) ?? cur)
+      ),
+    []
+  )
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!list) return []

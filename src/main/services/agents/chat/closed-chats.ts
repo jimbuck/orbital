@@ -22,7 +22,8 @@ import { agentProfileFor } from '../launch'
 import { claudeProjectDirName } from '../claude'
 import { emptyFold, foldEvent } from './session-service'
 import { chatSession, defaultAgentView, loadHistory, restoreChatEvents, storedChatEvents } from './sessions'
-import { titleFrom, transcriptMeta, typedMessages, type TranscriptMeta } from './session-titles'
+import { isCommand, namingPrompts, titleFrom, titleFromTyped, transcriptMeta, typedMessages, type TranscriptMeta } from './session-titles'
+import { requestSessionName, sessionName } from './session-names'
 import type { StoredChatEvent } from './event-log'
 
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -64,7 +65,7 @@ export function rememberClosedChat(tab: Tab): void {
       sessionId,
       // '' when the chat log has nothing typed (a tab used in the terminal):
       // the listing reads a title from the transcript instead.
-      title: tab.config.title?.trim() || (typed[0] ? titleFrom(typed[0]) : ''),
+      title: tab.config.title?.trim() || (typed.length ? titleFromTyped(typed) : ''),
       messages: typed.length,
       config: keptConfig(tab.config),
       events: JSON.stringify(rows),
@@ -144,10 +145,12 @@ async function claudeSessions(worktree: Worktree, skip: Set<string>): Promise<Re
     for (const f of files) {
       const meta = await readMeta(f.path, f.size).catch(() => null)
       if (!meta) continue
+      const key = `claude:${profile.agentId}:${f.id}`
+      requestSessionName({ id: f.id, key, agentId: profile.agentId, prompts: meta.prompts })
       out.push({
-        key: `claude:${profile.agentId}:${f.id}`,
+        key,
         source: 'claude',
-        title: meta.title,
+        title: sessionName(f.id) ?? meta.title,
         at: Math.round(f.at),
         agentId: profile.agentId,
         agentName: profile.name,
@@ -171,15 +174,24 @@ function agentOf(worktree: Worktree, config: TabConfig): { agentId: string; agen
   }
 }
 
-/** Title for a closed chat kept without one (used in the terminal): from its transcript. */
-async function closedTitle(worktree: Worktree, chat: { sessionId: string | null; config: TabConfig }): Promise<string | null> {
+/** Title and opening prompts for a closed chat kept without a title (used in the terminal): from its transcript. */
+async function closedMeta(worktree: Worktree, chat: { sessionId: string | null; config: TabConfig }): Promise<TranscriptMeta | null> {
   if (!chat.sessionId) return null
   const profile = agentProfileFor(worktree, { config: chat.config })
   if (profile?.provider.id !== 'claude') return null
   const path = join(profile.profileDir, 'projects', claudeProjectDirName(worktree.path), `${chat.sessionId}.jsonl`)
   const s = await stat(path).catch(() => null)
   if (!s) return null
-  return (await readMeta(path, s.size).catch(() => null))?.title ?? null
+  return readMeta(path, s.size).catch(() => null)
+}
+
+/** The opening prompts of a closed chat's kept log. */
+function loggedPrompts(chat: { id: string; events: string }): string[] {
+  try {
+    return namingPrompts(typedMessages(foldLog(chat.id, JSON.parse(chat.events) as StoredChatEvent[])))
+  } catch {
+    return []
+  }
 }
 
 /** What this worktree can reopen: its closed chats, then Claude's other sessions, each newest first. */
@@ -189,18 +201,35 @@ export async function listResumableSessions(worktreeId: string): Promise<Resumab
   const openIds = openSessionIds()
   const closed: ResumableSession[] = []
   const kept = new Set<string>()
+  // Sessions are named by Claude: a chat on another agent is named under the first Claude profile.
+  const namer = claudeProfiles(worktree)[0]?.agentId
   for (const chat of tables.closedChats.list(worktreeId)) {
     // Reopened some other way since (a tab holds the session again): not closed any more.
     if (chat.sessionId && openIds.has(chat.sessionId)) continue
-    const title = chat.title || (await closedTitle(worktree, chat))
+    const key = `closed:${chat.id}`
+    // Named under its session id where it has one, so it keeps its name whether listed closed or not.
+    const nameId = chat.sessionId ?? key
+    const named = sessionName(nameId)
+    // Read the log or transcript only when there is something to name or to title.
+    const meta = !named || !chat.title ? await closedMeta(worktree, chat) : null
+    let prompts: string[] = []
+    if (!named) {
+      prompts = loggedPrompts(chat)
+      if (!prompts.length) prompts = meta?.prompts ?? []
+    }
+    const fallback = chat.title && !isCommand(chat.title) ? chat.title : prompts[0] ? titleFrom(prompts[0]) : chat.title || meta?.title
+    const title = named ?? fallback
     if (!title) continue
+    const agent = agentOf(worktree, chat.config)
+    const naming = agent.provider === 'claude' ? agent.agentId : namer
+    if (naming) requestSessionName({ id: nameId, key, agentId: naming, prompts })
     if (chat.sessionId) kept.add(chat.sessionId)
     closed.push({
-      key: `closed:${chat.id}`,
+      key,
       source: 'closed',
       title,
       at: chat.closedAt,
-      ...agentOf(worktree, chat.config),
+      ...agent,
       messages: chat.messages
     })
   }

@@ -642,6 +642,8 @@ export const contract = {
   onChatEvent: event<ChatEventEnvelope>(),
   /** A profile's chat setup check finished (or was invalidated and re-run). */
   onAgentSetupStatus: event<AgentSetupStatus>(),
+  /** Claude named a session in the Resume Session list (`key` is the list entry's). */
+  onSessionNamed: event<{ key: string; title: string }>(),
   onAlert: event<AlertEvent>(),
   onUpdateStatus: event<UpdateStatus>(),
   onGitChanged: event<GitChangedEvent>(),

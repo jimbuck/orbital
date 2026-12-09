@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ResumableSession } from '@shared/chat'
 import { useStore } from '@renderer/store'
 import ResumeSession, { ago, sessionMeta } from './ResumeSession'
@@ -44,13 +44,18 @@ describe('labels', () => {
 describe('the picker', () => {
   let bridge: Record<string, ReturnType<typeof vi.fn>>
   let closedModal: number
+  let named: ((e: { key: string; title: string }) => void) | null = null
 
   beforeEach(() => {
     closedModal = 0
     bridge = {
       listResumableSessions: vi.fn(async () => [closed, claude]),
       resumeSession: vi.fn(async () => ({ id: 'new' })),
-      forgetClosedChat: vi.fn(async () => undefined)
+      forgetClosedChat: vi.fn(async () => undefined),
+      onSessionNamed: vi.fn((cb: (e: { key: string; title: string }) => void) => {
+        named = cb
+        return () => undefined
+      })
     }
     vi.stubGlobal('orbital', bridge)
     useStore.setState({
@@ -118,5 +123,14 @@ describe('the picker', () => {
     bridge.listResumableSessions.mockResolvedValueOnce([])
     render(<ResumeSession />)
     await screen.findByText(/Nothing to resume here yet/)
+  })
+
+  it('puts in the name Claude gives a session as it lands', async () => {
+    render(<ResumeSession />)
+    await screen.findByText('Add a dark theme')
+    act(() => named?.({ key: claude.key, title: 'Dark theme tokens and toggle' }))
+    expect(screen.getByText('Dark theme tokens and toggle')).toBeTruthy()
+    expect(screen.queryByText('Add a dark theme')).toBeNull()
+    expect(screen.getByText('Fix the login bug')).toBeTruthy()
   })
 })
