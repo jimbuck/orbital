@@ -138,7 +138,8 @@ export function applyEvent(core: ChatCore, event: ChatEvent, now: number = Date.
     }
 
     case 'reset':
-      return { ...core, items: event.items ?? [] }
+      // A finished turn's footer went with the items it ended (as main's fold does).
+      return { ...core, items: event.items ?? [], turn: core.turn?.state === 'running' ? core.turn : null }
   }
 }
 

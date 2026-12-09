@@ -201,7 +201,7 @@ export function transcriptToItems(jsonlText: string, cwd?: string): TurnItem[] {
       let parentId = str(o.parent_tool_use_id) ?? str(o.message.parent_tool_use_id)
       // Sidechain lines carry no explicit parent; attach to the latest Task call.
       if (!parentId && o.isSidechain === true) parentId = lastTaskId
-      const base = { createdAt, ...(parentId ? { parentId } : {}) }
+      const base = { createdAt, ...(parentId ? { parentId } : {}), ...(str(o.uuid) ? { lineId: uuid } : {}) }
 
       if (type === 'user') {
         if (o.isMeta === true) continue

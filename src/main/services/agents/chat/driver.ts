@@ -32,14 +32,23 @@ import type {
 /**
  * The user items a send shows: one per preamble entry, then the message
  * itself, each with its origin (left off for 'human', which is what unset
- * means). Shared so every driver records origins the same way.
+ * means). Shared so every driver records origins the same way. `lineId` is
+ * the transcript entry the message will be written as, when the driver chose it.
  */
-export function userItemsFor(input: ChatInput, nextId: () => string, now: number): TurnItem[] {
+export function userItemsFor(input: ChatInput, nextId: () => string, now: number, lineId?: string): TurnItem[] {
   const items: TurnItem[] = (input.preamble ?? [])
     .filter((p) => p.text)
     .map((p) => ({ kind: 'user', id: nextId(), text: p.text, ...(p.origin !== 'human' ? { origin: p.origin } : {}), createdAt: now }))
   const origin = input.origin && input.origin !== 'human' ? { origin: input.origin } : {}
-  items.push({ kind: 'user', id: nextId(), text: input.text, ...(input.images?.length ? { images: input.images } : {}), ...origin, createdAt: now })
+  items.push({
+    kind: 'user',
+    id: nextId(),
+    text: input.text,
+    ...(input.images?.length ? { images: input.images } : {}),
+    ...origin,
+    createdAt: now,
+    ...(lineId ? { lineId } : {})
+  })
   return items
 }
 

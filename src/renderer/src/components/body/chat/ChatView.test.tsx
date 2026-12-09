@@ -962,3 +962,64 @@ describe('find in conversation', () => {
     expect(row('la59')).toBeTruthy()
   })
 })
+
+describe('message actions', () => {
+  const forkable = { ...fixtureSnapshot().session, capabilities: { ...fixtureSnapshot().session.capabilities, fork: true } }
+  const items: TurnItem[] = [
+    { kind: 'user', id: 'u1', text: 'What is in src?' },
+    { kind: 'assistant', id: 'a1', markdown: 'Mostly **TypeScript**.', final: true },
+    { kind: 'user', id: 'u2', text: 'Rewrite it all in Rust' }
+  ]
+
+  it('copies a message you sent, and a reply', async () => {
+    await mount({ items })
+    const copies = screen.getAllByRole('button', { name: 'Copy message' })
+    expect(copies).toHaveLength(3)
+    fireEvent.click(copies[0])
+    expect(writeClipboard).toHaveBeenCalledWith('What is in src?')
+    fireEvent.click(copies[1])
+    expect(writeClipboard).toHaveBeenLastCalledWith('Mostly **TypeScript**.')
+  })
+
+  it('forks from a reply into a new tab, when the agent can', async () => {
+    const chatFork = vi.fn(async () => 'tab-2')
+    vi.stubGlobal('orbital', { ...window.orbital, chatFork })
+    await mount({ items, session: forkable })
+    fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }))
+    await waitFor(() => expect(chatFork).toHaveBeenCalledWith(TAB, 'a1'))
+  })
+
+  it('offers no fork to an agent that can’t, and says why a fork failed', async () => {
+    await mount({ items })
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+    cleanup()
+    vi.stubGlobal('orbital', { ...window.orbital, chatFork: vi.fn(async () => Promise.reject(new Error("Error invoking remote method 'chat:fork': Error: Couldn’t find that reply"))) })
+    await mount({ items, session: forkable })
+    fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t find that reply')
+  })
+
+  it('edits a stopped message: takes it back and puts its words in the composer', async () => {
+    const chatRewind = vi.fn(async () => ({ text: 'Rewrite it all in Rust' }))
+    vi.stubGlobal('orbital', { ...window.orbital, chatRewind })
+    await mount({ items, session: forkable, turn: { turnId: 'turn-1', state: 'interrupted' } })
+    // Only the last message, the one the stopped turn ran on.
+    expect(screen.getAllByRole('button', { name: 'Edit message' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+    await waitFor(() => expect(chatRewind).toHaveBeenCalledWith(TAB, 'u2'))
+    await waitFor(() => expect(composer().value).toBe('Rewrite it all in Rust'))
+  })
+
+  it('deletes a stopped message, and offers neither after a turn that finished', async () => {
+    const chatRewind = vi.fn(async () => ({ text: 'Rewrite it all in Rust' }))
+    vi.stubGlobal('orbital', { ...window.orbital, chatRewind })
+    await mount({ items, session: forkable, turn: { turnId: 'turn-1', state: 'error', error: 'boom' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete message' }))
+    await waitFor(() => expect(chatRewind).toHaveBeenCalledWith(TAB, 'u2'))
+    expect(composer().value).toBe('')
+    cleanup()
+    await mount({ items, session: forkable })
+    expect(screen.queryByRole('button', { name: 'Edit message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete message' })).toBeNull()
+  })
+})

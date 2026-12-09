@@ -499,8 +499,10 @@ describe('ClaudeSdkDriver and delegation', () => {
     const users = t.items().filter((i) => i.kind === 'user')
     expect(users.slice(1)).toEqual([
       { kind: 'user', id: expect.any(String), text: '[Orbital] Updates', origin: 'agent-update', createdAt: 1000 },
-      { kind: 'user', id: expect.any(String), text: 'and now this', createdAt: 1000 }
+      { kind: 'user', id: expect.any(String), text: 'and now this', createdAt: 1000, lineId: expect.any(String) }
     ])
+    // The message goes under the uuid its item records: where a rewind finds it in the transcript.
+    expect((t.q().sent[1] as { uuid?: string }).uuid).toBe((users[2] as { lineId?: string }).lineId)
     expect(t.q().sent[1].message).toEqual({ role: 'user', content: [{ type: 'text', text: '[Orbital] Updates\n\nand now this' }] })
   })
 

@@ -392,6 +392,17 @@ export const contract = {
   chatOpenExternalFile: invoke<(tabId: string, path: string) => Promise<void>>(),
   /** Save a chat attachment that has no path of its own (base64 contents); resolves with where it went. */
   chatSaveAttachment: invoke<(name: string, base64: string) => Promise<string>>(),
+  /**
+   * Open a new chat tab beside this one carrying on from the agent message
+   * `itemId` (a fork: the original is untouched). Resolves with the new tab's id.
+   */
+  chatFork: invoke<(tabId: string, itemId: string) => Promise<string>>(),
+  /**
+   * Take back the last message the human sent, and all that followed, from the
+   * chat and the agent's session (Edit and Delete on a stopped message).
+   * Resolves with what the message said, for Edit to put back in the composer.
+   */
+  chatRewind: invoke<(tabId: string, itemId: string) => Promise<{ text: string; images?: ChatImage[] }>>(),
   /** Ask the session to publish an artifact to claude.ai through Claude Code's own tooling. */
   chatPublishArtifact: invoke<(tabId: string, artifactId: string) => Promise<void>>(),
   /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */

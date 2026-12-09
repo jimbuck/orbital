@@ -138,6 +138,21 @@ function TurnStatus({ turn, waiting, billing }: { turn: ChatTurn | null; waiting
   )
 }
 
+/**
+ * The message Edit and Delete can take back, if any: the last one the human
+ * sent, once the turn it started was stopped or failed and nothing is waiting
+ * on an answer. A finished turn's message stays put (Fork is the way to try
+ * again from an earlier point).
+ */
+export function takeBackTarget(items: readonly TurnItem[], turn: ChatTurn | null, waiting: boolean, canFork: boolean): string | null {
+  if (!canFork || waiting || !turn || (turn.state !== 'interrupted' && turn.state !== 'error')) return null
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind === 'user' && !item.parentId && (!item.origin || item.origin === 'human')) return item.id
+  }
+  return null
+}
+
 export const Conversation = forwardRef<
   ConversationHandle,
   {
@@ -154,6 +169,7 @@ export const Conversation = forwardRef<
   const turn = useChat(tabId, (s) => s?.turn ?? null)
   const waiting = useChat(tabId, (s) => (s?.requests.length ?? 0) > 0)
   const canPublish = useChat(tabId, (s) => s?.session.capabilities.publish ?? false)
+  const canFork = useChat(tabId, (s) => s?.session.capabilities.fork ?? false)
   const billing = useChat(tabId, (s) => s?.session.billing)
 
   const prevBlocks = useRef<Block[]>([])
@@ -308,7 +324,11 @@ export const Conversation = forwardRef<
     [blockOfItem, first, end, anchor]
   )
 
-  const ctx = useMemo<BlockContext>(() => ({ tabId, canPublish, onOpenBeside }), [tabId, canPublish, onOpenBeside])
+  const takeBackId = useMemo(() => takeBackTarget(items, turn, waiting, canFork), [items, turn, waiting, canFork])
+  const ctx = useMemo<BlockContext>(
+    () => ({ tabId, canPublish, onOpenBeside, canFork, takeBackId }),
+    [tabId, canPublish, onOpenBeside, canFork, takeBackId]
+  )
   const running = turn?.state === 'running'
   const lastIndex = blocks.length - 1
 

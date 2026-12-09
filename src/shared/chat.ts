@@ -40,6 +40,11 @@ export interface ChatCapabilities {
   artifacts: boolean
   /** "Publish to claude.ai" can be offered for artifacts. */
   publish: boolean
+  /**
+   * The conversation can be cut at a message: forked into a new tab from a
+   * response, or a stopped message taken back (Edit, Delete).
+   */
+  fork?: boolean
 }
 
 /**
@@ -157,6 +162,8 @@ interface ItemBase {
   parentId?: string
   /** epoch ms */
   createdAt?: number
+  /** The agent transcript entry this item came from (Claude: the line's uuid), where known. What a fork or rewind cuts at. */
+  lineId?: string
 }
 
 export type TurnItem =

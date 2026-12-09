@@ -1,12 +1,13 @@
 import { memo, useCallback, useState, type JSX } from 'react'
-import { Check, ChevronRight, Copy, Info, ListTodo, OctagonAlert, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, Info, ListTodo, OctagonAlert, TriangleAlert } from 'lucide-react'
 import { Spinner } from '@renderer/lib/status'
 import { AgentTraffic } from './AgentTraffic'
 import { ArtifactCard } from './artifact/ArtifactCard'
 import { ChatMarkdown } from './ChatMarkdown'
+import { ReplyActions, UserMessageActions } from './MessageActions'
 import { WorkLedger } from './ToolCard'
 import type { Block, ItemOf } from './rows'
-import { FOCUS, ICON_BTN, ImageStrip } from './ui'
+import { FOCUS, ImageStrip } from './ui'
 
 /**
  * What each kind of block looks like in the conversation.
@@ -28,7 +29,15 @@ function clock(ms: number | undefined): string | null {
 /** Lines of a prompt shown before it is cut: a pasted log should not push its own answer off screen. */
 const PROMPT_CLIP_LINES = 12
 
-const UserMessage = memo(function UserMessage({ item }: { item: ItemOf<'user'> }): JSX.Element {
+const UserMessage = memo(function UserMessage({
+  item,
+  tabId,
+  takeBack
+}: {
+  item: ItemOf<'user'>
+  tabId: string
+  takeBack: boolean
+}): JSX.Element {
   const [all, setAll] = useState(false)
   const lines = item.text.split('\n')
   const long = lines.length > PROMPT_CLIP_LINES || item.text.length > 1600
@@ -63,17 +72,20 @@ const UserMessage = memo(function UserMessage({ item }: { item: ItemOf<'user'> }
           )}
         </div>
       )}
+      <UserMessageActions tabId={tabId} itemId={item.id} text={item.text} takeBack={takeBack} />
     </div>
   )
 })
 
-const AssistantMessage = memo(function AssistantMessage({ item, tabId }: { item: ItemOf<'assistant'>; tabId: string }): JSX.Element {
-  const [copied, setCopied] = useState(false)
-  const copy = (): void => {
-    window.orbital.writeClipboard(item.markdown)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1200)
-  }
+const AssistantMessage = memo(function AssistantMessage({
+  item,
+  tabId,
+  canFork
+}: {
+  item: ItemOf<'assistant'>
+  tabId: string
+  canFork: boolean
+}): JSX.Element {
   return (
     <div data-item-id={item.id} className="group/msg">
       <span className="sr-only">Agent: </span>
@@ -83,19 +95,12 @@ const AssistantMessage = memo(function AssistantMessage({ item, tabId }: { item:
         the text. The row is always there (empty while the reply streams), so
         the button showing on hover, or the reply finishing, moves nothing.
       */}
-      <div data-find-skip className="-mb-1 flex h-6 items-center justify-end">
-        {item.final && item.markdown.trim() && (
-          <button
-            type="button"
-            onClick={copy}
-            aria-label="Copy message"
-            title="Copy message as markdown"
-            className={`opacity-0 focus-visible:opacity-100 group-hover/msg:opacity-100 ${ICON_BTN}`}
-          >
-            {copied ? <Check size={13} strokeWidth={1.75} className="text-green" /> : <Copy size={13} strokeWidth={1.5} />}
-          </button>
-        )}
-      </div>
+      {item.final ? (
+        // A reply inside a subagent's work is not a point the conversation can be cut at.
+        <ReplyActions tabId={tabId} itemId={item.id} markdown={item.markdown} canFork={canFork && !item.parentId} />
+      ) : (
+        <div data-find-skip className="-mb-1 h-6" />
+      )}
     </div>
   )
 })
@@ -208,6 +213,10 @@ export interface BlockContext {
   tabId: string
   canPublish: boolean
   onOpenBeside: (artifactId: string) => void
+  /** Replies offer "Fork from here" (ChatCapabilities.fork). */
+  canFork: boolean
+  /** The message Edit and Delete can take back: the one the last turn, stopped or failed, ran on. */
+  takeBackId: string | null
 }
 
 /**
@@ -221,10 +230,10 @@ export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): 
       return block.item.origin && block.item.origin !== 'human' ? (
         <AgentTraffic key={block.key} item={block.item} tabId={ctx.tabId} />
       ) : (
-        <UserMessage key={block.key} item={block.item} />
+        <UserMessage key={block.key} item={block.item} tabId={ctx.tabId} takeBack={ctx.takeBackId === block.item.id} />
       )
     case 'assistant':
-      return <AssistantMessage key={block.key} item={block.item} tabId={ctx.tabId} />
+      return <AssistantMessage key={block.key} item={block.item} tabId={ctx.tabId} canFork={ctx.canFork} />
     case 'work':
       return <BoundLedger key={block.key} block={block} ctx={ctx} settled={settled} />
     case 'plan':

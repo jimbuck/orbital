@@ -410,7 +410,8 @@ export class ClaudeSdkDriver implements AgentDriver {
     slashCommands: true,
     terminalView: true,
     artifacts: false,
-    publish: false
+    publish: false,
+    fork: true
   }
 
   private readonly deps: Required<ClaudeSdkDriverDeps>
@@ -490,12 +491,16 @@ export class ClaudeSdkDriver implements AgentDriver {
     for (const img of input.images ?? []) {
       content.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } })
     }
+    // Our own uuid: the CLI writes the message under it, which is where a
+    // rewind finds it in the transcript.
+    const uuid = this.deps.newId()
     const msg = {
       type: 'user',
       message: { role: 'user', content },
-      parent_tool_use_id: null
+      parent_tool_use_id: null,
+      uuid
     } as unknown as SDKUserMessage
-    for (const item of userItemsFor(input, () => `user:${this.deps.newId()}`, this.deps.now())) this.emit({ t: 'item', item })
+    for (const item of userItemsFor(input, () => `user:${this.deps.newId()}`, this.deps.now(), uuid)) this.emit({ t: 'item', item })
     this.ensureTurn()
     this.sentThisQuery.push(msg)
     this.queue?.push(msg)
@@ -853,10 +858,13 @@ export class ClaudeSdkDriver implements AgentDriver {
     this.ensureTurn()
     if (this.turn && str(msg.error)) this.turn.assistantError = str(msg.error)
     const content = Array.isArray(message.content) ? message.content.filter(isObj) : []
-    const base = (id: string): { id: string; parentId?: string; createdAt: number } => ({
+    // The transcript entry this message is written as: what a fork from it cuts at.
+    const lineId = str(msg.uuid)
+    const base = (id: string): { id: string; parentId?: string; createdAt: number; lineId?: string } => ({
       id,
       ...(parentId ? { parentId } : {}),
-      createdAt: this.deps.now()
+      createdAt: this.deps.now(),
+      ...(lineId ? { lineId } : {})
     })
     for (const block of content) {
       if (block.type === 'text') {

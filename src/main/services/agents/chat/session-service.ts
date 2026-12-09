@@ -424,6 +424,26 @@ export class ChatSessionService {
     return this.state.items.slice(-n)
   }
 
+  /** Every item of the conversation, without starting anything. */
+  items(): TurnItem[] {
+    return [...this.state.items]
+  }
+
+  /**
+   * Take the conversation back to an earlier point. In line with the sends,
+   * and only while nothing runs: the driver is stopped (so its agent lets go
+   * of the session), then `cut` moves the tab onto the shortened session and
+   * says which items stay. The next send starts the driver again on it.
+   */
+  rewind(cut: () => Promise<TurnItem[]>): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.busy()) throw new Error('Stop the running turn first.')
+      await this.stop()
+      const keep = await cut()
+      this.append({ t: 'reset', items: keep })
+    })
+  }
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.sends.then(fn, fn)
     this.sends = run.catch(() => undefined)

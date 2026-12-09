@@ -665,3 +665,40 @@ describe('interruptedByRestart', () => {
     expect(new ChatSessionService(info, deps(store)).interruptedByRestart()).toBe(false)
   })
 })
+
+describe('rewind', () => {
+  const user = (id: string, text: string): TurnItem => ({ kind: 'user', id, text })
+
+  it('stops the driver, then shows only what the cut keeps, with the stopped turn’s footer gone', async () => {
+    const t = setup()
+    await t.service.send({ text: 'first' })
+    const d = t.driver()
+    d.emit({ t: 'item', item: user('u1', 'first') })
+    d.emit({ t: 'item', item: assistant('a1', 'ok') })
+    d.emit({ t: 'item', item: user('u2', 'second') })
+    d.emit({ t: 'turn', turnId: 'T', state: 'running' })
+    d.emit({ t: 'turn', turnId: 'T', state: 'interrupted' })
+    let stoppedFirst = false
+    await t.service.rewind(async () => {
+      stoppedFirst = d.stopped
+      return t.service.items().slice(0, 2)
+    })
+    expect(stoppedFirst).toBe(true)
+    const snap = t.service.snapshot()
+    expect(snap.items.map((i) => i.id)).toEqual(['u1', 'a1'])
+    expect(snap.turn).toBeNull()
+    // The next send starts a driver again.
+    await t.service.send({ text: 'again' })
+    expect(t.driver()).not.toBe(d)
+  })
+
+  it('refuses while a turn runs, and leaves everything as it was', async () => {
+    const t = setup()
+    await t.service.send({ text: 'first' })
+    t.driver().emit({ t: 'turn', turnId: 'T', state: 'running' })
+    const cut = vi.fn(async () => [])
+    await expect(t.service.rewind(cut)).rejects.toThrow(/Stop the running turn/)
+    expect(cut).not.toHaveBeenCalled()
+    expect(t.driver().stopped).toBe(false)
+  })
+})

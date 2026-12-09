@@ -1,5 +1,6 @@
 import { IPC } from '@shared/contract'
 import { forgetClosedChat, listResumableSessions, resumeSession } from '../services/agents/chat/closed-chats'
+import { forkChat, rewindChat } from '../services/agents/chat/fork'
 import {
   chatSession,
   openChatExternalFile,
@@ -30,6 +31,8 @@ export function register(): void {
   handle(IPC.chatResolvePaths, (_e, tabId, paths) => resolveChatPaths(tabId, paths))
   handle(IPC.chatOpenExternalFile, (_e, tabId, path) => openChatExternalFile(tabId, path))
   handle(IPC.chatSaveAttachment, (_e, name, base64) => saveChatAttachment(String(name), String(base64)))
+  handle(IPC.chatFork, (_e, tabId, itemId) => forkChat(tabId, String(itemId)))
+  handle(IPC.chatRewind, (_e, tabId, itemId) => rewindChat(tabId, String(itemId)))
   handle(IPC.chatPublishArtifact, (_e, tabId, artifactId) =>
     chatSession(tabId).publishArtifact(artifactId, publishInstruction)
   )
