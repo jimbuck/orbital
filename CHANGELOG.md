@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.62.0](https://github.com/jimbuck/orbital/compare/v1.61.0...v1.62.0) (2026-12-17)
+
+
+### Features
+
+* **chat:** pick the reasoning effort for Claude chats ([d28caa1](https://github.com/jimbuck/orbital/commit/d28caa179d5fc4958cb09b737e0bee876e4b284d))
+
 # [1.61.0](https://github.com/jimbuck/orbital/compare/v1.60.0...v1.61.0) (2026-12-17)
 
 
