@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, type JSX } from 'react'
+import { Fragment, memo, useCallback, useState, type JSX } from 'react'
 import { Check, ChevronRight, Info, ListTodo, OctagonAlert, TriangleAlert } from 'lucide-react'
 import { Spinner } from '@renderer/lib/status'
 import { AgentTraffic } from './AgentTraffic'
@@ -226,6 +226,8 @@ export interface BlockContext {
 export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): JSX.Element {
   switch (block.type) {
     case 'user':
+      // Orbital's own `/compact`: the notices around it say what happened.
+      if (block.item.origin === 'idle-compact') return <Fragment key={block.key} />
       // `origin` unset is the human, as is every item from before it existed.
       return block.item.origin && block.item.origin !== 'human' ? (
         <AgentTraffic key={block.key} item={block.item} tabId={ctx.tabId} />

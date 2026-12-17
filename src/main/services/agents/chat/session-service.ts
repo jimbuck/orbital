@@ -33,7 +33,7 @@ import type {
   TurnItem,
   TurnState
 } from '@shared/chat'
-import type { AgentPermissionDefault, TerminalStatus } from '@shared/types'
+import type { AgentPermissionDefault, IdleCompactSettings, TerminalStatus } from '@shared/types'
 import { logger } from '../../logger'
 import { isSafeCliValue } from './claude-sdk'
 import type { AgentDriver, ChatStartOptions } from './driver'
@@ -136,6 +136,18 @@ const CLAUDE_AI_URL = /https:\/\/claude\.ai\/[^\s)>\]"'`]+/
 /** How many stored rows a tab's log may grow to before it is compacted to a snapshot. */
 export const COMPACT_AFTER = 2_000
 
+/**
+ * How long a conversation on the 1-hour prompt cache sits idle before it is
+ * compacted: five minutes short of the hour, so the compaction still reads a
+ * warm cache. The cache's hour runs from the turn's last request, which is
+ * within moments of the turn ending.
+ */
+export const IDLE_COMPACT_AFTER_MS = 55 * 60_000
+
+/** What Orbital sends to compact an idle conversation. */
+export const IDLE_COMPACT_PROMPT =
+  '/compact Keep the task in progress, decisions made and why, open questions, and the files touched.'
+
 /* ---- the service ---------------------------------------------------------- */
 
 export interface PreparedStart {
@@ -203,6 +215,11 @@ export interface ChatServiceDeps {
    * session is idle: Orbital's own sends, which waited behind them, may go.
    */
   queueCleared?(tabId: string): void
+  /**
+   * Idle compaction's settings (see scheduleIdleCompact), read when a turn
+   * ends and again when the timer fires. Unset: never compact while idle.
+   */
+  idleCompact?(): IdleCompactSettings
 }
 
 export interface ChatTabInfo {
@@ -267,6 +284,10 @@ export class ChatSessionService {
    * the race: the human's message goes first and the updates ride along.
    */
   private humanQueued = false
+  /** The prompt cache's lifetime, as the last turn that wrote one said (a turn of pure cache reads says nothing). */
+  private cacheTtl: '5m' | '1h' | undefined
+  /** Pending idle compaction (see scheduleIdleCompact). */
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
     this.tabId = info.tabId
@@ -569,6 +590,7 @@ export class ChatSessionService {
   }
 
   private async stopNow(): Promise<void> {
+    this.cancelIdleCompact()
     const starting = this.starting
     if (starting) await starting.catch(() => undefined)
     const driver = this.driver
@@ -659,13 +681,79 @@ export class ChatSessionService {
     }
     this.append(e)
     if (this.pendingPublish) this.watchPublish(e)
-    if (e.t === 'turn') this.turnHook(e)
+    if (e.t === 'turn') {
+      if (e.state === 'running') this.cancelIdleCompact()
+      else this.scheduleIdleCompact(e)
+      this.turnHook(e)
+    }
     if (e.t === 'request') {
       try {
         this.deps.requestOpened?.(this.tabId, e.req)
       } catch (err) {
         logger.error('chat: the request hook threw', { tab: this.tabId, error: String(err) })
       }
+    }
+  }
+
+  /**
+   * After a turn ends, arm idle compaction if this conversation would be
+   * costly to come back to. On the 1-hour prompt cache, a message sent after
+   * the hour writes the whole context back into the cache at twice the input
+   * price. Compacting just before the hour reads the context at the cache's
+   * tenth of it and leaves a short summary to cache instead. Only a
+   * conversation past the threshold is worth that (the summary loses detail,
+   * and costs something if nobody comes back), and never right after a
+   * compaction, whose figures describe what was there before it.
+   */
+  private scheduleIdleCompact(e: Extract<ChatEvent, { t: 'turn' }>): void {
+    this.cancelIdleCompact()
+    const usage = e.usage
+    if (usage?.cacheTtl) this.cacheTtl = usage.cacheTtl
+    if (this.disposed || e.state === 'error' || this.turnOrigin === 'idle-compact' || usage?.compacted) return
+    if (this.cacheTtl !== '1h' || !this.state.session.capabilities.slashCommands) return
+    const tokens = usage?.contextTokens
+    const settings = this.idleCompactSettings()
+    if (!settings?.enabled || tokens === undefined || tokens < settings.minTokens) return
+    this.idleTimer = setTimeout(() => this.fireIdleCompact(tokens), IDLE_COMPACT_AFTER_MS)
+    this.idleTimer.unref?.()
+  }
+
+  private cancelIdleCompact(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
+  }
+
+  /**
+   * Compact now, if nothing has changed the case for it: the settings still
+   * allow it (read again, they may have changed in the hour), the session is
+   * still up, and nothing is running, waiting on someone or queued (see
+   * sendWhenIdle). Whatever stops it here, the next turn's end re-arms it.
+   */
+  private fireIdleCompact(tokens: number): void {
+    this.idleTimer = null
+    const settings = this.idleCompactSettings()
+    if (!settings?.enabled || tokens < settings.minTokens || !this.driver) return
+    const k = Math.round(tokens / 1000)
+    void this.sendWhenIdle(() => ({
+      input: { text: IDLE_COMPACT_PROMPT, origin: 'idle-compact' },
+      sent: () =>
+        this.notice(
+          'info',
+          `Compacting while idle: this ${k}k-token conversation's prompt cache expires in a few minutes. Compacting now, while the cache is still warm, means your next message doesn't re-cache all of it. Turn this off in Settings → Agents.`
+        )
+    }))
+      .then((went) => {
+        if (went) logger.info('chat: compacting an idle conversation', { tab: this.tabId, tokens })
+      })
+      .catch((err: unknown) => logger.warn('chat: idle compaction failed', { tab: this.tabId, error: String(err) }))
+  }
+
+  private idleCompactSettings(): IdleCompactSettings | undefined {
+    try {
+      return this.deps.idleCompact?.()
+    } catch (err) {
+      logger.warn('chat: could not read the idle compaction settings', { tab: this.tabId, error: String(err) })
+      return undefined
     }
   }
 

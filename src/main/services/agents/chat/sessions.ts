@@ -80,7 +80,8 @@ const deps: ChatServiceDeps = {
   // A delegated child waiting on a request wakes its parent with it.
   requestOpened: (tabId, req) => delegation().requestOpened(tabId, req),
   // Updates held back behind the human's queued messages go once those are gone.
-  queueCleared: (tabId) => void delegation().deliver(tabId)
+  queueCleared: (tabId) => void delegation().deliver(tabId),
+  idleCompact: () => getSettings().idleCompact
 }
 
 /** The tab's chat session, made on first use. Throws for a tab that isn't an agent tab. */

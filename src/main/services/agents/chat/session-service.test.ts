@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvelope, ChatInput, PermissionMode, TurnItem } from '@shared/chat'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvelope, ChatInput, PermissionMode, TurnItem, TurnUsage } from '@shared/chat'
 import type { TerminalStatus } from '@shared/types'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import { memoryChatEventStore } from './event-log'
 import {
   COMPACT_AFTER,
   ChatSessionService,
+  IDLE_COMPACT_AFTER_MS,
+  IDLE_COMPACT_PROMPT,
   emptyFold,
   foldEvent,
   keepArtifacts,
@@ -498,6 +500,145 @@ describe('the session lock', () => {
     view = 'chat'
     await service.send({ text: 'hi' })
     expect(drivers).toHaveLength(2)
+  })
+})
+
+describe('idle compaction', () => {
+  /** Starts a turn when sent to, at once (fake timers would hold a delayed start). */
+  class InstantTurnDriver extends FakeDriver {
+    async send(input: ChatInput): Promise<void> {
+      await super.send(input)
+      this.emit({ t: 'turn', turnId: `T${this.sent.length}`, state: 'running' })
+    }
+  }
+
+  const HOUR_USAGE = { contextTokens: 120_000, cacheTtl: '1h' as const }
+
+  function compacting(settings: { enabled: boolean; minTokens: number } = { enabled: true, minTokens: 60_000 }) {
+    const drivers: InstantTurnDriver[] = []
+    const ended: string[] = []
+    const current = { ...settings }
+    const service = new ChatSessionService(
+      { tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: false },
+      {
+        store: memoryChatEventStore(),
+        broadcast: () => undefined,
+        createDriver: () => {
+          const d = new InstantTurnDriver()
+          drivers.push(d)
+          return d
+        },
+        prepareStart: async () => ({ opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {} } }),
+        reportStatus: () => undefined,
+        recordSession: () => undefined,
+        turnEnded: (_tab, end) => ended.push(end.origin),
+        idleCompact: () => current
+      }
+    )
+    const driver = (): InstantTurnDriver => drivers.at(-1)!
+    /** One human turn, ended with this usage. */
+    const turn = async (usage: TurnUsage, state: 'done' | 'error' = 'done') => {
+      await service.send({ text: 'work' })
+      driver().emit({ t: 'turn', turnId: `T${driver().sent.length}`, state, usage })
+    }
+    /** Let the timer fire and the queued send go out. */
+    const idle = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms)
+    }
+    const compactSends = (): ChatInput[] => driver().sent.filter((s) => s.origin === 'idle-compact')
+    return { service, driver, turn, idle, compactSends, settings: current, ended }
+  }
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('compacts a long 1-hour-cache conversation five minutes before the cache expires, and says so', async () => {
+    const t = compacting()
+    await t.turn(HOUR_USAGE)
+    await t.idle(IDLE_COMPACT_AFTER_MS - 1_000)
+    expect(t.compactSends()).toEqual([])
+    await t.idle(1_000)
+    expect(t.compactSends()).toEqual([{ text: IDLE_COMPACT_PROMPT, origin: 'idle-compact' }])
+    expect(IDLE_COMPACT_PROMPT.startsWith('/compact ')).toBe(true)
+    const notices = t.service.items().filter((i) => i.kind === 'notice')
+    expect(notices.at(-1)).toMatchObject({ level: 'info', text: expect.stringContaining('120k-token') })
+  })
+
+  it("doesn't compact again after its own compaction, nor after any turn that compacted", async () => {
+    const t = compacting()
+    await t.turn(HOUR_USAGE)
+    await t.idle(IDLE_COMPACT_AFTER_MS)
+    expect(t.compactSends()).toHaveLength(1)
+    // The compaction turn ends; its figures still read large.
+    t.driver().emit({ t: 'turn', turnId: 'Tc', state: 'done', usage: { ...HOUR_USAGE, compacted: true } })
+    expect(t.ended.at(-1)).toBe('idle-compact')
+    await t.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(t.compactSends()).toHaveLength(1)
+    // A human /compact is the same.
+    await t.turn({ ...HOUR_USAGE, compacted: true })
+    await t.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(t.compactSends()).toHaveLength(1)
+  })
+
+  it('leaves alone a 5-minute cache, a short conversation, a failed turn, and a disabled setting', async () => {
+    const fiveMin = compacting()
+    await fiveMin.turn({ contextTokens: 200_000, cacheTtl: '5m' })
+    await fiveMin.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(fiveMin.compactSends()).toEqual([])
+
+    const short = compacting({ enabled: true, minTokens: 150_000 })
+    await short.turn(HOUR_USAGE)
+    await short.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(short.compactSends()).toEqual([])
+
+    const failed = compacting()
+    await failed.turn(HOUR_USAGE, 'error')
+    await failed.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(failed.compactSends()).toEqual([])
+
+    const off = compacting({ enabled: false, minTokens: 60_000 })
+    await off.turn(HOUR_USAGE)
+    await off.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(off.compactSends()).toEqual([])
+  })
+
+  it('remembers the cache lifetime from an earlier turn when a later one wrote no cache', async () => {
+    const t = compacting()
+    await t.turn(HOUR_USAGE)
+    await t.turn({ contextTokens: 130_000 })
+    await t.idle(IDLE_COMPACT_AFTER_MS)
+    expect(t.compactSends()).toHaveLength(1)
+  })
+
+  it('a new turn restarts the wait, and stopping the session cancels it', async () => {
+    const t = compacting()
+    await t.turn(HOUR_USAGE)
+    await t.idle(IDLE_COMPACT_AFTER_MS - 60_000)
+    await t.turn(HOUR_USAGE)
+    await t.idle(IDLE_COMPACT_AFTER_MS - 60_000)
+    expect(t.compactSends()).toEqual([])
+    await t.idle(60_000)
+    expect(t.compactSends()).toHaveLength(1)
+
+    const s = compacting()
+    await s.turn(HOUR_USAGE)
+    await s.service.stop()
+    await s.idle(IDLE_COMPACT_AFTER_MS * 2)
+    expect(s.compactSends()).toEqual([])
+  })
+
+  it('checks again when the timer fires: the setting turned off, or someone waiting on a request, stops it', async () => {
+    const t = compacting()
+    await t.turn(HOUR_USAGE)
+    t.settings.enabled = false
+    await t.idle(IDLE_COMPACT_AFTER_MS)
+    expect(t.compactSends()).toEqual([])
+
+    const r = compacting()
+    await r.turn(HOUR_USAGE)
+    r.driver().emit({ t: 'request', req: { kind: 'permission', id: 'p1', tool: 'Bash', input: {} } })
+    await r.idle(IDLE_COMPACT_AFTER_MS)
+    expect(r.compactSends()).toEqual([])
   })
 })
 

@@ -211,6 +211,9 @@ export default function Settings(): React.JSX.Element {
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(DELEGATION_LIMITS.map((l) => [l.key, String(settingOf(settings, 'delegation')[l.key])]))
   )
+  const [idleCompact, setIdleCompact] = useState(() => settingOf(settings, 'idleCompact'))
+  // In thousands of tokens, as text for the same reason as the limits.
+  const [idleCompactDraft, setIdleCompactDraft] = useState(() => String(settingOf(settings, 'idleCompact').minTokens / 1000))
   // The look applies on click, so it is read live rather than held as a copy:
   // a Save that wrote the opening snapshot back could only undo a later change.
   const fontLigatures = useFontLigatures()
@@ -310,6 +313,12 @@ export default function Settings(): React.JSX.Element {
     return out
   }, [delegation, limitDrafts])
 
+  /** The threshold back in tokens: a field left empty or invalid keeps its value. */
+  const idleCompactOut = useMemo(() => {
+    const k = Number(idleCompactDraft)
+    return Number.isFinite(k) && k > 0 ? { ...idleCompact, minTokens: Math.round(k * 1000) } : idleCompact
+  }, [idleCompact, idleCompactDraft])
+
   const cleanedAgents = useMemo(
     () =>
       normalizeAgentConfigs(
@@ -333,6 +342,7 @@ export default function Settings(): React.JSX.Element {
     agentDefaultView,
     agentPermissionMode: permissionDefault,
     delegation: delegationOut,
+    idleCompact: idleCompactOut,
     agents: cleanedAgents
   }
   const patch = changedOnly(edited, seededRef.current)
@@ -663,6 +673,41 @@ export default function Settings(): React.JSX.Element {
                         value={agentDefaultView}
                         onChange={setAgentDefaultView}
                       />
+                    }
+                  />
+                </Section>
+
+                <Section title="Idle conversations">
+                  <Row
+                    title="Compact before the cache expires"
+                    description="Claude chats on the 1-hour prompt cache. After the hour, your next message re-caches the whole conversation at twice the input price. When a long chat has been idle for 55 minutes, Orbital compacts it while the cache is still warm, so coming back costs a fraction of that."
+                    keywords="compact compaction idle prompt cache tokens cost usage"
+                    control={
+                      <Toggle
+                        checked={idleCompact.enabled}
+                        onChange={(enabled) => setIdleCompact((cur) => ({ ...cur, enabled }))}
+                        label="Compact idle conversations"
+                      />
+                    }
+                  />
+                  <Row
+                    title="Only conversations over"
+                    description="Thousands of tokens in context. Shorter chats are cheap to come back to, and keep their full detail."
+                    keywords="compact compaction idle threshold tokens"
+                    control={
+                      <span className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          step={10}
+                          value={idleCompactDraft}
+                          disabled={!idleCompact.enabled}
+                          onChange={(e) => setIdleCompactDraft(e.target.value)}
+                          aria-label="Idle compaction threshold, in thousands of tokens"
+                          className={`w-[90px] text-right font-mono disabled:opacity-50 ${textControl}`}
+                        />
+                        <span className="text-[11.5px] text-dim">k tokens</span>
+                      </span>
                     }
                   />
                 </Section>

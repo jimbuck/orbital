@@ -146,3 +146,13 @@ describe('delegation settings', () => {
     expect(parseSettings({ delegation: { nope: 1 } })).toBeUndefined()
   })
 })
+
+describe('idle compaction settings', () => {
+  it('is on at 60k tokens by default, and keeps each usable field of a stored blob on its own', () => {
+    expect(DEFAULT_SETTINGS.idleCompact).toEqual({ enabled: true, minTokens: 60_000 })
+    expect(resolveSettings({ idleCompact: { enabled: false } }).idleCompact).toEqual({ enabled: false, minTokens: 60_000 })
+    expect(resolveSettings({ idleCompact: { minTokens: 100_000 } }).idleCompact).toEqual({ enabled: true, minTokens: 100_000 })
+    expect(resolveSettings({ idleCompact: { enabled: 'no', minTokens: -5 } }).idleCompact).toEqual(DEFAULT_SETTINGS.idleCompact)
+    expect(parseSettings({ idleCompact: { minTokens: 1.5 } })).toBeUndefined()
+  })
+})

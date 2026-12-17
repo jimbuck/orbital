@@ -713,6 +713,18 @@ export interface DelegationSettings {
   childPermissionMode: 'auto' | 'acceptEdits' | 'default'
 }
 
+/**
+ * Compacting an idle chat before its prompt cache expires (Settings.idleCompact).
+ * A Claude conversation on the 1-hour cache that has sat idle for nearly an
+ * hour is compacted while the cache is still warm, so the next message doesn't
+ * pay to write the whole context back into the cache.
+ */
+export interface IdleCompactSettings {
+  enabled: boolean
+  /** Only a conversation holding at least this many tokens is worth compacting. */
+  minTokens: number
+}
+
 export interface Tab {
   id: string
   worktreeId: string
@@ -880,6 +892,8 @@ export interface Settings {
   agentPermissionMode: AgentPermissionDefault
   /** Limits on agents delegating to agents, and the children's permission ceiling. */
   delegation: DelegationSettings
+  /** Compact an idle Claude chat before its 1-hour prompt cache expires. */
+  idleCompact: IdleCompactSettings
 }
 
 /**

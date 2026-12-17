@@ -77,6 +77,9 @@ const DEFAULT_DELEGATION: Delegation = {
   maxWakesPerRoot: 30,
   childPermissionMode: 'auto'
 }
+type IdleCompact = Settings['idleCompact']
+const DEFAULT_IDLE_COMPACT: IdleCompact = { enabled: true, minTokens: 60_000 }
+
 const CHILD_MODES: readonly Delegation['childPermissionMode'][] = ['auto', 'acceptEdits', 'default']
 const DELEGATION_LIMITS = ['maxDepth', 'maxChildrenPerRoot', 'maxWakesPerDelegation', 'maxWakesPerRoot'] as const
 
@@ -172,6 +175,21 @@ export const SETTINGS = {
       }
       const mode = src.childPermissionMode as Delegation['childPermissionMode']
       if (CHILD_MODES.includes(mode)) out.childPermissionMode = mode
+      return Object.keys(out).length > 0 ? out : undefined
+    },
+    merge: (base, value) => ({ ...base, ...value })
+  }),
+  // On by default: it only acts on a long conversation about to lose its cache.
+  // Merged, so either field can be set on its own; the threshold counts only as
+  // a positive whole number.
+  idleCompact: spec<IdleCompact, Partial<IdleCompact>>({
+    default: DEFAULT_IDLE_COMPACT,
+    parse: (v) => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+      const src = v as Record<string, unknown>
+      const out: Partial<IdleCompact> = {}
+      if (typeof src.enabled === 'boolean') out.enabled = src.enabled
+      if (typeof src.minTokens === 'number' && Number.isInteger(src.minTokens) && src.minTokens > 0) out.minTokens = src.minTokens
       return Object.keys(out).length > 0 ? out : undefined
     },
     merge: (base, value) => ({ ...base, ...value })

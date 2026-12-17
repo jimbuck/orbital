@@ -358,6 +358,11 @@ export function resultUsage(m: Json): TurnUsage {
       (num(last.cache_creation_input_tokens) ?? 0) +
       (num(last.output_tokens) ?? 0)
   }
+  // A turn that wrote any 1-hour cache is on it (subagents and helpers may
+  // still write 5-minute entries beside the main conversation's).
+  const created = isObj(usage.cache_creation) ? usage.cache_creation : {}
+  if ((num(created.ephemeral_1h_input_tokens) ?? 0) > 0) out.cacheTtl = '1h'
+  else if ((num(created.ephemeral_5m_input_tokens) ?? 0) > 0) out.cacheTtl = '5m'
   if (isObj(m.modelUsage)) {
     const windows = Object.values(m.modelUsage)
       .filter(isObj)
@@ -447,6 +452,8 @@ export class ClaudeSdkDriver implements AgentDriver {
   private readonly taskCreates = new Map<string, Json>()
   private stderr = ''
   private hasRichCommands = false
+  /** The conversation was compacted since the last result: how many tokens it kept, when said. */
+  private compaction: { postTokens?: number } | null = null
 
   constructor(deps: ClaudeSdkDriverDeps = {}) {
     this.deps = {
@@ -791,9 +798,13 @@ export class ClaudeSdkDriver implements AgentDriver {
       case 'status':
         if (isPermissionMode(msg.permissionMode)) this.noteMode(msg.permissionMode)
         return
-      case 'compact_boundary':
+      case 'compact_boundary': {
+        const meta = isObj(msg.compact_metadata) ? msg.compact_metadata : {}
+        const post = meta.post_tokens
+        this.compaction = typeof post === 'number' && Number.isFinite(post) ? { postTokens: post } : {}
         this.emit({ t: 'item', item: this.notice('info', 'The conversation was compacted.') })
         return
+      }
       default:
         return
     }
@@ -1009,6 +1020,14 @@ export class ClaudeSdkDriver implements AgentDriver {
     const failed = msg.subtype !== 'success' || msg.is_error === true
     if (failed && this.isLostSession(errors.join('\n'))) return this.recoverLostSession()
     const usage = resultUsage(msg)
+    // A compacting turn's last API call read the old context: what is left is
+    // what the boundary said it kept (unknown otherwise, so not guessed at).
+    if (this.compaction) {
+      usage.compacted = true
+      if (this.compaction.postTokens !== undefined) usage.contextTokens = this.compaction.postTokens
+      else delete usage.contextTokens
+      this.compaction = null
+    }
     this.emit({ t: 'session', info: { lastTurnUsage: usage } })
     const turn = this.turn
     if (!turn) return

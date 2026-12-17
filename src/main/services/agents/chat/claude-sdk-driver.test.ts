@@ -547,4 +547,49 @@ describe('mapping helpers', () => {
     expect(bucketError({ apiStatus: 401 })).toMatch(/\/login/)
     expect(bucketError({ errors: ['boom'] })).toBe('Claude Code failed: boom')
   })
+
+  it('reads the prompt cache lifetime from the cache writes: any 1-hour write means the 1-hour cache', () => {
+    const withWrites = (cache_creation: Record<string, number>) =>
+      resultUsage(result({ usage: { ...result().usage, cache_creation } }))
+    expect(withWrites({ ephemeral_1h_input_tokens: 5000, ephemeral_5m_input_tokens: 0 }).cacheTtl).toBe('1h')
+    expect(withWrites({ ephemeral_1h_input_tokens: 5000, ephemeral_5m_input_tokens: 300 }).cacheTtl).toBe('1h')
+    expect(withWrites({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 300 }).cacheTtl).toBe('5m')
+    expect(withWrites({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 }).cacheTtl).toBeUndefined()
+    expect(resultUsage(result()).cacheTtl).toBeUndefined()
+  })
+})
+
+describe('ClaudeSdkDriver compaction', () => {
+  it("marks the turn that compacted, with what the compaction kept as the context, once", async () => {
+    const t = setup()
+    await t.start
+    await t.driver.send({ text: '/compact' })
+    t.q().emit(
+      init(),
+      { type: 'system', subtype: 'compact_boundary', session_id: SID, compact_metadata: { trigger: 'manual', pre_tokens: 150_000, post_tokens: 9_000 } },
+      result()
+    )
+    await flush()
+    const ends = (): Extract<ChatEvent, { t: 'turn' }>[] =>
+      t.events.filter((e): e is Extract<ChatEvent, { t: 'turn' }> => e.t === 'turn' && e.state !== 'running')
+    expect(ends().at(-1)?.usage).toMatchObject({ compacted: true, contextTokens: 9_000 })
+    expect(t.items().some((i) => i.kind === 'notice' && i.text === 'The conversation was compacted.')).toBe(true)
+
+    await t.driver.send({ text: 'next' })
+    t.q().emit(result())
+    await flush()
+    expect(ends().at(-1)?.usage?.compacted).toBeUndefined()
+    expect(ends().at(-1)?.usage?.contextTokens).toBe(2 + 59 + 40620 + 5890)
+  })
+
+  it("drops the context figure when the boundary doesn't say what it kept", async () => {
+    const t = setup()
+    await t.start
+    await t.driver.send({ text: '/compact' })
+    t.q().emit(init(), { type: 'system', subtype: 'compact_boundary', session_id: SID, compact_metadata: { trigger: 'manual', pre_tokens: 150_000 } }, result())
+    await flush()
+    const end = t.events.filter((e) => e.t === 'turn').at(-1) as Extract<ChatEvent, { t: 'turn' }>
+    expect(end.usage).toMatchObject({ compacted: true })
+    expect(end.usage?.contextTokens).toBeUndefined()
+  })
 })

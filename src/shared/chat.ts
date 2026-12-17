@@ -99,6 +99,10 @@ export interface TurnUsage {
   /** Tokens in the context window after the turn, when known. */
   contextTokens?: number
   contextWindow?: number
+  /** How long the prompt cache the turn wrote lives, when the turn wrote one. */
+  cacheTtl?: '5m' | '1h'
+  /** The turn compacted the conversation (contextTokens is then what's left). */
+  compacted?: boolean
 }
 
 /** The session-level facts the header, composer and pickers show. */
@@ -305,11 +309,12 @@ export interface ChatSnapshot {
 /**
  * Who a user message really came from: the human at the composer, Orbital
  * starting a delegated child on its brief, a parent steering a child, or
- * Orbital delivering reports from an agent's children. Lets the chat draw
+ * Orbital delivering reports from an agent's children, or Orbital compacting
+ * an idle conversation before its prompt cache expires. Lets the chat draw
  * agent traffic as its own item, and auto-report tell a turn the human typed
  * from one its parent asked for.
  */
-export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update'
+export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update' | 'idle-compact'
 
 /**
  * Where a file reference in a reply points: a file in one of Orbital's
