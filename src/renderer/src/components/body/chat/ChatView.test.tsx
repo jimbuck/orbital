@@ -75,6 +75,7 @@ const chatSend = vi.fn(async (_tab: string, _input: ChatInput) => undefined)
 const chatRespond = vi.fn(async (_tab: string, _id: string, _answer: ChatAnswer) => undefined)
 const chatInterrupt = vi.fn(async () => undefined)
 const chatSetModel = vi.fn(async () => undefined)
+const chatSetEffort = vi.fn(async () => undefined)
 const chatSetPermissionMode = vi.fn(async () => undefined)
 const chatSetView = vi.fn(async () => viewSwitch)
 const agentSetupCheck = vi.fn(async () => setup)
@@ -137,6 +138,7 @@ beforeEach(() => {
     chatInterrupt,
     chatSetQueued: vi.fn(async () => undefined),
     chatSetModel,
+    chatSetEffort,
     chatSetPermissionMode,
     chatSetView,
     chatResolvePaths: vi.fn(async () => ({})),
@@ -828,10 +830,45 @@ describe('the header', () => {
     expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Sonnet')
   })
 
+  it("offers the model's effort levels and goes back to the default", async () => {
+    await mount()
+    const effort = (): HTMLElement => screen.getByRole('button', { name: 'Effort' })
+    expect(effort().textContent).toContain('Default effort')
+    fireEvent.click(effort())
+    expect(screen.getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('Default effort'),
+      expect.stringContaining('Low'),
+      expect.stringContaining('Medium'),
+      expect.stringContaining('High'),
+      expect.stringContaining('Extra high'),
+      expect.stringContaining('Max')
+    ])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Extra high/ }))
+    expect(chatSetEffort).toHaveBeenCalledWith(TAB, 'xhigh')
+
+    emit({ t: 'session', info: { effort: 'xhigh' } })
+    expect(effort().textContent).toContain('Extra high')
+    fireEvent.click(effort())
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Default effort/ }))
+    expect(chatSetEffort).toHaveBeenLastCalledWith(TAB, null)
+
+    // A model without effort levels has no effort picker.
+    emit({ t: 'session', info: { model: 'haiku' } })
+    expect(screen.queryByRole('button', { name: 'Effort' })).toBeNull()
+  })
+
   it('shows only the controls the driver supports', async () => {
-    const caps = { ...fixtureSnapshot().session.capabilities, setModel: false, setPermissionMode: false, interrupt: false, terminalView: false }
+    const caps = {
+      ...fixtureSnapshot().session.capabilities,
+      setModel: false,
+      setEffort: false,
+      setPermissionMode: false,
+      interrupt: false,
+      terminalView: false
+    }
     await mount({ session: { ...fixtureSnapshot().session, capabilities: caps }, turn: { turnId: 't', state: 'running' } })
     expect(screen.queryByRole('button', { name: 'Model' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Effort' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Permission mode' })).toBeNull()
     expect(screen.queryByTitle('Stop the agent')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Switch to terminal view' })).toBeNull()

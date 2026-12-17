@@ -68,6 +68,7 @@ import type {
   ChatPathTarget,
   ChatSnapshot,
   ChatViewSwitch,
+  EffortLevel,
   PermissionMode,
   ResumableSession
 } from './chat'
@@ -380,6 +381,8 @@ export const contract = {
   /** Answer a pending permission / question / plan request. */
   chatRespond: invoke<(tabId: string, requestId: string, answer: ChatAnswer) => Promise<void>>(),
   chatSetModel: invoke<(tabId: string, model: string) => Promise<void>>(),
+  /** Null goes back to the model's default effort. */
+  chatSetEffort: invoke<(tabId: string, effort: EffortLevel | null) => Promise<void>>(),
   chatSetPermissionMode: invoke<(tabId: string, mode: PermissionMode) => Promise<void>>(),
   /**
    * Flip an agent tab between chat and terminal on the same session. Without

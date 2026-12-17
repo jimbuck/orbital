@@ -14,6 +14,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join } from 'node:path'
 import type { Options, SDKMessage, CanUseTool } from '@anthropic-ai/claude-agent-sdk'
+import type { EffortLevel } from '@shared/chat'
 import { resolveExecutable, unwrapCmdShim } from '../executable'
 
 export type ClaudeSdk = typeof import('@anthropic-ai/claude-agent-sdk')
@@ -162,6 +163,7 @@ export interface ChatSessionSpec {
   appendSystemPrompt?: string
   additionalDirectories?: string[]
   model?: string
+  effort?: EffortLevel
   permissionMode?: Options['permissionMode']
   canUseTool?: CanUseTool
   /** Extra MCP servers for this session (Orbital's own), beside the profile's configured ones. */
@@ -192,6 +194,7 @@ export function buildChatOptions(spec: ChatSessionSpec): Options {
     ...(spec.resume ? { resume: spec.resume } : {}),
     ...(spec.additionalDirectories?.length ? { additionalDirectories: spec.additionalDirectories } : {}),
     ...(spec.model ? { model: spec.model } : {}),
+    ...(spec.effort ? { effort: spec.effort } : {}),
     ...(spec.canUseTool ? { canUseTool: spec.canUseTool } : {}),
     ...(spec.mcpServers && Object.keys(spec.mcpServers).length ? { mcpServers: spec.mcpServers } : {}),
     mcpServersDelivery: spec.mcpServersDelivery ?? 'argv',

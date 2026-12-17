@@ -32,6 +32,8 @@ export interface ChatCapabilities {
   interrupt: boolean
   resume: boolean
   setModel: boolean
+  /** The reasoning effort can be changed mid-session (per model: ChatModelOption.efforts). */
+  setEffort?: boolean
   setPermissionMode: boolean
   slashCommands: boolean
   /** The same session can be reopened in a terminal (the per-tab toggle). */
@@ -70,10 +72,21 @@ export interface SlashCommand {
   argumentHint?: string
 }
 
+/** How hard the model thinks before it answers (Claude Code's /effort). */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
+
+export function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
 export interface ChatModelOption {
   id: string
   label: string
   description?: string
+  /** The effort levels this model takes. Unset or empty: it has no effort setting. */
+  efforts?: EffortLevel[]
 }
 
 /** Subscription usage window, from Claude's rate_limit_event. */
@@ -118,6 +131,8 @@ export interface ChatSessionInfo {
   sessionId?: string
   model?: string
   models?: ChatModelOption[]
+  /** The effort the user picked. Unset: the model's default. */
+  effort?: EffortLevel
   permissionMode?: PermissionMode
   /** The modes the picker offers, in order. Unset: every mode the UI knows. */
   permissionModes?: PermissionMode[]

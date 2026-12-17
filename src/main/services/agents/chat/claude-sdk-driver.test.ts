@@ -30,10 +30,14 @@ class FakeQuery implements QueryHandle {
   closed = false
   interrupt = vi.fn(async () => undefined as unknown)
   setModel = vi.fn(async () => undefined)
+  applyFlagSettings = vi.fn(async () => undefined)
   setPermissionMode = vi.fn(async (mode: string) => ({ mode }))
   initializationResult = vi.fn(async () => ({
     commands: [{ name: 'review', description: 'Review a PR', argumentHint: '<pr>' }],
-    models: [{ value: 'sonnet', displayName: 'Sonnet', description: 'Fast' }]
+    models: [
+      { value: 'sonnet', displayName: 'Sonnet', description: 'Fast' },
+      { value: 'opus', displayName: 'Opus', description: 'Deep', supportsEffort: true, supportedEffortLevels: ['low', 'high', 'bogus'] }
+    ]
   }))
 
   constructor(
@@ -166,7 +170,10 @@ describe('ClaudeSdkDriver options', () => {
         state: 'ready',
         permissionMode: 'default',
         commands: [{ name: 'review', description: 'Review a PR', argumentHint: '<pr>' }],
-        models: [{ id: 'sonnet', label: 'Sonnet', description: 'Fast' }]
+        models: [
+          { id: 'sonnet', label: 'Sonnet', description: 'Fast' },
+          { id: 'opus', label: 'Opus', description: 'Deep', efforts: ['low', 'high'] }
+        ]
       }
     })
   })
@@ -455,6 +462,22 @@ describe('ClaudeSdkDriver mapping', () => {
     await t.driver.stop()
     expect(t.q().closed).toBe(true)
     expect(t.events.filter((e) => e.t === 'session' && e.info.state === 'ended')).toHaveLength(1)
+  })
+
+  it('setEffort applies the flag setting, carries it to the next query, and null clears it', async () => {
+    const t = setup()
+    await t.start
+    await t.driver.setEffort('high')
+    expect(t.q().applyFlagSettings).toHaveBeenCalledWith({ effortLevel: 'high' })
+    expect(t.events).toContainEqual({ t: 'session', info: { effort: 'high' } })
+    await expect(t.driver.setEffort('huge' as never)).rejects.toThrow()
+    await t.driver.setEffort(null)
+    expect(t.q().applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: null })
+    expect(t.events.at(-1)).toEqual({ t: 'session', info: { effort: undefined } })
+
+    const picked = setup({ effort: 'max' })
+    await picked.start
+    expect(picked.q().options.effort).toBe('max')
   })
 
   it('/clear (conversation_reset) empties the thread and takes the new session id', async () => {

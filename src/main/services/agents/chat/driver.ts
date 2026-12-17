@@ -24,6 +24,7 @@ import type {
   ChatDriverKind,
   ChatEvent,
   ChatInput,
+  EffortLevel,
   PermissionMode,
   SlashCommand,
   TurnItem
@@ -80,6 +81,7 @@ export interface ChatStartOptions {
   /** Text appended to the agent's system prompt (Orbital's briefing + artifact guidance). */
   appendSystemPrompt?: string
   model?: string
+  effort?: EffortLevel
   permissionMode?: PermissionMode
   /**
    * Tools refused without asking anyone, with the message the agent gets back:
@@ -109,6 +111,8 @@ export interface AgentDriver {
   interrupt(): Promise<void>
   respond(requestId: string, answer: ChatAnswer): Promise<void>
   setModel?(model: string): Promise<void>
+  /** Null goes back to the model's default effort. */
+  setEffort?(effort: EffortLevel | null): Promise<void>
   setPermissionMode?(mode: PermissionMode): Promise<void>
   /**
    * Let the next call of `tool` with exactly `input` through without asking,

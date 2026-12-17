@@ -30,6 +30,7 @@ import type {
   ChatSessionInfo,
   ChatSnapshot,
   ChatViewSwitch,
+  EffortLevel,
   PermissionMode,
   TurnItem,
   TurnState
@@ -563,6 +564,12 @@ export class ChatSessionService {
     await this.driver.setModel(model)
   }
 
+  async setEffort(effort: EffortLevel | null): Promise<void> {
+    await this.ensureStarted()
+    if (!this.driver?.setEffort) throw new Error('This agent has no effort setting.')
+    await this.driver.setEffort(effort)
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     await this.ensureStarted()
     if (!this.driver?.setPermissionMode) throw new Error('This agent has no permission modes.')
@@ -979,7 +986,7 @@ export class ChatSessionService {
 }
 
 /**
- * The model and permission mode this conversation was last on (picked in the
+ * The model, effort and permission mode this conversation was last on (picked in the
  * header, or reported by the agent), so a restarted driver (app restart, a
  * trip through the terminal view) carries on with them rather than the
  * defaults, while the header still shows them. What the start already sets wins;
@@ -996,7 +1003,8 @@ export function withSessionChoices(
   const picked = session.model && session.models?.some((m) => m.id === session.model) ? session.model : undefined
   const model = opts.model ?? (picked && isSafeCliValue(picked) ? picked : undefined)
   const permissionMode = opts.permissionMode ?? session.permissionMode ?? fallbackMode
-  return { ...opts, ...(model ? { model } : {}), ...(permissionMode ? { permissionMode } : {}) }
+  const effort = opts.effort ?? session.effort
+  return { ...opts, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(permissionMode ? { permissionMode } : {}) }
 }
 
 /**

@@ -38,6 +38,7 @@ export const fixtureSession: ChatSessionInfo = {
     interrupt: true,
     resume: true,
     setModel: true,
+    setEffort: true,
     setPermissionMode: true,
     slashCommands: true,
     terminalView: true,
@@ -48,8 +49,8 @@ export const fixtureSession: ChatSessionInfo = {
   sessionId: '5b0c1c5e-7a55-4c0e-9a57-3f1d2c0f8e21',
   model: 'opus',
   models: [
-    { id: 'opus', label: 'Opus', description: 'Most capable, for hard problems' },
-    { id: 'sonnet', label: 'Sonnet', description: 'Fast and capable, for everyday work' },
+    { id: 'opus', label: 'Opus', description: 'Most capable, for hard problems', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'sonnet', label: 'Sonnet', description: 'Fast and capable, for everyday work', efforts: ['low', 'medium', 'high'] },
     { id: 'haiku', label: 'Haiku', description: 'Fastest, for small tasks' }
   ],
   permissionMode: 'default',

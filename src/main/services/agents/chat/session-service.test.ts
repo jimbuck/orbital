@@ -375,6 +375,8 @@ describe('withSessionChoices', () => {
       permissionMode: 'default'
     })
     expect(withSessionChoices(opts, session)).toEqual(opts)
+    expect(withSessionChoices(opts, { ...session, effort: 'high' }).effort).toBe('high')
+    expect(withSessionChoices({ ...opts, effort: 'low' }, { ...session, effort: 'high' }).effort).toBe('low')
   })
 
   it("starts in the workspace's default only when neither the start nor the session chose a mode", () => {

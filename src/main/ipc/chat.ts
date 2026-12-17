@@ -43,6 +43,7 @@ export function register(): void {
   handle(IPC.chatSetQueued, (_e, tabId, queued) => chatSession(tabId).setHumanQueued(queued === true))
   handle(IPC.chatRespond, (_e, tabId, requestId, answer) => chatSession(tabId).respond(requestId, answer))
   handle(IPC.chatSetModel, (_e, tabId, model) => chatSession(tabId).setModel(model))
+  handle(IPC.chatSetEffort, (_e, tabId, effort) => chatSession(tabId).setEffort(effort))
   handle(IPC.chatSetPermissionMode, (_e, tabId, mode) => chatSession(tabId).setPermissionMode(mode))
   handle(IPC.chatSetView, (_e, tabId, view, force) => setAgentView(tabId, view, force === true))
   handle(IPC.chatResolvePaths, (_e, tabId, paths) => resolveChatPaths(tabId, paths))

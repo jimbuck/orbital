@@ -37,6 +37,7 @@ import type {
   ChatInput,
   ChatRequest,
   ChatSessionInfo,
+  EffortLevel,
   PermissionMode,
   SlashCommand,
   ToolEdit,
@@ -46,6 +47,7 @@ import type {
   TurnState,
   TurnUsage
 } from '@shared/chat'
+import { isEffortLevel } from '@shared/chat'
 import { logger } from '../../logger'
 import { agentTextOf, userItemsFor, type AgentDriver, type ChatMcpServer, type ChatStartOptions } from './driver'
 import type { LoopJob, LoopSignal } from './loops'
@@ -67,11 +69,12 @@ type Json = Record<string, unknown>
 export interface QueryHandle extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>
   setModel?(model?: string): Promise<void>
+  applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>
   setPermissionMode?(mode: NonNullable<Options['permissionMode']>): Promise<{ mode?: string } | undefined | void>
   supportedCommands?(): Promise<{ name: string; description?: string; argumentHint?: string }[]>
   initializationResult?(): Promise<{
     commands?: { name: string; description?: string; argumentHint?: string }[]
-    models?: { value: string; displayName?: string; description?: string }[]
+    models?: { value: string; displayName?: string; description?: string; supportsEffort?: boolean; supportedEffortLevels?: string[] }[]
   }>
   close(): void
 }
@@ -492,6 +495,7 @@ export class ClaudeSdkDriver implements AgentDriver {
     interrupt: true,
     resume: true,
     setModel: true,
+    setEffort: true,
     setPermissionMode: true,
     slashCommands: true,
     terminalView: true,
@@ -637,6 +641,17 @@ export class ClaudeSdkDriver implements AgentDriver {
     this.emit({ t: 'session', info: { model } })
   }
 
+  async setEffort(effort: EffortLevel | null): Promise<void> {
+    if (effort !== null && !isEffortLevel(effort)) throw new Error(`Invalid effort level: ${String(effort)}`)
+    if (this.opts) {
+      const { effort: _dropped, ...rest } = this.opts
+      this.opts = effort ? { ...rest, effort } : rest
+    }
+    // Null clears the flag-layer value, back to the model's default effort.
+    await this.query?.applyFlagSettings?.({ effortLevel: effort })
+    this.emit({ t: 'session', info: { effort: effort ?? undefined } })
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     const before = this.opts?.permissionMode ?? 'default'
     let res: { mode?: string } | undefined | void
@@ -696,6 +711,7 @@ export class ClaudeSdkDriver implements AgentDriver {
       appendSystemPrompt: opts.appendSystemPrompt,
       additionalDirectories: opts.addDirs,
       model: opts.model,
+      effort: opts.effort,
       permissionMode: opts.permissionMode,
       canUseTool: this.canUseTool,
       mcpServers: toSdkMcp(opts.mcpServers),
@@ -785,7 +801,8 @@ export class ClaudeSdkDriver implements AgentDriver {
       const info: Partial<ChatSessionInfo> = {
         state: 'ready',
         permissionMode: this.opts?.permissionMode ?? 'default',
-        ...(this.opts?.model ? { model: this.opts.model } : {})
+        ...(this.opts?.model ? { model: this.opts.model } : {}),
+        ...(this.opts?.effort ? { effort: this.opts.effort } : {})
       }
       if (init.commands?.length) {
         this.hasRichCommands = true
@@ -796,7 +813,15 @@ export class ClaudeSdkDriver implements AgentDriver {
         }))
       }
       if (init.models?.length) {
-        info.models = init.models.map((m) => ({ id: m.value, label: m.displayName || m.value, description: m.description || undefined }))
+        info.models = init.models.map((m) => {
+          const efforts = m.supportsEffort === false ? [] : (m.supportedEffortLevels ?? []).filter(isEffortLevel)
+          return {
+            id: m.value,
+            label: m.displayName || m.value,
+            description: m.description || undefined,
+            ...(efforts.length ? { efforts } : {})
+          }
+        })
       }
       if (Object.keys(info).length) this.emit({ t: 'session', info })
     } catch (err) {
@@ -1345,6 +1370,7 @@ const defaultQuery: QueryFn = (args) => {
     },
     interrupt: async () => (await real).interrupt(),
     setModel: async (model) => (await real).setModel?.(model),
+    applyFlagSettings: async (settings) => (await real).applyFlagSettings?.(settings),
     setPermissionMode: async (mode) => (await real).setPermissionMode?.(mode),
     supportedCommands: async () => (await (await real).supportedCommands?.()) ?? [],
     initializationResult: async () => {

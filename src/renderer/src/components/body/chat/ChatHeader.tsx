@@ -1,6 +1,6 @@
 import { useState, type ComponentType, type JSX } from 'react'
-import { FoldVertical, Gauge, MessagesSquare, Sparkles, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Map as MapIcon, Square, SquareTerminal } from 'lucide-react'
-import type { ChatSessionInfo, PermissionMode, RateLimitInfo } from '@shared/chat'
+import { Brain, FoldVertical, Gauge, MessagesSquare, Sparkles, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Map as MapIcon, Square, SquareTerminal } from 'lucide-react'
+import type { ChatSessionInfo, EffortLevel, PermissionMode, RateLimitInfo } from '@shared/chat'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { useChat } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
@@ -55,6 +55,17 @@ const MODES: (PickerOption<PermissionMode> & { Icon: ComponentType<BrandIconProp
     Icon: ShieldAlert
   }
 ]
+
+const EFFORT: Record<EffortLevel, { label: string; description: string }> = {
+  low: { label: 'Low', description: 'Quick answers with little thinking. Fastest and cheapest.' },
+  medium: { label: 'Medium', description: 'Some thinking. A balance of speed and depth.' },
+  high: { label: 'High', description: 'Thinks things through. Slower and uses more tokens.' },
+  xhigh: { label: 'Extra high', description: 'Thinks harder than high, for tricky problems.' },
+  max: { label: 'Max', description: 'As much thinking as the model allows. For this session only.' }
+}
+
+/** The "model default" entry of the effort picker; picking it clears the override. */
+const DEFAULT_EFFORT = 'default'
 
 const WINDOW_LABEL: Record<string, [short: string, long: string]> = {
   five_hour: ['5h', '5-hour window'],
@@ -243,6 +254,12 @@ export function ChatHeader({
   )
   const ModeIcon = MODES.find((m) => m.value === mode)?.Icon ?? ShieldQuestion
   const models = session?.models ?? []
+  const modelValue = matchModelOption(session?.model, models.map((m) => ({ value: m.id, label: m.label })))
+  const efforts = models.find((m) => m.id === modelValue)?.efforts ?? []
+  const effortOptions = [
+    { value: DEFAULT_EFFORT, label: 'Default effort', description: 'Whatever this model uses unless told otherwise.' },
+    ...efforts.map((e) => ({ value: e, ...EFFORT[e] }))
+  ]
   const canCompact = session?.state === 'ready' && !!session.commands?.some((c) => c.name === 'compact')
 
   return (
@@ -261,13 +278,27 @@ export function ChatHeader({
       {caps?.setModel && models.length > 0 && (
         <Picker
           ariaLabel="Model"
-          value={matchModelOption(session?.model, models.map((m) => ({ value: m.id, label: m.label })))}
+          value={modelValue}
           fallbackLabel={session?.model ?? 'Default model'}
           options={models.map((m) => ({ value: m.id, label: m.label, description: m.description }))}
           onPick={(id) => fireAndForget(window.orbital.chatSetModel(tabId, id))}
         />
       )}
       {!caps?.setModel && session?.model && <span className="flex-none px-1.5 text-[11.5px] text-muted">{session.model}</span>}
+
+      {caps?.setEffort && efforts.length > 0 && (
+        <Picker
+          ariaLabel="Effort"
+          value={session?.effort ?? DEFAULT_EFFORT}
+          fallbackLabel={session?.effort ? EFFORT[session.effort].label : 'Effort'}
+          icon={<Brain size={12} strokeWidth={1.75} className="flex-none" />}
+          hideLabelWhenNarrow
+          options={effortOptions}
+          onPick={(next) =>
+            fireAndForget(window.orbital.chatSetEffort(tabId, next === DEFAULT_EFFORT ? null : (next as EffortLevel)))
+          }
+        />
+      )}
 
       {caps?.setPermissionMode && (
         <Picker
