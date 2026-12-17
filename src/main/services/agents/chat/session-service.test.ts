@@ -3,6 +3,7 @@ import type { AgentView, ChatAnswer, ChatCapabilities, ChatEvent, ChatEventEnvel
 import type { TerminalStatus } from '@shared/types'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import { memoryChatEventStore } from './event-log'
+import type { LoopSignal } from './loops'
 import {
   COMPACT_AFTER,
   ChatSessionService,
@@ -11,6 +12,7 @@ import {
   emptyFold,
   foldEvent,
   keepArtifacts,
+  loopStopPrompt,
   switchAgentView,
   versionGap,
   startModeFor,
@@ -500,6 +502,113 @@ describe('the session lock', () => {
     view = 'chat'
     await service.send({ text: 'hi' })
     expect(drivers).toHaveLength(2)
+  })
+})
+
+describe('loops', () => {
+  class InstantTurnDriver extends FakeDriver {
+    async send(input: ChatInput): Promise<void> {
+      await super.send(input)
+      this.emit({ t: 'turn', turnId: `T${this.sent.length}`, state: 'running' })
+    }
+    signal(s: LoopSignal): void {
+      this.started?.onLoopSignal?.(s)
+    }
+  }
+
+  const created: LoopSignal = { t: 'created', id: 'c1', cron: '*/5 * * * *', prompt: 'check the deploy', recurring: true, label: 'Every 5 minutes', nextRunAt: 9 }
+
+  function looping(store = memoryChatEventStore()) {
+    const drivers: InstantTurnDriver[] = []
+    const started: string[] = []
+    const service = new ChatSessionService(
+      { tabId: 't1', agentId: 'claude', provider: 'claude', hasSession: false },
+      {
+        store,
+        broadcast: () => undefined,
+        createDriver: () => {
+          const d = new InstantTurnDriver()
+          drivers.push(d)
+          return d
+        },
+        prepareStart: async () => ({ opts: { tabId: 't1', agentId: 'claude', cwd: 'C:/repo', env: {} } }),
+        reportStatus: () => undefined,
+        recordSession: () => undefined,
+        turnStarted: (_tab, origin) => started.push(origin)
+      }
+    )
+    const driver = (): InstantTurnDriver => drivers.at(-1)!
+    const end = (turnId = 'T') => driver().emit({ t: 'turn', turnId, state: 'done', usage: { costUsd: 0.01 } })
+    return { service, driver, end, started, store }
+  }
+
+  it('shows a loop firing as its own message, runs the turn as the loop, and records how the run went', async () => {
+    const t = looping()
+    await t.service.send({ text: '/loop 5m check the deploy' })
+    t.driver().signal(created)
+    t.end('T1')
+    expect(t.service.snapshot().session.loops).toEqual([expect.objectContaining({ id: 'c1', state: 'active', label: 'Every 5 minutes' })])
+
+    // The loop fires: the session runs its prompt with nobody sending it.
+    t.driver().signal({ t: 'prompt', text: 'check the deploy', source: 'schedule_wakeup' })
+    t.driver().emit({ t: 'turn', turnId: 'T2', state: 'running' })
+    t.driver().emit({ t: 'item', item: { kind: 'assistant', id: 'a2', markdown: 'Deploy is still green.', final: true } })
+    t.end('T2')
+
+    const fired = t.service.items().find((i) => i.kind === 'user' && i.origin === 'loop')
+    expect(fired).toMatchObject({ text: 'check the deploy', loopId: 'c1' })
+    expect(t.started.at(-1)).toBe('loop')
+    expect(t.service.loops()[0]).toMatchObject({ runCount: 1, runs: [{ state: 'done', summary: 'Deploy is still green.', costUsd: 0.01 }] })
+  })
+
+  it('stops a loop by asking the agent, hidden from the thread, once the session is free', async () => {
+    const t = looping()
+    await t.service.send({ text: '/loop 5m check the deploy' })
+    t.driver().signal(created)
+    // Still busy with that turn: the stop waits for it.
+    await t.service.stopLoop('c1')
+    expect(t.service.loops()[0].state).toBe('stopping')
+    expect(t.driver().sent.filter((s) => s.origin === 'loop-control')).toEqual([])
+
+    t.end('T1')
+    await vi.waitFor(() => expect(t.driver().sent.filter((s) => s.origin === 'loop-control')).toHaveLength(1))
+    const ask = t.driver().sent.at(-1)!
+    expect(ask.text).toBe(loopStopPrompt(t.service.loops()[0]))
+    expect(ask.text).toMatch(/CronDelete \(id "c1"\)/)
+    expect(t.service.items().filter((i) => i.kind === 'notice').at(-1)).toMatchObject({ text: expect.stringContaining('Asked Claude to stop') })
+
+    t.driver().signal({ t: 'deleted', id: 'c1' })
+    t.end('T2')
+    expect(t.service.loops()[0]).toMatchObject({ state: 'ended', endedReason: 'stopped' })
+  })
+
+  it("says so, and lets Stop be pressed again, when the agent didn't cancel it", async () => {
+    const t = looping()
+    await t.service.send({ text: '/loop 5m check the deploy' })
+    t.driver().signal(created)
+    t.end('T1')
+    await t.service.stopLoop('c1')
+    expect(t.driver().sent.at(-1)?.origin).toBe('loop-control')
+    t.end('T2')
+    expect(t.service.loops()[0].state).toBe('active')
+    expect(t.service.items().filter((i) => i.kind === 'notice').at(-1)).toMatchObject({ level: 'warn', text: expect.stringContaining('still scheduled') })
+  })
+
+  it("ends session-only loops when the session stops, and after a restart", async () => {
+    const t = looping()
+    await t.service.send({ text: 'go' })
+    t.driver().signal(created)
+    t.driver().signal({ ...created, id: 'kept', prompt: 'nightly', durable: true } as LoopSignal)
+    t.end('T1')
+    await t.service.stop()
+    expect(t.service.loops().map((l) => [l.id, l.state, l.endedReason])).toEqual([
+      ['c1', 'ended', 'session-ended'],
+      ['kept', 'active', undefined]
+    ])
+
+    // Reopened from the stored log, the same holds.
+    const again = looping(t.store)
+    expect(again.service.loops().map((l) => l.state)).toEqual(['ended', 'active'])
   })
 })
 

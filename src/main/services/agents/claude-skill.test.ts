@@ -15,6 +15,8 @@ vi.mock('./profiles', () => ({
 }))
 
 import { install, remove, skillMarkdown, skillPath, status } from './claude-skill'
+import { LOOP_STOP_PREFIX } from './chat/loops'
+import { loopStopPrompt } from './chat/session-service'
 
 /** The profile under test. */
 let agent: AgentConfig
@@ -151,6 +153,17 @@ describe('what it tells an agent about folders', () => {
     for (const verb of ['list', 'add', 'move', 'rename', 'remove']) expect(md).toContain(`orbital folder ${verb}`)
     expect(md).toMatch(/nothing moves on disk/)
     expect(md).toMatch(/rearrange them only when asked/)
+  })
+})
+
+describe("what it tells an agent about Orbital's chat view", () => {
+  it('covers files anywhere, artifacts, wizards and loops, and quotes the Stop message as Orbital sends it', () => {
+    const md = skillMarkdown()
+    expect(md).toContain('orbital tab new file C:/Users/me/notes/plan.md')
+    for (const tool of ['show_artifact', 'open_file', 'open_wizard', 'wizard_status', 'CronCreate', 'ScheduleWakeup']) expect(md).toContain(tool)
+    expect(md).toContain(`\`${LOOP_STOP_PREFIX}\``)
+    const stop = loopStopPrompt({ id: 'c1', kind: 'cron', prompt: 'p', label: 'Every minute', recurring: true, createdAt: 0, state: 'active', runs: [], runCount: 0 })
+    expect(stop.startsWith(LOOP_STOP_PREFIX)).toBe(true)
   })
 })
 

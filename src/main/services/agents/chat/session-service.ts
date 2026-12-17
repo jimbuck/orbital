@@ -20,6 +20,7 @@ import type {
   AgentView,
   ChatAnswer,
   ChatEvent,
+  ChatLoop,
   ChatOrigin,
   ChatEventEnvelope,
   ChatInput,
@@ -38,6 +39,7 @@ import { logger } from '../../logger'
 import { isSafeCliValue } from './claude-sdk'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import type { ChatEventStore, StoredChatEvent } from './event-log'
+import { LOOP_STOP_PREFIX, LoopTracker, type LoopSignal } from './loops'
 
 type ArtifactItem = Extract<TurnItem, { kind: 'artifact' }>
 
@@ -143,6 +145,16 @@ export const COMPACT_AFTER = 2_000
  * within moments of the turn ending.
  */
 export const IDLE_COMPACT_AFTER_MS = 55 * 60_000
+
+const clip = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
+
+/** What Orbital sends to have the agent stop a loop (Claude Code has no outside way to). */
+export function loopStopPrompt(loop: ChatLoop): string {
+  const what = `“${clip(loop.prompt, 200)}”`
+  return loop.kind === 'dynamic'
+    ? `${LOOP_STOP_PREFIX} the self-paced loop ${what}. End it now with ScheduleWakeup (stop: true), then reply in one short sentence.`
+    : `${LOOP_STOP_PREFIX} the scheduled job ${loop.id} (${loop.label}: ${what}). Cancel it now with CronDelete (id "${loop.id}"), then reply in one short sentence.`
+}
 
 /** What Orbital sends to compact an idle conversation. */
 export const IDLE_COMPACT_PROMPT =
@@ -288,6 +300,14 @@ export class ChatSessionService {
   private cacheTtl: '5m' | '1h' | undefined
   /** Pending idle compaction (see scheduleIdleCompact). */
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  /** The session's scheduled prompts (see ./loops), rebuilt from the log on load. */
+  private loopTracker = new LoopTracker()
+  /** When the running turn started. */
+  private turnStartedAt: number | undefined
+  /** Loops the human asked to stop, waiting for the session to be free to ask the agent. */
+  private readonly loopStopsWaiting = new Set<string>()
+  /** Loops whose stop request has gone to the agent, checked when that turn ends. */
+  private readonly loopStopsSent = new Set<string>()
 
   constructor(info: ChatTabInfo, deps: ChatServiceDeps) {
     this.tabId = info.tabId
@@ -342,6 +362,9 @@ export class ChatSessionService {
       this.append({ t: 'request', req: stale })
     }
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
+    // The process the session-only loops lived in is gone with the last run.
+    this.loopTracker = new LoopTracker(this.state.session.loops ?? [])
+    if (this.loopTracker.sessionEnded()) this.publishLoops()
   }
 
   /**
@@ -416,6 +439,7 @@ export class ChatSessionService {
   setHumanQueued(queued: boolean): void {
     const cleared = this.humanQueued && !queued
     this.humanQueued = queued
+    if (cleared && !this.busy() && this.loopStopsWaiting.size) void this.flushLoopStops()
     if (cleared && !this.busy()) {
       try {
         this.deps.queueCleared?.(this.tabId)
@@ -591,6 +615,8 @@ export class ChatSessionService {
 
   private async stopNow(): Promise<void> {
     this.cancelIdleCompact()
+    this.loopStopsWaiting.clear()
+    this.loopStopsSent.clear()
     const starting = this.starting
     if (starting) await starting.catch(() => undefined)
     const driver = this.driver
@@ -612,6 +638,8 @@ export class ChatSessionService {
     if (this.state.turn) this.append({ t: 'turn', turnId: this.state.turn.turnId, state: 'interrupted' })
     for (const req of this.state.requests) this.append({ t: 'request-done', id: req.id })
     if (this.state.session.state !== 'idle') this.append({ t: 'session', info: { state: 'idle' } })
+    // Session-only loops lived in the process that just ended.
+    if (driver && this.loopTracker.sessionEnded()) this.publishLoops()
   }
 
   /** Stop, and forget the log (the tab is closing). */
@@ -649,7 +677,10 @@ export class ChatSessionService {
       const prepared = await this.deps.prepareStart(this.tabId, this)
       this.release = prepared.release
       this.append({ t: 'session', info: { ...prepared.info, driver: driver.kind, capabilities: driver.capabilities } })
-      await driver.start(withSessionChoices(prepared.opts, this.state.session, prepared.defaultPermissionMode))
+      await driver.start({
+        ...withSessionChoices(prepared.opts, this.state.session, prepared.defaultPermissionMode),
+        onLoopSignal: (signal) => this.onLoopSignal(signal)
+      })
       this.driver = driver
       if (prepared.opts.session?.id) this.info.hasSession = true
     } catch (err) {
@@ -682,8 +713,13 @@ export class ChatSessionService {
     this.append(e)
     if (this.pendingPublish) this.watchPublish(e)
     if (e.t === 'turn') {
-      if (e.state === 'running') this.cancelIdleCompact()
-      else this.scheduleIdleCompact(e)
+      if (e.state === 'running') {
+        this.cancelIdleCompact()
+        this.turnStartedAt = Date.now()
+      } else {
+        this.scheduleIdleCompact(e)
+        this.loopTurnEnded(e)
+      }
       this.turnHook(e)
     }
     if (e.t === 'request') {
@@ -755,6 +791,91 @@ export class ChatSessionService {
       logger.warn('chat: could not read the idle compaction settings', { tab: this.tabId, error: String(err) })
       return undefined
     }
+  }
+
+  /* ---- loops -------------------------------------------------------------- */
+
+  /** The session's scheduled prompts, as last known. */
+  loops(): ChatLoop[] {
+    return this.loopTracker.list()
+  }
+
+  /**
+   * Stop a loop. Claude Code offers no way to cancel a job from outside, so
+   * the agent is asked to (CronDelete, or ScheduleWakeup's stop), in a turn
+   * of its own as soon as the session is free. The loop reads `stopping`
+   * until the session confirms it gone, or the asking turn ends without it.
+   */
+  async stopLoop(id: string): Promise<void> {
+    const loop = this.loopTracker.get(id)
+    if (!loop || loop.state === 'ended') return
+    if (this.loopTracker.setStopping(id, true)) this.publishLoops()
+    this.loopStopsWaiting.add(id)
+    await this.flushLoopStops()
+  }
+
+  /** Ask the agent to stop each loop waiting on it, if the session is free. */
+  private async flushLoopStops(): Promise<void> {
+    for (const id of [...this.loopStopsWaiting]) {
+      const loop = this.loopTracker.get(id)
+      if (!loop || loop.state !== 'stopping') {
+        this.loopStopsWaiting.delete(id)
+        continue
+      }
+      const went = await this.sendWhenIdle(() => ({
+        input: { text: loopStopPrompt(loop), origin: 'loop-control' },
+        sent: () => {
+          this.loopStopsWaiting.delete(id)
+          this.loopStopsSent.add(id)
+          this.notice('info', `Asked Claude to stop the loop “${clip(loop.prompt, 80)}”.`)
+        }
+      })).catch((err: unknown) => {
+        logger.warn('chat: could not ask to stop a loop', { tab: this.tabId, loop: id, error: String(err) })
+        return false
+      })
+      // One turn at a time: the rest go when this one ends.
+      if (went) return
+      if (this.busy() || this.humanQueued) return
+    }
+  }
+
+  private onLoopSignal(signal: LoopSignal): void {
+    if (this.disposed) return
+    const { changed, fired } = this.loopTracker.apply(signal, this.state.turn ? this.turnStartedAt : undefined)
+    if (fired) {
+      // The prompt never comes back through the stream: show what woke the session.
+      this.append({
+        t: 'item',
+        item: { kind: 'user', id: `loop:${Date.now()}:${this.seq}`, text: fired.prompt, origin: 'loop', loopId: fired.id, createdAt: Date.now() }
+      })
+      if (!this.state.turn && this.nextOrigin === null) this.nextOrigin = 'loop'
+    }
+    if (changed) this.publishLoops()
+  }
+
+  /** A turn ended: close the loop run it was, settle stop requests, and send the next. */
+  private loopTurnEnded(e: Extract<ChatEvent, { t: 'turn' }>): void {
+    if (e.state === 'running') return
+    let changed = this.loopTracker.turnEnded({
+      state: e.state,
+      summary: this.lastAssistantMessage(),
+      ...(e.usage?.costUsd !== undefined ? { costUsd: e.usage.costUsd } : {})
+    })
+    if (this.turnOrigin === 'loop-control') {
+      for (const id of this.loopStopsSent) {
+        if (this.loopTracker.get(id)?.state !== 'stopping') continue
+        // The session still lists it: the agent didn't (or couldn't) cancel it.
+        changed = this.loopTracker.setStopping(id, false) || changed
+        this.notice('warn', 'The loop is still scheduled: Claude did not cancel it. Try Stop again, or ask Claude in the chat.')
+      }
+      this.loopStopsSent.clear()
+    }
+    if (changed) this.publishLoops()
+    if (this.loopStopsWaiting.size) void this.flushLoopStops()
+  }
+
+  private publishLoops(): void {
+    this.append({ t: 'session', info: { loops: this.loopTracker.list() } })
   }
 
   /** Tell the turn hooks. They must never break the driver's event path. */

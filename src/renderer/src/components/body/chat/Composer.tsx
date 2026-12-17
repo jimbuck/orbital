@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { ArrowUp, FileText, Folder, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { ChatImage, SlashCommand } from '@shared/chat'
+import { isPathLike } from '@shared/filePath'
+import type { MentionHit } from '@shared/types'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { editQueued, isBusy, queueHeld, removeQueued, saveQueued, sendChat, sendQueuedNow, useChat, type QueuedInput } from '@renderer/lib/chatStore'
 import { shortcutLabel } from '@renderer/lib/platform'
 import { addAttachments, fileSize, MAX_FILES, withAttachments, type FileAttachment } from './attachments'
 import { composerMarks, type MarkKind } from './composerMarks'
-import { locateTab } from './tabContext'
 import { CHAT_COLUMN, CHAT_UNDER_SCROLL, FOCUS, ICON_BTN, imageDataUrl } from './ui'
 import {
   expandPastes,
@@ -89,7 +90,14 @@ export function __resetDrafts(): void {
   drafts.clear()
 }
 
-export type Trigger = { type: 'slash' | 'mention'; query: string; start: number; end: number }
+export type Trigger = {
+  type: 'slash' | 'mention'
+  query: string
+  start: number
+  end: number
+  /** A mention typed as `@"…`, for a path with spaces in it. */
+  quoted?: true
+}
 
 /** The command or mention being typed at the caret, if any. */
 export function detectTrigger(text: string, caret: number): Trigger | null {
@@ -97,9 +105,27 @@ export function detectTrigger(text: string, caret: number): Trigger | null {
   // A command is the message's first word, and only while it is still one word.
   const slash = /^\/([\w:.-]*)$/.exec(before)
   if (slash) return { type: 'slash', query: slash[1], start: 0, end: caret }
-  const mention = /(^|\s)@([^\s@]*)$/.exec(before)
-  if (mention) return { type: 'mention', query: mention[2], start: mention.index + mention[1].length, end: caret }
+  // `@name`, or `@"a path with spaces` while its quote is still open.
+  const mention = /(^|\s)@("[^"]*|[^\s@"]*)$/.exec(before)
+  if (mention) {
+    const start = mention.index + mention[1].length
+    const raw = mention[2]
+    return raw.startsWith('"')
+      ? { type: 'mention', query: raw.slice(1), start, end: caret, quoted: true }
+      : { type: 'mention', query: raw, start, end: caret }
+  }
   return null
+}
+
+/**
+ * The text a chosen mention puts in the box. A folder is left open (no space,
+ * so the menu goes on into it); a file is closed with a space. A path with a
+ * space in it is quoted, which Claude Code reads as one mention.
+ */
+export function mentionText(path: string, dir: boolean, quoted = false): string {
+  const quote = quoted || /\s/.test(path)
+  if (dir) return quote ? `@"${path}` : `@${path}`
+  return quote ? `@"${path}" ` : `@${path} `
 }
 
 /**
@@ -151,7 +177,7 @@ async function attachmentFor(file: File): Promise<FileAttachment | null> {
   }
 }
 
-type MenuItem = { key: string; primary: string; secondary?: string; hint?: string; insert: string }
+type MenuItem = { key: string; primary: string; secondary?: string; hint?: string; insert: string; /** A folder mention. */ dir?: boolean }
 
 /**
  * One attachment above the box: a thumbnail, its name, and an X. Hovering it
@@ -307,7 +333,7 @@ export function Composer({
   /** The trigger text the menu was dismissed for (Escape); typing on reopens it. */
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [index, setIndex] = useState(0)
-  const [files, setFiles] = useState<string[]>([])
+  const [mentions, setMentions] = useState<MentionHit[]>([])
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -412,21 +438,24 @@ export function Composer({
 
   const mentionQuery = trigger?.type === 'mention' ? trigger.query : null
   useEffect(() => {
-    if (mentionQuery === null || mentionQuery === '') {
-      setFiles([])
+    if (mentionQuery === null) {
+      setMentions([])
       return
     }
     let live = true
-    const place = locateTab(tabId)
-    // The search spans every Worktree; this tab only mentions its own files.
+    // A bare `@`, or a path (`../`, `~/`, `C:/`): what is in the folder it
+    // points into, anywhere on disk. A name: this checkout's files and folders.
+    const browse = mentionQuery === '' || isPathLike(mentionQuery)
     const timer = setTimeout(() => {
-      window.orbital.searchFiles(mentionQuery, 200).then(
+      const found: Promise<MentionHit[]> = browse
+        ? window.orbital.chatCompletePath(tabId, mentionQuery).then((entries) => entries.map(({ path, dir }) => ({ path, dir })))
+        : window.orbital.chatMentionSearch(tabId, mentionQuery)
+      found.then(
         (hits) => {
-          if (!live) return
-          setFiles(hits.filter((h) => !place || h.worktreeId === place.worktreeId).slice(0, 12).map((h) => h.path))
+          if (live) setMentions(hits)
         },
         () => {
-          if (live) setFiles([])
+          if (live) setMentions([])
         }
       )
     }, 70)
@@ -447,11 +476,18 @@ export function Composer({
         insert: `/${c.name} `
       }))
     }
-    return files.map((path) => {
-      const cut = path.lastIndexOf('/')
-      return { key: path, primary: path.slice(cut + 1), secondary: cut === -1 ? undefined : path.slice(0, cut), insert: `@${path} ` }
+    return mentions.map(({ path, dir }) => {
+      const bare = dir ? path.slice(0, -1) : path
+      const cut = bare.lastIndexOf('/')
+      return {
+        key: path,
+        primary: dir ? `${bare.slice(cut + 1)}/` : bare.slice(cut + 1),
+        secondary: cut === -1 ? undefined : bare.slice(0, cut + 1),
+        insert: mentionText(path, dir, trigger.quoted),
+        dir
+      }
     })
-  }, [trigger, commands, files])
+  }, [trigger, commands, mentions])
 
   useEffect(() => setIndex(0), [triggerText])
   const at = Math.min(index, Math.max(0, menuItems.length - 1))
@@ -633,7 +669,7 @@ export function Composer({
             <div
               id={listId}
               role="listbox"
-              aria-label={trigger?.type === 'slash' ? 'Commands' : 'Files'}
+              aria-label={trigger?.type === 'slash' ? 'Commands' : 'Files and folders'}
               className="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-[248px] overflow-y-auto rounded-card border border-line-strong bg-elev p-1 elev-menu"
             >
               {menuItems.length === 0 ? (
@@ -641,8 +677,10 @@ export function Composer({
                   {trigger?.type === 'slash'
                     ? 'No command matches.'
                     : mentionQuery === ''
-                      ? 'Type a file name to mention it.'
-                      : 'No file matches.'}
+                      ? 'Type a file or folder name, or a path like ../ to look outside the project.'
+                      : mentionQuery !== null && isPathLike(mentionQuery)
+                        ? 'Nothing there matches.'
+                        : 'No file or folder matches.'}
                 </div>
               ) : (
                 menuItems.map((item, i) => (
@@ -660,7 +698,12 @@ export function Composer({
                     onMouseEnter={() => setIndex(i)}
                     className={`flex cursor-pointer items-baseline gap-2 rounded-chip px-2 py-1 ${i === at ? 'bg-accent/15' : ''}`}
                   >
-                    {trigger?.type === 'mention' && <FileText size={12} strokeWidth={1.5} className="flex-none self-center text-muted" />}
+                    {trigger?.type === 'mention' &&
+                      (item.dir ? (
+                        <Folder size={12} strokeWidth={1.5} className="flex-none self-center text-muted" />
+                      ) : (
+                        <FileText size={12} strokeWidth={1.5} className="flex-none self-center text-muted" />
+                      ))}
                     <span className="flex-none font-mono text-[11.5px] font-medium text-text">{item.primary}</span>
                     {item.hint && <span className="flex-none font-mono text-[11px] text-faint">{item.hint}</span>}
                     {item.secondary && <span className="min-w-0 truncate text-[11.5px] text-muted">{item.secondary}</span>}

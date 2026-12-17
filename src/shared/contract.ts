@@ -14,6 +14,8 @@ import type {
   FileDiff,
   FileNode,
   FileSearchHit,
+  MentionHit,
+  PathCompletion,
   GitChangedEvent,
   GitCommitDetail,
   GitLogPage,
@@ -367,6 +369,12 @@ export const contract = {
   /** Send a user message (starts or resumes the session if needed). */
   chatSend: invoke<(tabId: string, input: ChatInput) => Promise<void>>(),
   chatInterrupt: invoke<(tabId: string) => Promise<void>>(),
+  /** Files and folders in the tab's checkout matching what follows `@` in the composer. */
+  chatMentionSearch: invoke<(tabId: string, query: string) => Promise<MentionHit[]>>(),
+  /** What can follow a partly typed path after `@`, read from the folder it points into (anywhere on disk). */
+  chatCompletePath: invoke<(tabId: string, typed: string) => Promise<PathCompletion[]>>(),
+  /** Stop one of the session's loops (ChatSessionInfo.loops): the agent is asked to cancel it. */
+  chatStopLoop: invoke<(tabId: string, loopId: string) => Promise<void>>(),
   /** Whether the user has messages queued for when the turn ends: agent updates wait behind them. */
   chatSetQueued: invoke<(tabId: string, queued: boolean) => Promise<void>>(),
   /** Answer a pending permission / question / plan request. */

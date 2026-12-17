@@ -130,6 +130,58 @@ export interface ChatSessionInfo {
   cwd?: string
   rateLimit?: RateLimitInfo
   lastTurnUsage?: TurnUsage
+  /** Scheduled prompts that wake this session: `/loop`s and scheduled jobs (see ChatLoop). */
+  loops?: ChatLoop[]
+}
+
+/** One time a loop woke the session, and how that turn went. */
+export interface ChatLoopRun {
+  startedAt: number
+  /** Unset while the run's turn is still going. */
+  endedAt?: number
+  state?: Exclude<TurnState, 'running'>
+  /** The run's last reply, cut short. */
+  summary?: string
+  /** A self-paced run's own account of the delay it chose next. */
+  reason?: string
+  /** A self-paced run said nothing changed. */
+  noop?: boolean
+  costUsd?: number
+}
+
+/**
+ * A prompt scheduled to wake the session: a `/loop` on an interval or a cron
+ * job (`cron`), or a self-paced `/loop` that picks its own next delay each
+ * run (`dynamic`). Built from the agent's scheduling tool calls and the job
+ * list the session reports after each turn.
+ */
+export interface ChatLoop {
+  /** The scheduler's job id; a self-paced loop is keyed by its prompt. */
+  id: string
+  kind: 'cron' | 'dynamic'
+  /** What runs each time (a self-paced loop's `/loop` input, without the `/loop`). */
+  prompt: string
+  /** The cron expression, for a cron job. */
+  cron?: string
+  /** How it reads: "Every minute", "Self-paced". */
+  label: string
+  /** False for a job that runs once and is gone. */
+  recurring: boolean
+  /** Saved to disk, so it outlives the session (a session-only job dies with it). */
+  durable?: boolean
+  createdAt: number
+  /** When it next runs, when known. */
+  nextRunAt?: number
+  /** When a recurring job expires on its own. */
+  expiresAt?: number
+  state: 'active' | 'stopping' | 'ended'
+  /** Why it ended. */
+  endedReason?: 'stopped' | 'finished' | 'session-ended' | 'expired'
+  endedAt?: number
+  /** Most recent first, at most a handful. */
+  runs: ChatLoopRun[]
+  /** How many times it has run in all. */
+  runCount: number
 }
 
 export type ToolKind = 'read' | 'edit' | 'exec' | 'search' | 'fetch' | 'mcp' | 'task' | 'todo' | 'other'
@@ -172,7 +224,14 @@ interface ItemBase {
 
 export type TurnItem =
   /** `origin` unset reads as 'human' (every item from before it existed). */
-  | (ItemBase & { kind: 'user'; text: string; images?: ChatImage[]; origin?: ChatOrigin })
+  | (ItemBase & {
+      kind: 'user'
+      text: string
+      images?: ChatImage[]
+      origin?: ChatOrigin
+      /** The loop that sent it (origin 'loop'). */
+      loopId?: string
+    })
   | (ItemBase & { kind: 'assistant'; markdown: string; final: boolean })
   | (ItemBase & { kind: 'thinking'; text: string; final: boolean })
   | (ItemBase & {
@@ -309,12 +368,13 @@ export interface ChatSnapshot {
 /**
  * Who a user message really came from: the human at the composer, Orbital
  * starting a delegated child on its brief, a parent steering a child, or
- * Orbital delivering reports from an agent's children, or Orbital compacting
- * an idle conversation before its prompt cache expires. Lets the chat draw
+ * Orbital delivering reports from an agent's children, Orbital compacting an
+ * idle conversation before its prompt cache expires, a scheduled loop waking
+ * the session, or Orbital asking the agent to stop a loop. Lets the chat draw
  * agent traffic as its own item, and auto-report tell a turn the human typed
  * from one its parent asked for.
  */
-export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update' | 'idle-compact'
+export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update' | 'idle-compact' | 'loop' | 'loop-control'
 
 /**
  * Where a file reference in a reply points: a file in one of Orbital's

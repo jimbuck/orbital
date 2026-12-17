@@ -1,4 +1,4 @@
-import type { FileSearchHit } from '@shared/types'
+import type { FileSearchHit, MentionHit } from '@shared/types'
 import { fuzzyMatchPath } from '@shared/fuzzy'
 import { git } from './git'
 import * as tables from '../db/repositories'
@@ -75,6 +75,49 @@ async function pathsFor(worktreeId: string, repoPath: string): Promise<string[]>
     })
   cache.set(worktreeId, fresh)
   return fresh.pending
+}
+
+/** Every folder holding a listed file, per listing (a listing is replaced, never changed, so this keys on it). */
+const folderCache = new WeakMap<string[], string[]>()
+
+/** The folders under a checkout that hold its files, each ending in `/`. */
+function foldersOf(paths: string[]): string[] {
+  const known = folderCache.get(paths)
+  if (known) return known
+  const set = new Set<string>()
+  for (const p of paths) {
+    for (let cut = p.indexOf('/'); cut !== -1; cut = p.indexOf('/', cut + 1)) set.add(p.slice(0, cut + 1))
+  }
+  const folders = [...set]
+  folderCache.set(paths, folders)
+  return folders
+}
+
+/**
+ * The chat composer's `@` matches in one Worktree: its files and the folders
+ * that hold them (a folder ends in `/`), best first. Folders come from the
+ * same cached listing as the files, so they cost no extra disk reads.
+ */
+export async function searchMentions(worktreeId: string, query: string, limit = DEFAULT_LIMIT): Promise<MentionHit[]> {
+  const trimmed = query.trim()
+  if (!trimmed) return []
+  const worktree = tables.worktrees.listPaths().find((w) => w.id === worktreeId && w.kind !== 'folder')
+  if (!worktree) return []
+  const paths = await pathsFor(worktree.id, worktree.path)
+  const best: { hit: MentionHit; score: number }[] = []
+  const consider = (path: string, dir: boolean): void => {
+    // Matched without the trailing slash, so `src` finds `src/` as well as it finds `src.ts`.
+    const m = fuzzyMatchPath(trimmed, dir ? path.slice(0, -1) : path)
+    if (!m) return
+    if (best.length === limit && m.score <= best[best.length - 1].score) return
+    let i = best.length
+    while (i > 0 && best[i - 1].score < m.score) i--
+    best.splice(i, 0, { hit: { path, dir }, score: m.score })
+    if (best.length > limit) best.pop()
+  }
+  for (const f of foldersOf(paths)) consider(f, true)
+  for (const p of paths) consider(p, false)
+  return best.map((b) => b.hit)
 }
 
 /**

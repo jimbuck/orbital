@@ -20,6 +20,7 @@ import { join, dirname } from 'node:path'
 import { app } from 'electron'
 import type { AgentConfig, ClaudeSkillPlan, ClaudeSkillStatus } from '@shared/types'
 import { agentProfileDir } from './profiles'
+import { LOOP_STOP_PREFIX } from './chat/loops'
 
 /** Directory name under `<claude-config>/skills/`; also the `/orbital` command name. */
 const SKILL_DIR_NAME = 'orbital'
@@ -53,7 +54,7 @@ function version(): string {
 export function skillMarkdown(): string {
   return `---
 name: orbital
-description: Report status, file and progress tasks, list sibling worktrees and the project's repos, open tabs and agents, read and arrange the rail's folders, and register dev servers in the Orbital cockpit via the \`orbital\` CLI. Use when working inside an Orbital worktree terminal (ORBITAL_WORKTREE_ID is set) and you need to tell the human something, capture follow-up work, spin up a worktree, or hand work to another repo in the project.
+description: Report status, file and progress tasks, list sibling worktrees and the project's repos, open tabs (files anywhere on disk) and agents, read and arrange the rail's folders, and register dev servers in the Orbital cockpit via the \`orbital\` CLI; plus how Orbital's chat view shows artifacts, wizards and /loop schedules. Use when working inside an Orbital worktree (ORBITAL_WORKTREE_ID is set) and you need to tell the human something, show them a file or a walkthrough, capture follow-up work, spin up a worktree, or hand work to another repo in the project.
 allowed-tools:
   - Bash(orbital status *)
   - Bash(orbital whoami *)
@@ -254,7 +255,8 @@ hold whole projects; the rows \`folder move\` takes are then projects.
 orbital tab new terminal
 orbital tab new browser http://localhost:5173   # in-app browser tab
 orbital tab new file src/lib/cart.ts            # open a file in its own tab (reuses it if open)
-orbital tab new agent claude                    # boot another agent (by its configured name) here
+orbital tab new file C:/Users/me/notes/plan.md  # any file on disk, by absolute path
+orbital tab new agent claude                   # boot another agent (by its configured name) here
 orbital tab new search "TODO("                  # content search across this checkout
 orbital tab new terminal --repo api             # in another repo's root checkout
 orbital tab new agent --repo api --worktree feat/x --prompt "<what to do>"
@@ -262,6 +264,10 @@ orbital tab new agent --repo api --worktree feat/x --prompt "<what to do>"
 
 \`--worktree <name|branch>\` picks one of the repo's worktrees instead of its root
 checkout. \`--prompt\` starts the agent with that prompt on its first launch only.
+
+A file tab can show a file outside every checkout: pass its absolute path. A
+markdown file opens with a preview, and its relative images and links work
+wherever it lives (images under its repo, or its own folder outside any repo).
 
 When you start or stop a long-running dev server, tell the cockpit — the human
 gets a one-click way to open it, and the tab menu lists it:
@@ -271,6 +277,37 @@ orbital server add 5173        # a bare port expands to http://localhost:5173
 orbital server remove 5173
 orbital server list
 \`\`\`
+
+## In Orbital's chat view
+
+A session in an agent tab's chat view (rather than its terminal) also has
+Orbital's own MCP tools, named \`mcp__orbital__*\`. Without them you are in a
+terminal: use the CLI above, and skip this section.
+
+- **Show, don't paste.** \`show_artifact\` puts a visual, diagram, chart or rich
+  report in front of the human, and they can open it in a full tab. \`open_file\`
+  opens a file for them, in the workspace or anywhere else on disk.
+- **Wizards, for steps only the human can do.** When the work needs them to act
+  outside the code (sign up for a service, copy keys from a dashboard, set CI
+  secrets, run a one-off migration), use \`open_wizard\` instead of a wall of
+  instructions in the chat. It opens a tab that walks them through it, keeps
+  their progress across restarts, and writes what they enter to the env file
+  and GitHub secrets or variables. Secret values never come back to you, only
+  whether they were set. Check \`wizard_status\` before asking about a step
+  again; pass a wizard's id to \`open_wizard\` to reopen or revise it.
+- **Loops are visible.** The chat shows every \`/loop\` and scheduled job
+  (\`CronCreate\`, \`ScheduleWakeup\`) with its schedule, a countdown to its next
+  run, its recent runs, and a Stop button. Don't restate the schedule at length:
+  the human can see it. A self-paced loop's \`reason\` and \`noop\` show beside
+  each run, so make the reason a plain sentence. A message starting
+  \`${LOOP_STOP_PREFIX}\` comes from that button: cancel exactly
+  the job it names, with the tool it names, and reply in one sentence. Jobs live
+  in this session's process unless made durable, so they stop when the chat's
+  session ends; make one durable only when the human asks for that.
+- **Messages from Orbital.** A message starting \`[Orbital]\` is the cockpit
+  talking (agent updates, a Stop), not the human typing. After about an hour
+  idle, Orbital may compact a long conversation before its prompt cache
+  expires; carry on from the summary as usual.
 
 ## Conventions worth following
 

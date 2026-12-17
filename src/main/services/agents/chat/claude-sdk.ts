@@ -170,6 +170,8 @@ export interface ChatSessionSpec {
   mcpServersDelivery?: Options['mcpServersDelivery']
   abortController?: AbortController
   stderr?: (data: string) => void
+  /** In-process hook callbacks, beside the hooks the profile's settings configure. */
+  hooks?: Options['hooks']
 }
 
 /** SDK options for a chat session running the full Claude Code harness. */
@@ -194,7 +196,8 @@ export function buildChatOptions(spec: ChatSessionSpec): Options {
     ...(spec.mcpServers && Object.keys(spec.mcpServers).length ? { mcpServers: spec.mcpServers } : {}),
     mcpServersDelivery: spec.mcpServersDelivery ?? 'argv',
     ...(spec.abortController ? { abortController: spec.abortController } : {}),
-    ...(spec.stderr ? { stderr: spec.stderr } : {})
+    ...(spec.stderr ? { stderr: spec.stderr } : {}),
+    ...(spec.hooks ? { hooks: spec.hooks } : {})
   }
 }
 

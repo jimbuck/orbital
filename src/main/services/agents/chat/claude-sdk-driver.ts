@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative } from 'node:path'
 import type {
   CanUseTool,
+  HookCallbackMatcher,
   Options,
   PermissionResult,
   PermissionUpdate,
@@ -47,6 +48,7 @@ import type {
 } from '@shared/chat'
 import { logger } from '../../logger'
 import { agentTextOf, userItemsFor, type AgentDriver, type ChatMcpServer, type ChatStartOptions } from './driver'
+import type { LoopJob, LoopSignal } from './loops'
 import {
   buildChatOptions,
   claudeSdkVersion,
@@ -88,6 +90,8 @@ export interface ClaudeSdkDriverDeps {
 /** Longest tool output kept on an item (the full text lives in the transcript). */
 export const MAX_TOOL_OUTPUT = 20_000
 const STDERR_KEEP = 4_000
+/** Sends remembered for telling them from loop firings (see ownPrompts). */
+const OWN_PROMPTS_KEPT = 20
 const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']
 /**
  * What the picker offers. Skipping permissions outright is left out: auto
@@ -374,6 +378,80 @@ export function resultUsage(m: Json): TurnUsage {
   return out
 }
 
+const finiteNum = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : undefined)
+
+/** A scheduled job as CronList or the Stop hook's `session_crons` lists it. */
+export function loopJobOf(j: Json): LoopJob | null {
+  const id = str(j.id)
+  const cron = str(j.schedule) ?? str(j.cron)
+  const prompt = str(j.prompt)
+  if (!id || !cron || prompt === undefined) return null
+  const nextRunAt = finiteNum(j.next_fire_at ?? j.nextFireAt)
+  const label = str(j.humanSchedule)
+  return {
+    id,
+    cron,
+    prompt,
+    recurring: j.recurring !== false,
+    ...(j.durable === true ? { durable: true } : {}),
+    ...(label ? { label } : {}),
+    ...(nextRunAt !== undefined ? { nextRunAt } : {})
+  }
+}
+
+/** What a finished call of a scheduling tool says about the session's loops. */
+export function loopSignalFromTool(tool: string, input: unknown, result: unknown, now: number): LoopSignal | null {
+  const i = isObj(input) ? input : {}
+  const r = isObj(result) ? result : {}
+  switch (tool) {
+    case 'CronCreate': {
+      const id = str(r.id)
+      const cron = str(i.cron)
+      const prompt = str(i.prompt)
+      if (!id || !cron || prompt === undefined) return null
+      const maxAge = finiteNum(r.maxAgeMs)
+      const nextRunAt = finiteNum(r.nextFireAt)
+      const label = str(r.humanSchedule)
+      const recurring = typeof r.recurring === 'boolean' ? r.recurring : i.recurring !== false
+      return {
+        t: 'created',
+        id,
+        cron,
+        prompt,
+        recurring,
+        ...(r.durable === true ? { durable: true } : {}),
+        ...(label ? { label } : {}),
+        ...(nextRunAt !== undefined ? { nextRunAt } : {}),
+        ...(recurring && maxAge ? { expiresAt: now + maxAge } : {})
+      }
+    }
+    case 'CronDelete': {
+      const id = str(r.id) ?? str(i.id)
+      return id ? { t: 'deleted', id } : null
+    }
+    case 'CronList': {
+      const jobs = Array.isArray(r.jobs) ? r.jobs.filter(isObj).map(loopJobOf) : []
+      return { t: 'jobs', complete: false, jobs: jobs.filter((j): j is LoopJob => !!j) }
+    }
+    case 'ScheduleWakeup': {
+      const prompt = str(i.prompt) ?? ''
+      if (i.stop === true || r.stopped === true) return { t: 'wakeup', prompt, stopped: true }
+      if (!prompt) return null
+      const reason = str(i.reason)
+      const nextRunAt = finiteNum(r.scheduledFor)
+      return {
+        t: 'wakeup',
+        prompt,
+        ...(reason ? { reason } : {}),
+        ...(typeof i.noop === 'boolean' ? { noop: i.noop } : {}),
+        ...(nextRunAt !== undefined ? { nextRunAt } : {})
+      }
+    }
+    default:
+      return null
+  }
+}
+
 function toSdkMcp(servers: ChatMcpServer[] | undefined): Options['mcpServers'] {
   const out: NonNullable<Options['mcpServers']> = {}
   for (const s of servers ?? []) {
@@ -454,6 +532,11 @@ export class ClaudeSdkDriver implements AgentDriver {
   private hasRichCommands = false
   /** The conversation was compacted since the last result: how many tokens it kept, when said. */
   private compaction: { postTokens?: number } | null = null
+  /**
+   * The text of recent sends, so the UserPromptSubmit hook can tell a prompt
+   * Orbital sent from one the session ran by itself (a loop firing).
+   */
+  private ownPrompts: string[] = []
 
   constructor(deps: ClaudeSdkDriverDeps = {}) {
     this.deps = {
@@ -511,6 +594,7 @@ export class ClaudeSdkDriver implements AgentDriver {
       uuid
     } as unknown as SDKUserMessage
     for (const item of userItemsFor(input, () => `user:${this.deps.newId()}`, this.deps.now(), uuid)) this.emit({ t: 'item', item })
+    if (text.trim()) this.ownPrompts = [...this.ownPrompts, text.trim()].slice(-OWN_PROMPTS_KEPT)
     this.ensureTurn()
     this.sentThisQuery.push(msg)
     this.queue?.push(msg)
@@ -618,12 +702,63 @@ export class ClaudeSdkDriver implements AgentDriver {
       mcpServersDelivery: mcpDeliveryFor(opts.cliVersion, claudeSdkVersion()),
       stderr: (data) => {
         this.stderr = (this.stderr + data).slice(-STDERR_KEEP)
-      }
+      },
+      hooks: this.loopHooks(generation)
     })
     const q = this.deps.query({ prompt: queue, options })
     this.query = q
     this.loop = this.consume(q, generation)
     void this.loadInitialization(q, generation)
+  }
+
+  /**
+   * The hooks that show the session's loops: UserPromptSubmit names each
+   * prompt it runs (one Orbital didn't send is a loop firing), and Stop lists
+   * every scheduled job after each turn. Neither changes what the session does.
+   */
+  private loopHooks(generation: number): Options['hooks'] | undefined {
+    if (!this.opts?.onLoopSignal) return undefined
+    const hook = (fn: (input: Json) => void): HookCallbackMatcher[] => [
+      {
+        hooks: [
+          async (input) => {
+            if (generation !== this.generation) return {}
+            try {
+              fn(input as unknown as Json)
+            } catch (err) {
+              logger.warn('chat: a loop hook failed', { error: String(err) })
+            }
+            return {}
+          }
+        ]
+      }
+    ]
+    return {
+      UserPromptSubmit: hook((input) => {
+        const text = str(input.prompt)?.trim()
+        if (!text) return
+        const own = this.ownPrompts.indexOf(text)
+        if (own >= 0) {
+          this.ownPrompts.splice(own, 1)
+          return
+        }
+        const source = str(input.source)
+        this.loopSignal({ t: 'prompt', text, ...(source ? { source } : {}) })
+      }),
+      Stop: hook((input) => {
+        if (!Array.isArray(input.session_crons)) return
+        const jobs = input.session_crons.filter(isObj).map(loopJobOf)
+        this.loopSignal({ t: 'jobs', complete: true, jobs: jobs.filter((j): j is LoopJob => !!j) })
+      })
+    }
+  }
+
+  private loopSignal(signal: LoopSignal): void {
+    try {
+      this.opts?.onLoopSignal?.(signal)
+    } catch (err) {
+      logger.warn('chat: the loop listener threw', { error: String(err) })
+    }
   }
 
   private closeQuery(): void {
@@ -982,6 +1117,10 @@ export class ClaudeSdkDriver implements AgentDriver {
       const output = toolResultOutput(block.content, isError)
       const patch: Partial<ToolItem> = { status: denied ? 'denied' : isError ? 'error' : 'ok', output }
       const existing = this.tools.get(toolId)
+      if (existing && !isError && !denied) {
+        const signal = loopSignalFromTool(existing.tool, existing.input, msg.tool_use_result, this.deps.now())
+        if (signal) this.loopSignal(signal)
+      }
       if (existing?.edit && isObj(msg.tool_use_result) && msg.tool_use_result.type === 'create') {
         patch.edit = { ...existing.edit, created: true }
       }

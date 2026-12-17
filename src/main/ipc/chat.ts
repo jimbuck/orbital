@@ -9,8 +9,14 @@ import {
   resolveChatPaths,
   setAgentView
 } from '../services/agents/chat/sessions'
+import { searchMentions } from '../services/file-index'
+import { completePath } from '../services/path-complete'
 import { saveChatAttachment } from '../services/pasted-images'
+import { tables } from '../runtime'
 import { handle } from './handle'
+
+/** Matches the composer's `@` menu offers. */
+const MENTION_LIMIT = 12
 
 /**
  * The chat view of an agent tab: narrow, purpose-built calls only (never a
@@ -24,6 +30,16 @@ export function register(): void {
   handle(IPC.resumeSession, (_e, worktreeId, key, paneId) => resumeSession(worktreeId, key, paneId ?? null))
   handle(IPC.forgetClosedChat, (_e, worktreeId, key) => forgetClosedChat(worktreeId, key))
   handle(IPC.chatInterrupt, (_e, tabId) => chatSession(tabId).interrupt())
+  handle(IPC.chatMentionSearch, (_e, tabId, query) => {
+    const worktreeId = tables.tabs.get(tabId)?.worktreeId
+    return worktreeId ? searchMentions(worktreeId, String(query), MENTION_LIMIT) : []
+  })
+  handle(IPC.chatCompletePath, (_e, tabId, typed) => {
+    const tab = tables.tabs.get(tabId)
+    const worktree = tab ? tables.worktrees.get(tab.worktreeId) : undefined
+    return worktree ? completePath(String(typed), worktree.path) : []
+  })
+  handle(IPC.chatStopLoop, (_e, tabId, loopId) => chatSession(tabId).stopLoop(String(loopId)))
   handle(IPC.chatSetQueued, (_e, tabId, queued) => chatSession(tabId).setHumanQueued(queued === true))
   handle(IPC.chatRespond, (_e, tabId, requestId, answer) => chatSession(tabId).respond(requestId, answer))
   handle(IPC.chatSetModel, (_e, tabId, model) => chatSession(tabId).setModel(model))

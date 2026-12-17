@@ -32,3 +32,13 @@ export function movedPath(path: string, from: string, to: string, foldCase: bool
   if (p === f) return toSlashes(to)
   return p.startsWith(`${f}/`) ? toSlashes(to) + toSlashes(path).slice(from.length) : null
 }
+
+/**
+ * Whether what follows `@` in the chat composer reads as a path to complete
+ * (relative to here, from home, or absolute) rather than a name to search the
+ * checkout for: `./`, `../`, `~/`, `/`, `C:/` or `C:\`, or `.`, `..`, `~` or a
+ * bare drive on their own.
+ */
+export function isPathLike(query: string): boolean {
+  return /^(?:\.{1,2}(?:[\\/]|$)|~(?:[\\/]|$)|[\\/]|[A-Za-z]:(?:[\\/]|$))/.test(query)
+}

@@ -78,10 +78,14 @@ const chatSetModel = vi.fn(async () => undefined)
 const chatSetPermissionMode = vi.fn(async () => undefined)
 const chatSetView = vi.fn(async () => viewSwitch)
 const agentSetupCheck = vi.fn(async () => setup)
-const searchFiles = vi.fn(async () => [
-  { worktreeId: 'w1', path: 'src/renderer/src/store.ts', score: 9 },
-  { worktreeId: 'w2', path: 'elsewhere/store.ts', score: 8 },
-  { worktreeId: 'w1', path: 'src/renderer/src/store.test.ts', score: 7 }
+const chatMentionSearch = vi.fn(async () => [
+  { path: 'src/renderer/src/store.ts', dir: false },
+  { path: 'src/store/', dir: true },
+  { path: 'src/renderer/src/store.test.ts', dir: false }
+])
+const chatCompletePath = vi.fn(async () => [
+  { path: '../docs/', name: 'docs', dir: true },
+  { path: '../README.md', name: 'README.md', dir: false }
 ])
 const writeClipboard = vi.fn()
 
@@ -138,7 +142,8 @@ beforeEach(() => {
     chatResolvePaths: vi.fn(async () => ({})),
     agentSetupCheck,
     onAgentSetupStatus: () => () => {},
-    searchFiles,
+    chatMentionSearch,
+    chatCompletePath,
     writeClipboard,
     createTab: vi.fn(async () => ({ id: 'new' }) as never),
     splitPane: vi.fn(async () => ({ id: 'p2' }) as never),
@@ -659,13 +664,22 @@ describe('the composer', () => {
   it('mentions a file from this Worktree with @', async () => {
     await mount()
     type('Look at @sto')
-    await waitFor(() => expect(searchFiles).toHaveBeenCalledWith('sto', 200))
-    const list = await screen.findByRole('listbox', { name: 'Files' })
-    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(2))
-    // The other Worktree's hit is not offered.
-    expect(list.textContent).not.toContain('elsewhere')
+    await waitFor(() => expect(chatMentionSearch).toHaveBeenCalledWith('tab-chat', 'sto'))
+    const list = await screen.findByRole('listbox', { name: 'Files and folders' })
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(3))
     fireEvent.keyDown(composer(), { key: 'Tab' })
     expect(composer().value).toBe('Look at @src/renderer/src/store.ts ')
+  })
+
+  it('browses outside the project once the mention looks like a path', async () => {
+    await mount()
+    type('See @../')
+    await waitFor(() => expect(chatCompletePath).toHaveBeenCalledWith('tab-chat', '../'))
+    const list = await screen.findByRole('listbox', { name: 'Files and folders' })
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(2))
+    // A folder is left open so the menu carries on into it.
+    fireEvent.keyDown(composer(), { key: 'Tab' })
+    expect(composer().value).toBe('See @../docs/')
   })
 
   it('attaches a pasted image and sends it with the message', async () => {

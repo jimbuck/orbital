@@ -1076,6 +1076,22 @@ export interface FileSearchHit {
   score: number
 }
 
+/** A file or folder the chat composer offers after `@`. */
+export interface MentionHit {
+  /** As it reads after `@`: checkout-relative, or as typed for a path outside it. Folders end in `/`. */
+  path: string
+  dir: boolean
+}
+
+/** One entry of a folder a typed path points into (main/services/path-complete). */
+export interface PathCompletion {
+  /** The whole path as it should read after `@`, `/`-separated; a folder ends in `/`. */
+  path: string
+  /** The entry's own name. */
+  name: string
+  dir: boolean
+}
+
 /* ----------------------------------------------------------------------------
  * Content search (the Search tab and the palette's `/` view)
  *

@@ -28,6 +28,7 @@ import type {
   SlashCommand,
   TurnItem
 } from '@shared/chat'
+import type { LoopSignal } from './loops'
 
 /**
  * The user items a send shows: one per preamble entry, then the message
@@ -89,6 +90,12 @@ export interface ChatStartOptions {
   mcpServers?: ChatMcpServer[]
   /** The agent CLI's version, when a setup check has seen it. */
   cliVersion?: string
+  /**
+   * What the session shows of its scheduled prompts (`/loop`, cron jobs):
+   * jobs made, cancelled and listed, and prompts it runs that nobody sent.
+   * Drivers whose agent schedules nothing never call it.
+   */
+  onLoopSignal?: (signal: LoopSignal) => void
 }
 
 export interface AgentDriver {

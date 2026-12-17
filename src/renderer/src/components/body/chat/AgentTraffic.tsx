@@ -1,7 +1,8 @@
 import { memo, useMemo, useState, type ComponentType, type JSX, type ReactNode } from 'react'
-import { Bot, CornerDownRight, MessageSquareReply } from 'lucide-react'
+import { Bot, CornerDownRight, MessageSquareReply, Repeat } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@renderer/store'
+import { useChat } from '@renderer/lib/chatStore'
 import {
   agentRefOf,
   jumpToTab,
@@ -20,6 +21,8 @@ import { FOCUS } from './ui'
  * What agents say to each other, where it lands in a conversation
  * (docs/agent-delegation-plan.md §4): the brief a child was started on, a
  * message its parent sent it, and the reports a parent's children sent up.
+ * The prompt a loop sends when it fires is drawn the same way: the session
+ * scheduled it, and nobody typed it either.
  *
  * Main delivers each of these as a `user` item, because that is what the
  * agent receives, and marks who it really came from with `origin`. Nobody
@@ -178,6 +181,18 @@ function FromParent({ messages, tabId }: { messages: ParentMessage[]; tabId: str
   )
 }
 
+/** The prompt a loop sent when it fired, under the name the loop goes by in the dock (see ./LoopDock). */
+function LoopPrompt({ item, tabId }: { item: ItemOf<'user'>; tabId: string }): JSX.Element {
+  // Gone from the session's list (an older conversation, a list since trimmed): it is still a loop's prompt.
+  const label = useChat(tabId, (s) => (item.loopId ? s?.session.loops?.find((l) => l.id === item.loopId)?.label : undefined))
+  return (
+    <Card item={item} Icon={Repeat} label={label ? `Loop · ${label}` : 'Loop'}>
+      <span className="sr-only">Prompt from a loop: </span>
+      <Body text={item.text} tabId={tabId} />
+    </Card>
+  )
+}
+
 /**
  * A `user` item nobody typed. `origin` says which card it is; what is inside
  * comes from the text main wrote, read back into its parts where it has any
@@ -185,8 +200,13 @@ function FromParent({ messages, tabId }: { messages: ParentMessage[]; tabId: str
  */
 export const AgentTraffic = memo(function AgentTraffic({ item, tabId }: { item: ItemOf<'user'>; tabId: string }): JSX.Element {
   const parent = useParent(tabId)
-  const traffic = useMemo(() => (item.origin === 'delegation-brief' ? null : parseAgentTraffic(item.text)), [item.origin, item.text])
+  const traffic = useMemo(
+    () => (item.origin === 'delegation-brief' || item.origin === 'loop' ? null : parseAgentTraffic(item.text)),
+    [item.origin, item.text]
+  )
   const from = <AgentLink agent={parent} fallback="your parent agent" />
+
+  if (item.origin === 'loop') return <LoopPrompt item={item} tabId={tabId} />
 
   if (item.origin === 'delegation-brief') {
     return (

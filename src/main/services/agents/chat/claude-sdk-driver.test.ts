@@ -8,6 +8,7 @@ import {
   claudeToolEdit,
   claudeToolKind,
   claudeToolTitle,
+  loopSignalFromTool,
   resultUsage,
   todosToEntries,
   toolResultOutput,
@@ -556,6 +557,88 @@ describe('mapping helpers', () => {
     expect(withWrites({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 300 }).cacheTtl).toBe('5m')
     expect(withWrites({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 }).cacheTtl).toBeUndefined()
     expect(resultUsage(result()).cacheTtl).toBeUndefined()
+  })
+})
+
+describe('ClaudeSdkDriver loops', () => {
+  type Hook = (input: unknown, toolUseId: string | undefined, opts: { signal: AbortSignal }) => Promise<unknown>
+  const hookOf = (o: Options, event: 'UserPromptSubmit' | 'Stop'): Hook => o.hooks![event]![0].hooks[0] as unknown as Hook
+  const call = (h: Hook, input: unknown) => h(input, undefined, { signal: new AbortController().signal })
+
+  it('registers no hooks when nobody listens for loops', async () => {
+    const t = setup()
+    await t.start
+    expect(t.q().options.hooks).toBeUndefined()
+  })
+
+  it("tells a prompt the session ran by itself from Orbital's own sends, and passes on the Stop hook's job list", async () => {
+    const signals: unknown[] = []
+    const t = setup({ onLoopSignal: (s) => signals.push(s) })
+    await t.start
+    await t.driver.send({ text: '/loop 1m Reply with exactly: tick' })
+    expect(await call(hookOf(t.q().options, 'UserPromptSubmit'), { prompt: '/loop 1m Reply with exactly: tick' })).toEqual({})
+    expect(signals).toEqual([])
+    await call(hookOf(t.q().options, 'UserPromptSubmit'), { prompt: 'Reply with exactly: tick', source: 'schedule_wakeup' })
+    // As the probe saw it, `next_fire_at` included (the SDK's type leaves it out).
+    await call(hookOf(t.q().options, 'Stop'), {
+      session_crons: [{ id: 'c8ed2800', schedule: '*/1 * * * *', recurring: true, prompt: 'Reply with exactly: tick', next_fire_at: 1797534263546.0615 }]
+    })
+    expect(signals).toEqual([
+      { t: 'prompt', text: 'Reply with exactly: tick', source: 'schedule_wakeup' },
+      { t: 'jobs', complete: true, jobs: [{ id: 'c8ed2800', cron: '*/1 * * * *', prompt: 'Reply with exactly: tick', recurring: true, nextRunAt: 1797534263546 }] }
+    ])
+  })
+
+  it('reads CronCreate and ScheduleWakeup results as the loops they made', async () => {
+    const signals: unknown[] = []
+    const t = setup({ onLoopSignal: (s) => signals.push(s) })
+    await t.start
+    await t.driver.send({ text: '/loop 1m tick' })
+    const toolCall = (id: string, name: string, input: unknown) => ({
+      type: 'assistant',
+      message: { id: `m_${id}`, content: [{ type: 'tool_use', id, name, input }] },
+      parent_tool_use_id: null,
+      session_id: SID
+    })
+    const toolResult = (id: string, result: unknown, isError = false) => ({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', ...(isError ? { is_error: true } : {}) }] },
+      tool_use_result: result,
+      parent_tool_use_id: null,
+      session_id: SID
+    })
+    t.q().emit(
+      toolCall('t1', 'CronCreate', { cron: '*/1 * * * *', prompt: 'tick', recurring: true }),
+      toolResult('t1', { id: 'c8ed2800', humanSchedule: 'Every minute', recurring: true, durable: false, nextFireAt: 1797534203546.06, maxAgeMs: 2592000000 }),
+      toolCall('t2', 'ScheduleWakeup', { delaySeconds: 1200, reason: 'Idle heartbeat.', prompt: '/loop tick', noop: true }),
+      toolResult('t2', { scheduledFor: 1797535860000, clampedDelaySeconds: 1200, wasClamped: false }),
+      toolCall('t3', 'CronDelete', { id: 'gone' }),
+      toolResult('t3', { id: 'gone' }, true)
+    )
+    await flush()
+    expect(signals).toEqual([
+      { t: 'created', id: 'c8ed2800', cron: '*/1 * * * *', prompt: 'tick', recurring: true, label: 'Every minute', nextRunAt: 1797534203546, expiresAt: 1000 + 2592000000 },
+      { t: 'wakeup', prompt: '/loop tick', reason: 'Idle heartbeat.', noop: true, nextRunAt: 1797535860000 }
+    ])
+  })
+
+  it('maps each scheduling tool, and nothing else', () => {
+    expect(loopSignalFromTool('CronDelete', { id: 'a' }, { id: 'a', endedLoopWakeup: true }, 0)).toEqual({ t: 'deleted', id: 'a' })
+    expect(loopSignalFromTool('ScheduleWakeup', { stop: true }, { stopped: true, cancelledWakeups: 1 }, 0)).toEqual({ t: 'wakeup', prompt: '', stopped: true })
+    expect(loopSignalFromTool('CronList', {}, { jobs: [{ id: 'a', cron: '0 * * * *', humanSchedule: 'Every hour', prompt: 'p', nextFireAt: 7 }] }, 0)).toEqual({
+      t: 'jobs',
+      complete: false,
+      jobs: [{ id: 'a', cron: '0 * * * *', prompt: 'p', recurring: true, label: 'Every hour', nextRunAt: 7 }]
+    })
+    expect(loopSignalFromTool('CronCreate', { cron: '0 9 * * *', prompt: 'p', recurring: false }, { id: 'b', recurring: false, maxAgeMs: 99 }, 0)).toEqual({
+      t: 'created',
+      id: 'b',
+      cron: '0 9 * * *',
+      prompt: 'p',
+      recurring: false
+    })
+    expect(loopSignalFromTool('Bash', { command: 'ls' }, {}, 0)).toBeNull()
+    expect(loopSignalFromTool('CronCreate', { cron: '* * * * *' }, {}, 0)).toBeNull()
   })
 })
 
