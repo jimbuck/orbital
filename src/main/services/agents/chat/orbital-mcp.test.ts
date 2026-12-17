@@ -156,7 +156,7 @@ describe('orbital MCP server', () => {
     expect(h.onArtifact).not.toHaveBeenCalled()
   })
 
-  it('open_file resolves inside the cwd and reports missing files', async () => {
+  it('open_file resolves against the cwd and reports missing files', async () => {
     const ok = await client.callTool({ name: 'open_file', arguments: { path: 'main.ts', line: 3 } })
     expect(ok.isError).toBeFalsy()
     expect(h.onOpenFile).toHaveBeenCalledWith(join(cwd, 'main.ts'), 3)
@@ -166,9 +166,35 @@ describe('orbital MCP server', () => {
     const missing = await client.callTool({ name: 'open_file', arguments: { path: 'nope.ts' } })
     expect(missing.isError).toBe(true)
     expect(resultText(missing)).toMatch(/Not found/)
-    const outside = await client.callTool({ name: 'open_file', arguments: { path: '../secret.html' } })
-    expect(outside.isError).toBe(true)
+    const dir = await client.callTool({ name: 'open_file', arguments: { path: 'docs' } })
+    expect(dir.isError).toBe(true)
     expect(h.onOpenFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('open_file opens files outside the cwd, relative or absolute', async () => {
+    const rel = await client.callTool({ name: 'open_file', arguments: { path: '../secret.html' } })
+    expect(rel.isError).toBeFalsy()
+    const abs = await client.callTool({ name: 'open_file', arguments: { path: join(root, 'secret.html') } })
+    expect(abs.isError).toBeFalsy()
+    expect(h.onOpenFile.mock.calls.map((c) => c[0])).toEqual([join(root, 'secret.html'), join(root, 'secret.html')])
+  })
+
+  it('offers the wizard tools when the tab is given them, and passes the definition through', async () => {
+    const open = vi.fn(async (args: Record<string, unknown>) => `opened ${String(args.title)}`)
+    const status = vi.fn(() => {
+      throw new Error('No wizard wiz-x in this worktree.')
+    })
+    const withWizards = await connect(mcp.attach('tab-w', cwd, { ...handlers(), wizards: { open, status } }))
+    const names = (await withWizards.listTools()).tools.map((t) => t.name).sort()
+    expect(names).toEqual(['open_file', 'open_wizard', 'show_artifact', 'wizard_status'])
+    const steps = [{ id: 'keys', title: 'Keys', fields: [{ name: 'API_KEY', label: 'Key', secret: true, env: true }] }]
+    const ok = await withWizards.callTool({ name: 'open_wizard', arguments: { title: 'Setup', steps } })
+    expect(resultText(ok)).toBe('opened Setup')
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ title: 'Setup', steps }))
+    const missing = await withWizards.callTool({ name: 'wizard_status', arguments: { id: 'wiz-x' } })
+    expect(missing.isError).toBe(true)
+    expect(resultText(missing)).toMatch(/No wizard/)
+    mcp.detach('tab-w')
   })
 
   it('rejects a missing or wrong token', async () => {
@@ -204,7 +230,8 @@ describe('prompt texts', () => {
   it('keeps the guidance short and names both tools', () => {
     expect(ARTIFACT_GUIDANCE).toContain('show_artifact')
     expect(ARTIFACT_GUIDANCE).toContain('open_file')
-    expect(ARTIFACT_GUIDANCE.length).toBeLessThan(900)
+    expect(ARTIFACT_GUIDANCE).toContain('open_wizard')
+    expect(ARTIFACT_GUIDANCE.length).toBeLessThan(1000)
   })
 
   it('names the file to publish when there is one', () => {

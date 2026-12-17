@@ -14,7 +14,9 @@ import {
   TextSearch,
   Mail,
   MessagesSquare,
-  SquareTerminal
+  SquareTerminal,
+  AppWindow,
+  WandSparkles
 } from 'lucide-react'
 import type { AgentConfig, Worktree, Pane, Tab, TabConfig, TabType } from '@shared/types'
 import { ownsPty, providerLabel, resolveAgentRef } from '@shared/types'
@@ -30,6 +32,8 @@ import { fileIcon } from '@renderer/lib/fileIcons'
 import { closeUnsavedFirst } from '@renderer/lib/unsavedClose'
 import { closeChildrenFirst, closePaneAsked, closeTabsAsked } from '@renderer/lib/delegationClose'
 import { openChildrenOf } from '@renderer/lib/delegation'
+import { fireAndForget } from '@renderer/lib/bridge'
+import type { WizardSummary } from '@shared/wizard'
 
 /** Compact display label for a dev-server URL: host:port (or the URL itself). */
 export function serverLabel(url: string): string {
@@ -63,6 +67,8 @@ function TypeIcon({
   }
   if (type === 'browser') return <Globe {...props} />
   if (type === 'search') return <TextSearch {...props} />
+  if (type === 'artifact') return <AppWindow {...props} />
+  if (type === 'wizard') return <WandSparkles {...props} />
   if (type === 'agent') {
     if (provider === 'codex') return <CodexIcon {...props} />
     if (provider === 'cursor') return <CursorIcon {...props} />
@@ -99,6 +105,8 @@ const baseName = (path: string): string => path.split(/[\\/]/).pop() || path
 export function tabTitle(tab: Tab, agent?: AgentConfig): string {
   if (tab.config.title) return tab.config.title
   if (tab.type === 'file') return tab.config.filePath ? baseName(tab.config.filePath) : 'File'
+  if (tab.type === 'artifact') return 'Artifact'
+  if (tab.type === 'wizard') return 'Wizard'
   // The query, once there is one: several Search tabs are only tellable apart
   // by what they are searching for.
   if (tab.type === 'search') {
@@ -129,6 +137,19 @@ export function tabTitle(tab: Tab, agent?: AgentConfig): string {
  */
 export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.Element {
   const [addOpen, setAddOpen] = useState(false)
+  // Asked for each time the menu opens: wizards live in main, not the store.
+  const [wizardList, setWizardList] = useState<WizardSummary[]>([])
+  useEffect(() => {
+    if (!addOpen) return
+    let live = true
+    window.orbital.wizardList?.(worktree.id).then(
+      (list) => live && setWizardList(list),
+      () => live && setWizardList([])
+    )
+    return () => {
+      live = false
+    }
+  }, [addOpen, worktree.id])
   const [paneMenu, setPaneMenu] = useState(false)
   const [tabMenu, setTabMenu] = useState<{ pos: MenuPos; tab: Tab } | null>(null)
   // Close was requested for tabs that still have a live process — confirm first.
@@ -421,7 +442,7 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
             <div className="fixed inset-0 z-40" onClick={() => setAddOpen(false)} />
             <div
               role="menu"
-              className="absolute left-0 top-8 z-[41] w-40 rounded-card border border-line-strong bg-elev p-1 elev-menu"
+              className={`absolute left-0 top-8 z-[41] ${wizardList.length > 0 ? 'w-56' : 'w-40'} rounded-card border border-line-strong bg-elev p-1 elev-menu`}
             >
               {addOptions.map(({ type, label, config, provider }) => (
                 <button
@@ -448,6 +469,30 @@ export default function TabStrip({ pane, worktree }: { pane: Pane; worktree: Wor
                 <History size={14} strokeWidth={1.5} className="text-muted" />
                 Resume session…
               </button>
+
+              {/* This worktree's wizards, so one whose tab was closed can be picked up again. */}
+              {wizardList.length > 0 && (
+                <>
+                  <div className="my-1 h-px bg-soft" />
+                  <div className="px-2.5 pb-1 pt-1.5 text-[9.5px] font-bold uppercase tracking-[0.6px] text-faint">Wizards</div>
+                  {wizardList.map((w) => (
+                    <button
+                      key={w.id}
+                      role="menuitem"
+                      title={w.title}
+                      onClick={() => {
+                        setAddOpen(false)
+                        fireAndForget(window.orbital.wizardOpen(worktree.id, pane.id, w.id))
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-chip px-2.5 py-1.5 text-left text-xs font-medium text-text-2 hover:bg-hover ${FOCUS}`}
+                    >
+                      <WandSparkles size={14} strokeWidth={1.5} className="flex-none text-muted" />
+                      <span className="min-w-0 flex-1 truncate">{w.title}</span>
+                      <span className="flex-none font-mono text-[10px] text-faint">{w.finished ? 'done' : `${w.done}/${w.total}`}</span>
+                    </button>
+                  ))}
+                </>
+              )}
 
               {/* Live dev servers (registered via `orbital server add`) open as browser tabs. */}
               {servers.length > 0 && (

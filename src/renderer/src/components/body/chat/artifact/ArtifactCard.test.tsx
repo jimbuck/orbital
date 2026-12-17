@@ -86,7 +86,7 @@ afterEach(() => {
 
 describe('ArtifactCard: the frame', () => {
   it('sandboxes an HTML artifact with scripts only, and never writes it into the app DOM', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const el = frame()
     expect(el.getAttribute('sandbox')).toBe('allow-scripts')
     expect(el.getAttribute('sandbox')).not.toContain('allow-same-origin')
@@ -97,7 +97,7 @@ describe('ArtifactCard: the frame', () => {
   })
 
   it('sends the shell the document, policy first, once it says it is ready', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const el = frame()
     const send = vi.spyOn(el.contentWindow!, 'postMessage')
     post(el, { type: 'orbital-artifact:shell-ready' })
@@ -113,14 +113,14 @@ describe('ArtifactCard: the frame', () => {
   })
 
   it('ignores a message that did not come from its own frame', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const el = frame()
     post(el, { type: 'orbital-artifact:size', height: 300 }, window)
     expect(el.style.height).toBe(`${INITIAL_FRAME_HEIGHT}px`)
   })
 
   it('grows and shrinks with the height the document reports', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const el = frame()
     expect(el.style.height).toBe(`${INITIAL_FRAME_HEIGHT}px`)
     post(el, { type: 'orbital-artifact:size', height: 311 })
@@ -131,14 +131,14 @@ describe('ArtifactCard: the frame', () => {
   })
 
   it('keeps its height when a hidden tab makes the document report zero', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     post(frame(), { type: 'orbital-artifact:size', height: 311 })
     post(frame(), { type: 'orbital-artifact:size', height: 0 })
     expect(frame().style.height).toBe('311px')
   })
 
   it('clips a tall document, stops it scrolling, and offers the rest', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     // A card that fits scrolls freely: it may be wider than its column.
     expect(frame().hasAttribute('scrolling')).toBe(false)
     post(frame(), { type: 'orbital-artifact:size', height: 1800 })
@@ -155,34 +155,34 @@ describe('ArtifactCard: the frame', () => {
   })
 
   it('caps even the expanded height', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     post(frame(), { type: 'orbital-artifact:size', height: 90_000 })
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
     expect(frame().style.height).toBe(`${CARD_EXPANDED_MAX_HEIGHT}px`)
   })
 
   it('takes focus back when Escape comes out of the frame', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     post(frame(), { type: 'orbital-artifact:escape' })
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Artifact: Build report' }))
   })
 
   it('loads a fresh frame when the artifact’s HTML changes, and keeps it when only the link does', () => {
-    const view = render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    const view = render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const first = frame()
     view.rerender(
-      <ArtifactCard tabId="t1" item={item({ publishedUrl: 'https://claude.ai/artifact/x' })} canPublish={false} onOpenBeside={() => {}} />
+      <ArtifactCard tabId="t1" item={item({ publishedUrl: 'https://claude.ai/artifact/x' })} canPublish={false} onOpenArtifact={() => {}} />
     )
     expect(frame()).toBe(first)
     view.rerender(
-      <ArtifactCard tabId="t1" item={item({ source: { html: '<p>v2</p>' } })} canPublish={false} onOpenBeside={() => {}} />
+      <ArtifactCard tabId="t1" item={item({ source: { html: '<p>v2</p>' } })} canPublish={false} onOpenArtifact={() => {}} />
     )
     expect(frame()).not.toBe(first)
   })
 
   it('falls back to a script-less srcdoc, and says so, if the shell never answers', () => {
     vi.useFakeTimers()
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     act(() => {
       vi.advanceTimersByTime(SHELL_TIMEOUT_MS + 1)
     })
@@ -195,7 +195,7 @@ describe('ArtifactCard: the frame', () => {
 
   it('does not fall back once the shell has answered', () => {
     vi.useFakeTimers()
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     post(frame(), { type: 'orbital-artifact:shell-ready' })
     act(() => {
       vi.advanceTimersByTime(SHELL_TIMEOUT_MS * 2)
@@ -207,33 +207,33 @@ describe('ArtifactCard: the frame', () => {
 
 describe('ArtifactCard: actions', () => {
   it('names the artifact and its kind', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     const card = screen.getByRole('region', { name: 'Artifact: Build report' })
     expect(card.textContent).toContain('Build report')
     expect(card.textContent).toContain('HTML')
   })
 
   it('opens beside with the artifact’s id', () => {
-    const onOpenBeside = vi.fn()
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={onOpenBeside} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open beside' }))
-    expect(onOpenBeside).toHaveBeenCalledWith('a1')
+    const onOpenArtifact = vi.fn()
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={onOpenArtifact} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    expect(onOpenArtifact).toHaveBeenCalledWith('a1')
   })
 
   it('copies the HTML as written', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy HTML' }))
     expect(orbital.writeClipboard).toHaveBeenCalledWith(HTML)
     expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('hides Publish unless the session can publish', () => {
-    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish={false} onOpenArtifact={() => {}} />)
     expect(screen.queryByRole('button', { name: /^Publish/ })).toBeNull()
   })
 
   it('asks the session to publish, waits, then shows the link the item comes back with', () => {
-    const view = render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenBeside={() => {}} />)
+    const view = render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenArtifact={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
     expect(orbital.chatPublishArtifact).toHaveBeenCalledWith('t1', 'a1')
 
@@ -243,7 +243,7 @@ describe('ArtifactCard: actions', () => {
     expect(orbital.chatPublishArtifact).toHaveBeenCalledTimes(1)
 
     const url = 'https://claude.ai/artifact/9d2f'
-    view.rerender(<ArtifactCard tabId="t1" item={item({ publishedUrl: url })} canPublish onOpenBeside={() => {}} />)
+    view.rerender(<ArtifactCard tabId="t1" item={item({ publishedUrl: url })} canPublish onOpenArtifact={() => {}} />)
     expect(screen.queryByRole('button', { name: /^Publish/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'claude.ai/artifact/9d2f' }))
     // The OS browser, where the user is signed in. Never an Orbital tab.
@@ -257,7 +257,7 @@ describe('ArtifactCard: actions', () => {
   it('shows one publish on the card and the pane of the same artifact', () => {
     render(
       <>
-        <ArtifactCard tabId="t1" item={item()} canPublish onOpenBeside={() => {}} />
+        <ArtifactCard tabId="t1" item={item()} canPublish onOpenArtifact={() => {}} />
         <ArtifactPane tabId="t1" item={item()} canPublish onClose={() => {}} />
       </>
     )
@@ -269,7 +269,7 @@ describe('ArtifactCard: actions', () => {
     orbital.chatPublishArtifact.mockRejectedValueOnce(
       new Error("Error invoking remote method 'orbital:chatPublishArtifact': Error: A turn is already running.")
     )
-    render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenArtifact={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Not published. A turn is already running.')
@@ -278,7 +278,7 @@ describe('ArtifactCard: actions', () => {
 
   it('stops waiting when no link ever comes back', () => {
     vi.useFakeTimers()
-    render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item()} canPublish onOpenArtifact={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
     act(() => {
       vi.advanceTimersByTime(PUBLISH_TIMEOUT_MS + 1)
@@ -295,7 +295,7 @@ describe('ArtifactCard: origin', () => {
         tabId="t1"
         item={item({ source: { html: HTML, file: 'C:\\Projects\\demo\\docs\\report.html' } })}
         canPublish={false}
-        onOpenBeside={() => {}}
+        onOpenArtifact={() => {}}
       />
     )
     fireEvent.click(screen.getByRole('button', { name: 'docs/report.html' }))
@@ -311,7 +311,7 @@ describe('ArtifactCard: origin', () => {
         tabId="t1"
         item={item({ source: { html: HTML, file: 'C:\\Users\\me\\AppData\\Roaming\\Orbital\\artifacts\\a1.html' } })}
         canPublish={false}
-        onOpenBeside={() => {}}
+        onOpenArtifact={() => {}}
       />
     )
     expect(screen.queryByText(/a1\.html/)).toBeNull()
@@ -322,7 +322,7 @@ describe('ArtifactCard: origin', () => {
 describe('ArtifactCard: other kinds', () => {
   it('renders markdown through ChatMarkdown, with no frame', () => {
     render(
-      <ArtifactCard tabId="t1" item={item({ source: { markdown: '# Notes' } })} canPublish onOpenBeside={() => {}} />
+      <ArtifactCard tabId="t1" item={item({ source: { markdown: '# Notes' } })} canPublish onOpenArtifact={() => {}} />
     )
     const md = screen.getByTestId('markdown')
     expect(md.textContent).toBe('# Notes')
@@ -335,9 +335,9 @@ describe('ArtifactCard: other kinds', () => {
 
   it('never frames a URL: it is a link that opens an Orbital browser tab beside the chat', async () => {
     const url = 'https://preview.example.dev/dashboard'
-    render(<ArtifactCard tabId="t1" item={item({ source: { url } })} canPublish onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item({ source: { url } })} canPublish onOpenArtifact={() => {}} />)
     expect(document.querySelector('iframe')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Open beside' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open in tab' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open in browser tab' }))
@@ -347,7 +347,7 @@ describe('ArtifactCard: other kinds', () => {
 
   it('sends a Ctrl-clicked URL to the OS browser', () => {
     const url = 'https://preview.example.dev/dashboard'
-    render(<ArtifactCard tabId="t1" item={item({ source: { url } })} canPublish={false} onOpenBeside={() => {}} />)
+    render(<ArtifactCard tabId="t1" item={item({ source: { url } })} canPublish={false} onOpenArtifact={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Open in browser tab' }), { ctrlKey: true })
     expect(orbital.openExternal).toHaveBeenCalledWith(url)
     expect(orbital.createTab).not.toHaveBeenCalled()
@@ -355,7 +355,7 @@ describe('ArtifactCard: other kinds', () => {
 
   it('will not open a URL that is not a web link', () => {
     render(
-      <ArtifactCard tabId="t1" item={item({ source: { url: 'javascript:alert(1)' } })} canPublish={false} onOpenBeside={() => {}} />
+      <ArtifactCard tabId="t1" item={item({ source: { url: 'javascript:alert(1)' } })} canPublish={false} onOpenArtifact={() => {}} />
     )
     expect(screen.queryByRole('button', { name: 'Open in browser tab' })).toBeNull()
     expect(screen.getByText(/can’t be opened|can't be opened/)).toBeTruthy()

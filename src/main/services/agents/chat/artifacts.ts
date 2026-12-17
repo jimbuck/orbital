@@ -31,7 +31,8 @@ export const MAX_TITLE_LENGTH = 200
 export const ARTIFACT_GUIDANCE = [
   'Orbital tools (MCP server "orbital"):',
   '- show_artifact: show the user something they would rather look at than read as text, such as a visual, diagram, chart, rich report or HTML page. Pass exactly one of html, file (a .html, .htm, .md or .svg path in the workspace), url or markdown. Write HTML as one self-contained document with inline CSS and JS. It renders locally in a sandboxed frame with no access to the app, so do not rely on remote assets. The user sees it, so do not repeat its content in your reply. It is themed to match the app: color-scheme is set and CSS variables such as --color-pane, --color-text, --color-muted, --color-line, --color-accent, --font-sans and --font-mono are defined, so use them instead of hard-coded colors.',
-  '- open_file: open a workspace file in front of the user.'
+  '- open_file: open a file in front of the user, in the workspace or anywhere else on disk.',
+  '- open_wizard: walk the user through steps only they can do (dashboards, credentials, CI secrets) in a tab that keeps their progress.'
 ].join('\n')
 
 /**
@@ -111,7 +112,15 @@ function wrapSvg(svg: string): string {
 export function loadArtifactFile(cwd: string, file: string): Result<ArtifactSource> {
   const inside = resolveInside(cwd, file)
   if (!inside.ok) return inside
-  const abs = inside.value
+  return readArtifactFile(inside.value, file)
+}
+
+/**
+ * Read an artifact file at an absolute path, with no workspace check: the
+ * caller has already decided it may be read (an `artifact` tab names the file
+ * its artifact came from). Same types and size cap as show_artifact's.
+ */
+export function readArtifactFile(abs: string, file = abs): Result<ArtifactSource> {
   const ext = extname(abs).toLowerCase()
   if (!['.html', '.htm', '.md', '.markdown', '.svg'].includes(ext)) {
     return { ok: false, error: `Unsupported file type "${ext || '(none)'}". Use .html, .htm, .md or .svg.` }

@@ -39,7 +39,9 @@ import {
   Trash2,
   X,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  AppWindow,
+  WandSparkles
 } from 'lucide-react'
 import type { AgentConfig, Pane, Tab, TabType, ThemeMode, Worktree } from '@shared/types'
 import { OPEN_ACTIONS } from '@shared/types'
@@ -115,7 +117,9 @@ const TAB_ICONS: Record<TabType, IconType> = {
   browser: Globe,
   file: FileText,
   agent: SquareTerminal,
-  search: TextSearch
+  search: TextSearch,
+  artifact: AppWindow,
+  wizard: WandSparkles
 }
 
 export interface BuildContext {

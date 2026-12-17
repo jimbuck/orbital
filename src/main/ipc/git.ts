@@ -6,6 +6,7 @@ import { searchContent, cancelSearch } from '../services/search'
 import { handle, broadcast, gitChanged } from './handle'
 import { worktreeGitPath, worktreeRepoPath } from './resolve'
 import { folderFileTree } from '../services/folder-tree'
+import { grantedExternalAsset, grantedExternalPath } from '../file-tabs'
 
 /** Git and file operations on a Worktree's checkout; every path is resolved through the git service's containment gate. */
 export function register(): void {
@@ -92,9 +93,21 @@ export function register(): void {
   // Which half of the gate each uses (lexical, or lexical plus a real-path
   // check of the ancestors) is argued in git.ts beside the functions.
   h(IPC.listDir, (_e, worktreeId, path) => git.listDir(worktreeRepoPath(worktreeId), path))
-  h(IPC.readFile, (_e, worktreeId, path) => git.readFile(worktreeRepoPath(worktreeId), path))
-  h(IPC.readFileBase64, (_e, worktreeId, path) => git.readFileBase64(worktreeRepoPath(worktreeId), path))
+  // The one exception: an absolute path that an open file tab of this Worktree
+  // is showing (a file outside the checkout, opened on purpose). The tab is the
+  // grant; see grantedExternalPath.
+  h(IPC.readFile, (_e, worktreeId, path) => {
+    const external = grantedExternalPath(worktreeId, path)
+    return external ? git.readExternalFile(external) : git.readFile(worktreeRepoPath(worktreeId), path)
+  })
+  h(IPC.readFileBase64, (_e, worktreeId, path) => {
+    // Also an image an external markdown file refers to (its preview inlines it).
+    const external = grantedExternalPath(worktreeId, path) ?? grantedExternalAsset(worktreeId, path)
+    return external ? git.readExternalFileBase64(external) : git.readFileBase64(worktreeRepoPath(worktreeId), path)
+  })
   h(IPC.writeFile, async (_e, worktreeId, path, content) => {
+    const external = grantedExternalPath(worktreeId, path)
+    if (external) return git.writeExternalFile(external, content)
     await git.writeFile(worktreeRepoPath(worktreeId), path, content)
     gitChanged(worktreeId)
   })

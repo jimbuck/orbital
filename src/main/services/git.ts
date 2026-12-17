@@ -1199,6 +1199,29 @@ async function readFileBase64(repoPath: string, relPath: string): Promise<string
   return buf.toString('base64')
 }
 
+/*
+ * A file outside the checkout that a file tab was opened on by absolute path
+ * (the chat agent's open_file, `orbital tab new file <abs>`). These take no
+ * repo root and check no containment: the caller has already found the open
+ * tab that grants that one path (file-tabs.ts grantedExternalPath). The size
+ * caps still apply, and a save only overwrites a file that is already there.
+ */
+async function readExternalFile(absPath: string): Promise<string> {
+  await refuseOversize(absPath, MAX_TEXT_FILE_BYTES, 'File')
+  return fsReadFile(absPath, 'utf8')
+}
+
+async function readExternalFileBase64(absPath: string): Promise<string> {
+  await refuseOversize(absPath, MAX_BINARY_FILE_BYTES, 'Image')
+  return (await fsReadFile(absPath)).toString('base64')
+}
+
+async function writeExternalFile(absPath: string, content: string): Promise<void> {
+  const st = await fsStat(absPath).catch(() => null)
+  if (!st?.isFile()) throw new Error(`${absPath} no longer exists`)
+  await fsWriteFile(absPath, content, 'utf8')
+}
+
 async function writeFile(repoPath: string, relPath: string, content: string): Promise<void> {
   const full = await resolveInRepoReal(repoPath, relPath)
   // Saving to a path that does not exist yet is a CREATE, and gets the same
@@ -1566,6 +1589,9 @@ export const git = {
   readFile,
   readFileBase64,
   writeFile,
+  readExternalFile,
+  readExternalFileBase64,
+  writeExternalFile,
   resolveInRepo,
   createFile,
   createDirectory,

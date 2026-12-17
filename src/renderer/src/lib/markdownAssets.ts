@@ -118,10 +118,18 @@ const REMOTE_ROOT = /^[/\\]{2}/
  * drive-absolute paths), protocol-relative and UNC roots, any path that climbs
  * out of the worktree, and any `mdPath` that isn't itself a contained
  * repo-relative path.
+ *
+ * The one exception: an ABSOLUTE `mdPath`, a markdown file opened from outside
+ * the checkout. Its relative sources come back as absolute paths (see
+ * resolveExternalAssetPath), and main grants reading them (images only) by the
+ * open tab, not by the worktree.
  */
 export function resolveMarkdownAssetPath(mdPath: string, src: string): string | null {
   const raw = src.trim()
   if (!raw) return null
+  // A markdown file opened from outside the checkout: its tab holds an absolute path.
+  const base = absoluteBase(mdPath)
+  if (base) return resolveExternalAssetPath(base, raw)
 
   // Strip a query string / fragment the way a URL would. Cache-busting suffixes
   // (`logo.png?v=2`) show up in markdown far more often than file names that
@@ -174,6 +182,48 @@ export function resolveMarkdownAssetPath(mdPath: string, src: string): string | 
 
   if (!applySegments(stack, splitSegments(decoded))) return null
   return stack.length > 0 ? stack.join('/') : null
+}
+
+/**
+ * The root and directory segments of an ABSOLUTE markdown path (`C:/notes/a.md`,
+ * `/home/me/a.md`), or null for a repo-relative one. Judged on the raw path, so
+ * an encoded drive (`%43%3A%2F…`) is still the "not a path" it always was. A
+ * `//host` (UNC) path is not taken as a base: what it names is a remote share.
+ */
+function absoluteBase(mdPath: string): { root: string; dir: string[] } | null {
+  const drive = /^([a-z]:)[/\\]/i.exec(mdPath)
+  let root: string
+  let rest: string
+  if (drive) {
+    root = `${drive[1]}/`
+    rest = mdPath.slice(drive[0].length)
+  } else if (/^[/\\]/.test(mdPath) && !REMOTE_ROOT.test(mdPath)) {
+    root = '/'
+    rest = mdPath.slice(1)
+  } else {
+    return null
+  }
+  const dir: string[] = []
+  if (!applySegments(dir, splitSegments(decodePath(rest)).slice(0, -1))) return null
+  return { root, dir }
+}
+
+/**
+ * A source of a markdown file outside the checkout, as an absolute path: a
+ * relative source resolves against the file's directory, `..` included (main
+ * decides how far up it may reach: see grantedExternalAsset). There is no
+ * worktree root to anchor a `/`-rooted source to, so that, like any scheme,
+ * drive or remote source, gives null.
+ */
+function resolveExternalAssetPath(base: { root: string; dir: string[] }, raw: string): string | null {
+  const cut = raw.search(/[?#]/)
+  const pathPart = cut === -1 ? raw : raw.slice(0, cut)
+  if (!pathPart) return null
+  const decoded = decodePath(pathPart)
+  if (REMOTE_ROOT.test(decoded) || HAS_SCHEME.test(decoded) || /^[/\\]/.test(decoded)) return null
+  const stack = [...base.dir]
+  if (!applySegments(stack, splitSegments(decoded))) return null
+  return stack.length > 0 ? base.root + stack.join('/') : null
 }
 
 /**
@@ -440,7 +490,7 @@ function cachedDataUrl(worktreeId: string, path: string, mime: string): Promise<
 
 export interface MarkdownAssetContext {
   worktreeId: string
-  /** Repo-relative path of the markdown file being previewed. */
+  /** Repo-relative path of the markdown file being previewed (absolute for a file outside the checkout). */
   mdPath: string
 }
 

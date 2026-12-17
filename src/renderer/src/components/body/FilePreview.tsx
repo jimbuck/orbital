@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { marked } from 'marked'
 import { useTheme } from '@renderer/lib/theme'
 import { themeTokens, type ThemeSpec } from '@shared/themes'
-import { extOf, resolveMarkdownImages } from '@renderer/lib/markdownAssets'
+import { extOf, resolveMarkdownAssetPath, resolveMarkdownImages } from '@renderer/lib/markdownAssets'
 import { enhanceMarkdownCode, hasTaggedFences } from '@renderer/lib/markdownCode'
 
 /**
@@ -111,14 +111,17 @@ export function Preview({
   source,
   path,
   worktreeId,
-  onLink
+  onLink,
+  onFileLink
 }: {
   kind: Exclude<PreviewKind, null>
   source: string
-  /** Repo-relative path of the previewed file — the base for relative images. */
+  /** Repo-relative path of the previewed file (absolute outside the checkout) — the base for relative images and links. */
   path: string
   worktreeId: string | undefined
   onLink: (href: string, external: boolean) => void
+  /** A relative link clicked in a markdown preview, resolved like an image source. */
+  onFileLink?: (path: string) => void
 }): JSX.Element {
   const theme = useTheme()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -234,6 +237,14 @@ export function Preview({
       e.preventDefault() // stop the sandboxed frame from navigating itself
       // Pure in-page fragment (#heading) — nothing to open.
       if (href.startsWith('#')) return
+      // A relative link (`./setup.md`, `../docs/api.md#auth`) names a file beside
+      // this one: open it in a file tab. A srcDoc frame has no base to resolve it
+      // against, so anchor.href would hand the OS a meaningless URL.
+      if (onFileLink && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[/\\]{2}/.test(href)) {
+        const target = resolveMarkdownAssetPath(path, href)
+        if (target) onFileLink(target)
+        return
+      }
       const resolved = anchor.href // absolute URL resolved by the browser
       if (/^https?:\/\//i.test(resolved)) {
         onLink(resolved, e.ctrlKey || e.metaKey)
@@ -259,7 +270,7 @@ export function Preview({
       iframe.removeEventListener('load', attach)
       detach()
     }
-  }, [kind, doc, onLink])
+  }, [kind, doc, onLink, onFileLink, path])
 
   // SVG renders via an <img> data URL — script-safe, like the iframe sandbox.
   if (kind === 'svg') {

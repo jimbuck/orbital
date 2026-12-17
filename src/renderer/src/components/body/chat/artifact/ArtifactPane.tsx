@@ -29,13 +29,18 @@ export function ArtifactPane({
   tabId,
   item,
   canPublish,
-  onClose
+  onClose,
+  onReload
 }: {
+  /** The tab the pane is in: a chat tab, or an `artifact` tab of its own. */
   tabId: string
   item: ArtifactItem
   /** The session can publish to claude.ai (ChatCapabilities.publish). */
   canPublish: boolean
-  onClose(): void
+  /** Docked beside a chat: how to undock. A tab of its own has its strip's close instead. */
+  onClose?(): void
+  /** Read the content afresh too (a tab re-reads its file); Reload then shows for markdown as well. */
+  onReload?(): void
 }): JSX.Element {
   const kind = artifactKind(item)
   const place = useTabPlace(tabId)
@@ -48,7 +53,7 @@ export function ArtifactPane({
   const hasFooter = hasArtifactMeta(item, origin, publishState)
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return
+    if (e.key !== 'Escape' || e.defaultPrevented || !onClose) return
     e.stopPropagation()
     onClose()
   }
@@ -69,15 +74,24 @@ export function ArtifactPane({
         <KindChip item={item} />
         <div className="ml-auto flex flex-none items-center gap-1">
           {canPublish && showable && !item.publishedUrl && <PublishAction state={publishState} onPublish={publish} />}
-          {kind === 'html' && (
-            <IconAction label="Reload" onClick={() => setReloadNonce((n) => n + 1)} size="md">
+          {(kind === 'html' || (onReload && kind === 'markdown')) && (
+            <IconAction
+              label="Reload"
+              onClick={() => {
+                onReload?.()
+                setReloadNonce((n) => n + 1)
+              }}
+              size="md"
+            >
               <RotateCw size={14} strokeWidth={1.5} />
             </IconAction>
           )}
           <CopyAction item={item} size="md" />
-          <IconAction label="Close artifact" onClick={onClose} size="md">
-            <X size={15} strokeWidth={1.5} />
-          </IconAction>
+          {onClose && (
+            <IconAction label="Close artifact" onClick={onClose} size="md">
+              <X size={15} strokeWidth={1.5} />
+            </IconAction>
+          )}
         </div>
       </header>
 

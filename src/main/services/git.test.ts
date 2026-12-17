@@ -479,6 +479,29 @@ describe('git.readFile', () => {
   })
 })
 
+describe('git external file reads and saves', () => {
+  it('reads and saves an absolute path outside any checkout', async () => {
+    const file = join(outside, 'secret.txt')
+    expect(await git.readExternalFile(file)).toBe('do not touch\n')
+    expect(Buffer.from(await git.readExternalFileBase64(file), 'base64').toString('utf8')).toBe('do not touch\n')
+    await git.writeExternalFile(file, 'edited\n')
+    expect(readFileSync(file, 'utf8')).toBe('edited\n')
+  })
+
+  it('keeps the size cap', async () => {
+    const big = join(outside, 'big.log')
+    writeFileSync(big, Buffer.alloc(MAX_TEXT_FILE_BYTES + 1, 0x61))
+    await expect(git.readExternalFile(big)).rejects.toThrow(/Orbital opens files up to/)
+  })
+
+  it('saves only over a file that is still there', async () => {
+    const gone = join(outside, 'gone.txt')
+    await expect(git.writeExternalFile(gone, 'x')).rejects.toThrow(/no longer exists/)
+    expect(existsSync(gone)).toBe(false)
+    await expect(git.writeExternalFile(outside, 'x')).rejects.toThrow(/no longer exists/)
+  })
+})
+
 describe('git.readFileBase64', () => {
   it('reads a nested file inside the checkout', async () => {
     const b64 = await git.readFileBase64(repo, 'src/existing.ts')

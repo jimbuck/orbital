@@ -31,10 +31,10 @@ import { ViewSwitchPrompt, useViewSwitch } from './viewSwitch'
 
 // The artifact card and pane are another module's; here they only need to be placed.
 vi.mock('./artifact/ArtifactCard', () => ({
-  ArtifactCard: ({ item, onOpenBeside }: { item: { id: string; title: string }; onOpenBeside: (id: string) => void }) => (
+  ArtifactCard: ({ item, onOpenArtifact }: { item: { id: string; title: string }; onOpenArtifact: (id: string) => void }) => (
     <div data-testid="artifact-card">
       {item.title}
-      <button onClick={() => onOpenBeside(item.id)}>Open beside</button>
+      <button onClick={() => onOpenArtifact(item.id)}>Open in tab</button>
     </div>
   )
 }))
@@ -247,19 +247,42 @@ describe('the conversation', () => {
     expect(screen.queryByText('Question 0')).toBeNull()
   })
 
-  it('docks an artifact beside the conversation and closes it again', async () => {
+  it('opens an artifact in a tab of its own, in the chat’s pane, and brings an open one forward', async () => {
+    const items = fixtureSnapshot().items.map((i) =>
+      i.kind === 'artifact' ? { ...i, source: { ...i.source, file: 'C:/data/chat-artifacts/art1.md' } } : i
+    )
+    await mount({ items })
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    await waitFor(() =>
+      expect(window.orbital.createTab).toHaveBeenCalledWith('w1', 'p1', 'artifact', {
+        title: 'Status flow',
+        artifact: { itemId: 'art1', chatTabId: TAB, file: 'C:/data/chat-artifacts/art1.md' }
+      })
+    )
+    // Not docked: the tab is the whole pane.
+    expect(screen.queryByTestId('artifact-pane')).toBeNull()
+
+    const artifactTab = { id: 'at1', worktreeId: 'w1', paneId: 'p1', type: 'artifact', status: 'idle', position: 1, config: { artifact: { itemId: 'art1', chatTabId: TAB, file: 'x' } } }
+    useStore.setState({ worktrees: [{ ...worktree, panes: [{ ...worktree.panes[0], tabs: [tab, artifactTab] }] }] } as never)
+    vi.mocked(window.orbital.createTab).mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    await waitFor(() => expect(window.orbital.setActiveTab).toHaveBeenCalledWith('p1', 'at1'))
+    expect(window.orbital.createTab).not.toHaveBeenCalled()
+  })
+
+  it('docks an artifact Orbital has no file for beside the conversation, and closes it again', async () => {
     await mount()
     expect(screen.queryByTestId('artifact-pane')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Open beside' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
     expect(screen.getByTestId('artifact-pane').textContent).toContain('Status flow')
     expect(screen.getByRole('separator', { name: 'Resize the artifact pane' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close pane' }))
     expect(screen.queryByTestId('artifact-pane')).toBeNull()
   })
 
-  it('keeps the docked artifact when the view remounts (a pane split or close)', async () => {
+  it('keeps a docked artifact when the view remounts (a pane split or close)', async () => {
     await mount()
-    fireEvent.click(screen.getByRole('button', { name: 'Open beside' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
     cleanup()
     await mount()
     expect(screen.getByTestId('artifact-pane').textContent).toContain('Status flow')

@@ -160,11 +160,11 @@ export const Conversation = forwardRef<
     active: boolean
     /** Rows find needs open (see ForcedOpenContext). */
     forcedOpen: ReadonlySet<string>
-    onOpenBeside: (artifactId: string) => void
+    onOpenArtifact: (artifactId: string) => void
     /** Shown in place of the transcript while there is nothing in it. */
     empty: ReactNode
   }
->(function Conversation({ tabId, active, forcedOpen, onOpenBeside, empty }, ref): JSX.Element {
+>(function Conversation({ tabId, active, forcedOpen, onOpenArtifact, empty }, ref): JSX.Element {
   const items = useChat(tabId, (s) => s?.items ?? NO_ITEMS)
   const turn = useChat(tabId, (s) => s?.turn ?? null)
   const waiting = useChat(tabId, (s) => (s?.requests.length ?? 0) > 0)
@@ -326,8 +326,8 @@ export const Conversation = forwardRef<
 
   const takeBackId = useMemo(() => takeBackTarget(items, turn, waiting, canFork), [items, turn, waiting, canFork])
   const ctx = useMemo<BlockContext>(
-    () => ({ tabId, canPublish, onOpenBeside, canFork, takeBackId }),
-    [tabId, canPublish, onOpenBeside, canFork, takeBackId]
+    () => ({ tabId, canPublish, onOpenArtifact, canFork, takeBackId }),
+    [tabId, canPublish, onOpenArtifact, canFork, takeBackId]
   )
   const running = turn?.state === 'running'
   const lastIndex = blocks.length - 1

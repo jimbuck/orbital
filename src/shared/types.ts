@@ -68,7 +68,7 @@ export function normalizeOpenAction(value: unknown): OpenAction | null {
  * The kinds of tab a Worktree pane can host (PRD §6). `agent` is a PTY-backed tab
  * (like `terminal`) that boots straight into a coding agent — see TabConfig.agentId.
  */
-export type TabType = 'terminal' | 'browser' | 'file' | 'agent' | 'search'
+export type TabType = 'terminal' | 'browser' | 'file' | 'agent' | 'search' | 'artifact' | 'wizard'
 
 /**
  * Agent providers Orbital can launch, in menu order. Keep in sync with
@@ -531,11 +531,29 @@ export interface TabConfig {
   /** display title override. */
   title?: string
   /**
+   * artifact: a chat artifact opened in a tab of its own ("Open in tab"). The
+   * content is read from `file` (the artifact's file, or the copy Orbital saved
+   * of an inline one), so the tab outlives the conversation that made it.
+   */
+  artifact?: TabArtifact
+  /** wizard: the wizard this tab shows (main/services/wizards; state lives there, not here). */
+  wizardId?: string
+  /**
    * agent: this tab is a child started by another agent's `delegate` tool.
    * Written with the tab, before its session first starts, so the child's
    * briefing and permission mode can never race the record.
    */
   delegation?: TabDelegation
+}
+
+/** What an `artifact` tab shows (see TabConfig.artifact). */
+export interface TabArtifact {
+  /** The artifact item's id in its conversation. */
+  itemId: string
+  /** The chat tab it came from; may since have closed. */
+  chatTabId: string
+  /** Absolute path of the artifact's .html / .md / .svg file. */
+  file: string
 }
 
 /** A delegated child tab's place in its tree (see {@link Delegation}). */

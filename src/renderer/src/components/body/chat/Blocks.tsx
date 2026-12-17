@@ -212,7 +212,7 @@ const NoticeRow = memo(function NoticeRow({ item }: { item: ItemOf<'notice'> }):
 export interface BlockContext {
   tabId: string
   canPublish: boolean
-  onOpenBeside: (artifactId: string) => void
+  onOpenArtifact: (artifactId: string) => void
   /** Replies offer "Fork from here" (ChatCapabilities.fork). */
   canFork: boolean
   /** The message Edit and Delete can take back: the one the last turn, stopped or failed, ran on. */
@@ -241,7 +241,7 @@ export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): 
     case 'artifact':
       return (
         <div key={block.key} data-item-id={block.item.id}>
-          <ArtifactCard tabId={ctx.tabId} item={block.item} canPublish={ctx.canPublish} onOpenBeside={ctx.onOpenBeside} />
+          <ArtifactCard tabId={ctx.tabId} item={block.item} canPublish={ctx.canPublish} onOpenArtifact={ctx.onOpenArtifact} />
         </div>
       )
     case 'notice':

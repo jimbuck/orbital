@@ -11,6 +11,7 @@ import * as git from './git'
 import * as tasks from './tasks'
 import * as shell from './shell'
 import * as window from './window'
+import * as wizards from './wizards'
 
 export { handleControl } from '../control/dispatch'
 export { resumeRepos, stopWorktreesWatchers, reconcileRepoWorktrees } from '../worktree-lifecycle'
@@ -35,4 +36,5 @@ export function registerIpc(): void {
   tasks.register()
   shell.register()
   window.register()
+  wizards.register()
 }

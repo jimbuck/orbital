@@ -11,6 +11,8 @@ import TerminalTab from './TerminalTab'
 import FileTab from './FileTab'
 import BrowserTab from './BrowserTab'
 import SearchTab from './SearchTab'
+import ArtifactTab from './ArtifactTab'
+import WizardTab from './wizard/WizardTab'
 import ChatView from './chat/ChatView'
 import { ViewSwitchPrompt } from './chat/viewSwitch'
 
@@ -185,6 +187,9 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
   // state, so like file tabs they stay mounted when another tab is showing —
   // coming back to a search should not mean running it again.
   const searchTabs = pane.tabs.filter((t) => t.type === 'search')
+  // An artifact runs a live page, and a wizard holds what is typed into its
+  // step: both stay mounted for the same reason.
+  const keptTabs = pane.tabs.filter((t) => t.type === 'artifact' || t.type === 'wizard')
   // The workspace's agent profiles (Settings → Agents) fill the agent openers,
   // in list order. Undefined (state not loaded yet) means the default lineup.
   const agents = useSetting('agents')
@@ -273,6 +278,14 @@ function PaneView({ pane, worktree }: { pane: Pane; worktree: Worktree }): JSX.E
             <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
               {/* `active` tells it to take focus when shown. */}
               <SearchTab tab={t} active={isActive} />
+            </div>
+          )
+        })}
+        {keptTabs.map((t) => {
+          const isActive = !!activeTab && t.id === activeTab.id
+          return (
+            <div key={t.id} className={`absolute inset-0 ${isActive ? '' : 'hidden'}`}>
+              {t.type === 'artifact' ? <ArtifactTab tab={t} active={isActive} /> : <WizardTab tab={t} active={isActive} />}
             </div>
           )
         })}

@@ -95,11 +95,24 @@ describe('resolveMarkdownAssetPath', () => {
     expect(resolveMarkdownAssetPath('a/./b/guide.md', '../logo.png')).toBe('a/logo.png')
   })
 
-  it('rejects a markdown path that is remote or drive-absolute', () => {
+  it('rejects a markdown path that is remote', () => {
     expect(resolveMarkdownAssetPath('\\\\server\\share\\guide.md', 'logo.png')).toBeNull()
     expect(resolveMarkdownAssetPath('//host/guide.md', 'logo.png')).toBeNull()
-    expect(resolveMarkdownAssetPath('C:\\repo\\guide.md', 'logo.png')).toBeNull()
-    expect(resolveMarkdownAssetPath('C:/repo/guide.md', 'logo.png')).toBeNull()
+  })
+
+  it('resolves a markdown file outside the checkout (an absolute path) to absolute paths', () => {
+    expect(resolveMarkdownAssetPath('C:/notes/guide.md', 'logo.png')).toBe('C:/notes/logo.png')
+    expect(resolveMarkdownAssetPath('C:\\notes\\deep\\guide.md', './img/a.png')).toBe('C:/notes/deep/img/a.png')
+    expect(resolveMarkdownAssetPath('/home/me/notes/guide.md', 'a%20b.png')).toBe('/home/me/notes/a b.png')
+    // `..` may leave the file's folder (main decides how far: the repo it is in)...
+    expect(resolveMarkdownAssetPath('C:/repo/docs/guide.md', '../assets/logo.png?v=2')).toBe('C:/repo/assets/logo.png')
+    // ...but not climb past the drive root.
+    expect(resolveMarkdownAssetPath('C:/guide.md', '../logo.png')).toBeNull()
+    // No worktree root to anchor a rooted source to; remote and scheme sources stay out.
+    expect(resolveMarkdownAssetPath('C:/notes/guide.md', '/logo.png')).toBeNull()
+    expect(resolveMarkdownAssetPath('C:/notes/guide.md', 'D:/x.png')).toBeNull()
+    expect(resolveMarkdownAssetPath('C:/notes/guide.md', '//host/x.png')).toBeNull()
+    expect(resolveMarkdownAssetPath('C:/notes/guide.md', 'https://x.test/a.png')).toBeNull()
   })
 
   it('resolves leading-slash paths against the worktree root', () => {

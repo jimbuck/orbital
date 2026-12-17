@@ -2,6 +2,7 @@ import { IPC } from '@shared/contract'
 import { forgetClosedChat, listResumableSessions, resumeSession } from '../services/agents/chat/closed-chats'
 import { forkChat, rewindChat } from '../services/agents/chat/fork'
 import {
+  artifactTabContent,
   chatSession,
   openChatExternalFile,
   publishInstruction,
@@ -36,4 +37,5 @@ export function register(): void {
   handle(IPC.chatPublishArtifact, (_e, tabId, artifactId) =>
     chatSession(tabId).publishArtifact(artifactId, publishInstruction)
   )
+  handle(IPC.artifactTabContent, (_e, tabId) => artifactTabContent(String(tabId)))
 }

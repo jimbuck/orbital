@@ -4,7 +4,8 @@ import type { AgentSetupStatus } from '@shared/chat'
 import type { Tab } from '@shared/types'
 import { providerLabel, resolveAgentRef } from '@shared/types'
 import { useStore } from '@renderer/store'
-import { connectChat, reloadChat, useChat } from '@renderer/lib/chatStore'
+import { chatState, connectChat, reloadChat, useChat } from '@renderer/lib/chatStore'
+import { fireAndForget } from '@renderer/lib/bridge'
 import { primaryMod } from '@renderer/lib/platform'
 import { useSetting } from '@renderer/lib/settings'
 import { Spinner } from '@renderer/lib/status'
@@ -144,6 +145,26 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 
+/**
+ * Show an artifact in a tab of its own, in the chat's pane, in front: the
+ * whole pane rather than a dock beside the conversation. The same artifact
+ * already open in a tab of this Worktree is brought forward instead.
+ */
+async function openArtifactTab(chatTabId: string, item: ItemOf<'artifact'>, file: string): Promise<void> {
+  const worktree = useStore.getState().worktrees.find((w) => w.panes.some((p) => p.tabs.some((t) => t.id === chatTabId)))
+  const pane = worktree?.panes.find((p) => p.tabs.some((t) => t.id === chatTabId))
+  if (!worktree || !pane) return
+  for (const p of worktree.panes) {
+    const open = p.tabs.find((t) => t.type === 'artifact' && t.config.artifact?.itemId === item.id && t.config.artifact.chatTabId === chatTabId)
+    if (open) return window.orbital.setActiveTab(open.paneId, open.id)
+  }
+  const tab = await window.orbital.createTab(worktree.id, pane.id, 'artifact', {
+    title: item.title,
+    artifact: { itemId: item.id, chatTabId, file }
+  })
+  await window.orbital.setActiveTab(tab.paneId, tab.id)
+}
+
 /** The artifact each chat tab has docked beside it, and how wide, across remounts. */
 const dockedBeside = new Map<string, { id: string; ratio: number }>()
 
@@ -202,10 +223,19 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
     }
   }
 
-  /* ---- The artifact docked beside --------------------------------------- */
+  /* ---- Open in tab, else docked beside ------------------------------------ */
   // Kept per tab outside the component: splitting or closing a pane remounts
   // the view, and the docked artifact should still be there after.
   const [besideId, setBesideId] = useState<string | null>(() => dockedBeside.get(tabId)?.id ?? null)
+  const openArtifact = useCallback(
+    (artifactId: string) => {
+      const item = chatState(tabId)?.items.find((i): i is ItemOf<'artifact'> => i.kind === 'artifact' && i.id === artifactId)
+      // The tab reads the artifact's file; one Orbital couldn't save has only the dock.
+      if (!item?.source.file) return setBesideId(artifactId)
+      fireAndForget(openArtifactTab(tabId, item, item.source.file))
+    },
+    [tabId]
+  )
   const beside = useChat(tabId, (s) =>
     besideId ? s?.items.find((i): i is ItemOf<'artifact'> => i.kind === 'artifact' && i.id === besideId) : undefined
   )
@@ -300,7 +330,7 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
             tabId={tabId}
             active={active}
             forcedOpen={forcedOpen}
-            onOpenBeside={setBesideId}
+            onOpenArtifact={openArtifact}
             empty={empty}
           />
           {contextMenu.menu}

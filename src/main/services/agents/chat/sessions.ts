@@ -5,11 +5,14 @@
  * IPC handlers goes through here (tab creation and close, boot, the view
  * toggle, file-reference checks).
  */
+import { utimesSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { app, shell } from 'electron'
 import { IPC } from '@shared/contract'
-import type { AgentView, ChatPathTarget, ChatViewSwitch, TurnItem } from '@shared/chat'
+import type { AgentView, ArtifactSource, ChatPathTarget, ChatViewSwitch, TurnItem } from '@shared/chat'
+import { wizardToolsFor } from '../../../wizard-tabs'
+import { readArtifactFile } from './artifacts'
 import type { TabConfig, Tab, Worktree } from '@shared/types'
 import { runtime, tables } from '../../../runtime'
 import { activateFileTab, fileTabPath, findFileTab } from '../../../file-tabs'
@@ -177,6 +180,7 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
     mcpServer = mcp.attach(tabId, worktree.path, {
       onArtifact: (item) => sessions.get(tabId)?.addItem(item),
       onOpenFile: (path) => openEditorTab(tabId, path),
+      wizards: wizardToolsFor(tabId),
       delegation: delegationToolsFor(tab)
     })
     release = () => mcp.detach(tabId)
@@ -233,6 +237,28 @@ function openEditorTab(tabId: string, absPath: string): void {
     createTabInWorktree(worktree.id, tab.paneId, 'file', { filePath })
     runtime.broadcastState()
   })
+}
+
+/**
+ * What an `artifact` tab shows: its file, read now. The path comes from the
+ * tab's own row, never from the renderer. A copy Orbital saved of an inline
+ * artifact is touched on each read, so the 30-day sweep of those copies
+ * (prunePersistedArtifacts) spares one that a tab is still showing.
+ */
+export function artifactTabContent(tabId: string): ArtifactSource {
+  const tab = tables.tabs.get(tabId)
+  const file = tab?.type === 'artifact' ? tab.config.artifact?.file : undefined
+  if (!file || !isAbsolute(file)) throw new Error('This tab has no artifact to show.')
+  const read = readArtifactFile(file)
+  if (!read.ok) throw new Error(read.error.startsWith('File not found') ? 'The artifact file is gone.' : read.error)
+  const rel = relative(chatArtifactsDir(), file)
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
+    try {
+      const at = new Date()
+      utimesSync(file, at, at)
+    } catch {}
+  }
+  return read.value
 }
 
 /* ---- tab lifecycle -------------------------------------------------------- */

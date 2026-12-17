@@ -99,7 +99,7 @@ afterEach(() => {
 
 /** The transcript of `tabId`, as the conversation draws it. */
 function transcript(tabId: string, items: TurnItem[]): void {
-  const ctx = { tabId, canPublish: false, onOpenBeside: () => {} }
+  const ctx = { tabId, canPublish: false, onOpenArtifact: () => {} }
   render(<div>{buildBlocks(items).map((b) => renderBlock(b, ctx, true))}</div>)
 }
 

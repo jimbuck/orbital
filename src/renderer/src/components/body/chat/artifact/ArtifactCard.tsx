@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { PanelRight } from 'lucide-react'
+import { AppWindow } from 'lucide-react'
 import { ChatMarkdown } from '../ChatMarkdown'
 import { ArtifactFrame } from './ArtifactFrame'
 import {
@@ -28,21 +28,21 @@ export const CARD_EXPANDED_MAX_HEIGHT = 2400
  * 32px strip. An HTML artifact is drawn at its own height (the frame reports
  * it) up to {@link CARD_MAX_HEIGHT}; past that it is clipped under a fade, and
  * while clipped it does not scroll, so wheeling down the conversation is never
- * caught by an artifact on the way past. "Show all" and "Open beside" are the
+ * caught by an artifact on the way past. "Show all" and "Open in tab" are the
  * two ways to the rest.
  */
 export function ArtifactCard({
   tabId,
   item,
   canPublish,
-  onOpenBeside
+  onOpenArtifact
 }: {
   tabId: string
   item: ArtifactItem
   /** The session can publish to claude.ai (ChatCapabilities.publish). */
   canPublish: boolean
-  /** Dock this artifact in the side pane. */
-  onOpenBeside(id: string): void
+  /** Show this artifact in a tab of its own. */
+  onOpenArtifact(id: string): void
 }): JSX.Element {
   const kind = artifactKind(item)
   const place = useTabPlace(tabId)
@@ -78,8 +78,8 @@ export function ArtifactCard({
           {canPublish && showable && !item.publishedUrl && <PublishAction state={publishState} onPublish={publish} />}
           <CopyAction item={item} />
           {showable && (
-            <IconAction label="Open beside" onClick={() => onOpenBeside(item.id)}>
-              <PanelRight size={13} strokeWidth={1.5} />
+            <IconAction label="Open in tab" onClick={() => onOpenArtifact(item.id)}>
+              <AppWindow size={13} strokeWidth={1.5} />
             </IconAction>
           )}
         </div>

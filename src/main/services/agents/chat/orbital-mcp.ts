@@ -23,27 +23,30 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { McpServer as McpServerLike } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { ChatMcpServer } from './driver'
 import { logger } from '../../logger'
-import {
-  buildArtifact,
-  prunePersistedArtifacts,
-  resolveInside,
-  type ArtifactItem
-} from './artifacts'
+import { buildArtifact, prunePersistedArtifacts, type ArtifactItem } from './artifacts'
 
 export { ARTIFACT_GUIDANCE, publishInstruction } from './artifacts'
 
 export interface ArtifactHandlers {
   onArtifact(item: ArtifactItem): void
-  /** `path` is absolute (resolved against the tab's cwd and checked to be inside it). */
+  /** `path` is absolute (resolved against the tab's cwd) and names an existing file, inside the cwd or not. */
   onOpenFile(path: string, line?: number): void
+  /** The wizard tools, already bound to this tab. Absent: they aren't offered. */
+  wizards?: WizardTools
   /** The delegation tools, already bound to this tab. Absent: they aren't offered. */
   delegation?: DelegationTools
+}
+
+/** What open_wizard and wizard_status do, for one tab (main/wizard-tabs). Each returns the reply text or throws. */
+export interface WizardTools {
+  open(args: Record<string, unknown> & { id?: string }): Promise<string>
+  status(args: { id?: string }): string | Promise<string>
 }
 
 /**
@@ -188,23 +191,23 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
       'open_file',
       {
         title: 'Open file',
-        description: 'Open a workspace file in front of the user. It opens at the top: Orbital cannot jump to a line yet.',
+        description:
+          'Open a file in front of the user, in a file tab: a workspace file or any other file on disk. It opens at the top: Orbital cannot jump to a line yet.',
         inputSchema: {
-          path: z.string().describe('Relative to the working directory, or absolute inside it.'),
+          path: z.string().describe('Relative to the working directory, or absolute (anywhere on disk).'),
           line: z.number().int().positive().optional().describe('Not used yet: the file opens at the top.')
         },
         annotations: { readOnlyHint: true, openWorldHint: false }
       },
       ({ path, line }) => {
-        const inside = resolveInside(entry.cwd, path)
-        if (!inside.ok) return text(inside.error, true)
+        const full = resolve(entry.cwd, path)
         let isFile = false
         try {
-          isFile = existsSync(inside.value) && statSync(inside.value).isFile()
+          isFile = existsSync(full) && statSync(full).isFile()
         } catch {}
         if (!isFile) return text(`Not found: ${path}`, true)
         try {
-          entry.handlers.onOpenFile(inside.value, line)
+          entry.handlers.onOpenFile(full, line)
         } catch (err) {
           logger.warn('orbital-mcp: onOpenFile threw', { tab: entry.tabId, error: String(err) })
           return text('Could not open the file.', true)
@@ -213,6 +216,8 @@ export async function createOrbitalMcp(opts: OrbitalMcpOptions = {}): Promise<Or
       }
     )
 
+    const wizardTools = entry.handlers.wizards
+    if (wizardTools) registerWizardTools(server, entry.tabId, wizardTools)
     const tools = entry.handlers.delegation
     if (tools) registerDelegationTools(server, entry.tabId, tools)
 
@@ -313,6 +318,62 @@ export function getOrbitalMcp(): Promise<OrbitalMcp> {
     throw err
   })
   return singleton
+}
+
+const WIZARD_FIELD = z.object({
+  name: z.string().describe('Variable name, e.g. STRIPE_SECRET_KEY: the .env key and GitHub secret/variable name.'),
+  label: z.string().describe('The prompt, e.g. "Paste the secret key".'),
+  help: z.string().optional(),
+  placeholder: z.string().optional(),
+  secret: z.boolean().optional().describe('Hidden entry. Orbital writes it where it goes and never stores it.'),
+  optional: z.boolean().optional(),
+  pattern: z.string().optional().describe('A regex the value must match, e.g. "^sk_test_".'),
+  env: z.boolean().optional().describe("Upsert it into the wizard's env file."),
+  githubSecret: z.boolean().optional().describe('Set it as a GitHub Actions secret (only what CI needs).'),
+  githubVariable: z.boolean().optional().describe('Set it as a GitHub Actions variable (non-secret).')
+})
+
+const WIZARD_STEP = z.object({
+  id: z.string().describe('Stable id, e.g. "stripe-keys". Progress is kept by it when the wizard is revised.'),
+  title: z.string(),
+  body: z.string().optional().describe('Markdown: exactly what to do, e.g. "Dashboard → Developers → API keys → Reveal test key".'),
+  links: z.array(z.object({ label: z.string(), url: z.string() })).optional().describe('Pages to open, before asking for what they show.'),
+  commands: z.array(z.object({ label: z.string().optional(), command: z.string() })).optional().describe('Commands the user runs, with a copy button.'),
+  checklist: z.array(z.string()).optional(),
+  fields: z.array(WIZARD_FIELD).optional().describe('Values to capture.'),
+  confirm: z.string().optional().describe('For an irreversible step: a statement the user must tick first.')
+})
+
+/** open_wizard and wizard_status. */
+function registerWizardTools(server: McpServerLike, tabId: string, tools: WizardTools): void {
+  server.registerTool(
+    'open_wizard',
+    {
+      title: 'Open a wizard',
+      description:
+        "Open a step-by-step wizard in a tab, for a procedure only the user can do: provisioning a service, setting up credentials or CI secrets, walking a third-party dashboard, a one-off migration. Don't use it for steps you can do yourself. One focused task per step, in dependency order; open each page before asking for the value it shows; mark secrets secret; set GitHub secrets only for what CI uses; add confirm to anything irreversible. Never invent UI paths you don't know. Orbital keeps the user's progress across restarts and writes captured values to the env file and GitHub when they complete a step. Pass id to reopen a wizard, or id with steps to revise it.",
+      inputSchema: {
+        id: z.string().optional().describe('An existing wizard to reopen, or to revise when steps are given.'),
+        title: z.string().optional().describe('Required for a new wizard.'),
+        summary: z.string().optional().describe('Markdown for the opening page: what this sets up and what the user will need.'),
+        envFile: z.string().optional().describe('Env file for env fields, relative to the worktree. Default ".env".'),
+        steps: z.array(WIZARD_STEP).optional().describe('Required for a new wizard.')
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    },
+    (args) => call(tabId, 'open_wizard', () => tools.open(args))
+  )
+  server.registerTool(
+    'wizard_status',
+    {
+      title: 'Wizard status',
+      description:
+        "Where a wizard stands: each step done, skipped or to do, the user's notes, captured non-secret values, which secrets were set, and any write that failed. With no id, lists this worktree's wizards.",
+      inputSchema: { id: z.string().optional() },
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    (args) => call(tabId, 'wizard_status', () => tools.status(args))
+  )
 }
 
 const HANDLE = z.string().describe('The agent\'s handle, e.g. "@3" (from delegate or list_agents).')

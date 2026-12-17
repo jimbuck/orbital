@@ -7,6 +7,7 @@ import { findNode, useFileTree } from '@renderer/lib/fileTree'
 import { imageMime } from '@renderer/lib/markdownAssets'
 import { cleanIpcError } from '@renderer/lib/ipcError'
 import { fireAndForget } from '@renderer/lib/bridge'
+import { openFile } from '@renderer/lib/openTab'
 import {
   ensureBuffer,
   getBuffer,
@@ -189,6 +190,11 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
     },
     [worktreeId, tab.paneId]
   )
+  // A relative link in the preview: the file it names, in a tab that stays.
+  const onPreviewFileLink = useCallback(
+    (target: string): void => fireAndForget(openFile(worktreeId, target, { preview: false })),
+    [worktreeId]
+  )
 
   const kind = previewKind(path)
   const isImage = !!imageMime(path)
@@ -277,7 +283,7 @@ export default function FileTab({ tab, active }: { tab: Tab; active: boolean }):
           </div>
         ) : mode === 'preview' && kind ? (
           // Preview renders the draft, so unsaved edits show up live.
-          <Preview kind={kind} source={file.draft} path={path} worktreeId={worktreeId} onLink={onPreviewLink} />
+          <Preview kind={kind} source={file.draft} path={path} worktreeId={worktreeId} onLink={onPreviewLink} onFileLink={onPreviewFileLink} />
         ) : mode === 'edit' ? (
           // Seeded from the draft when shown (switching modes remounts it), so
           // edits in Raw carry over. Only a real edit reports back: opening a

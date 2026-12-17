@@ -53,10 +53,12 @@ import type {
   GithubRepoNameCheck,
   GithubRepoSummary
 } from './github'
+import type { WizardStatePatch, WizardSummary, WizardView } from './wizard'
 import type {
   AgentSetupStatus,
   AgentView,
   ApiKeyStatus,
+  ArtifactSource,
   ChatAnswer,
   ChatEventEnvelope,
   ChatImage,
@@ -405,6 +407,30 @@ export const contract = {
   chatRewind: invoke<(tabId: string, itemId: string) => Promise<{ text: string; images?: ChatImage[] }>>(),
   /** Ask the session to publish an artifact to claude.ai through Claude Code's own tooling. */
   chatPublishArtifact: invoke<(tabId: string, artifactId: string) => Promise<void>>(),
+  /**
+   * What an `artifact` tab shows, read afresh from the file its config names
+   * (an .html, .htm, .md or .svg file, up to the artifact size limit). The tab
+   * id is all the renderer names: main reads the path from the tab's own row.
+   */
+  artifactTabContent: invoke<(tabId: string) => Promise<ArtifactSource>>(),
+
+  // wizards (shared/wizard.ts)
+  /** A Worktree's wizards, most recently touched first: how one whose tab was closed is found again. */
+  wizardList: invoke<(worktreeId: string) => Promise<WizardSummary[]>>(),
+  /** Show a wizard of the Worktree in its tab (brought forward if open, else a new one in `paneId`). */
+  wizardOpen: invoke<(worktreeId: string, paneId: string | null, wizardId: string) => Promise<void>>(),
+  wizardView: invoke<(wizardId: string) => Promise<WizardView>>(),
+  /** Progress that writes nothing: the step on screen, ticks, notes, drafts of plain fields. */
+  wizardPatch: invoke<(wizardId: string, patch: WizardStatePatch) => Promise<WizardView>>(),
+  /**
+   * Complete a step with what the human entered, making the writes its fields
+   * list (env file, GitHub secrets and variables). Secret values are written
+   * and dropped, never stored. Rejects with the reason a step can't complete.
+   */
+  wizardComplete: invoke<(wizardId: string, stepId: string, inputs: Record<string, string>) => Promise<WizardView>>(),
+  wizardSkip: invoke<(wizardId: string, stepId: string) => Promise<WizardView>>(),
+  /** Send the wizard's status (no secret values) to the chat tab whose agent opened it. */
+  wizardTellAgent: invoke<(wizardId: string) => Promise<void>>(),
   /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */
   agentSetupCheck: invoke<(agentId: string, refresh?: boolean) => Promise<AgentSetupStatus>>(),
   agentApiKeyStatus: invoke<(agentId: string) => Promise<ApiKeyStatus>>(),
@@ -657,7 +683,9 @@ export const contract = {
    */
   onOpenPalette: event<string>(),
   /** Ctrl/Cmd+Shift+T: reopen the active worktree's last closed chat. Handled in main for the same reason. */
-  onReopenClosedChat: event<void>()
+  onReopenClosedChat: event<void>(),
+  /** A wizard changed (its agent revised it, or another tab moved it on); the id. */
+  onWizardChanged: event<string>()
 } as const satisfies Record<string, Operation>
 
 /* ---- derived ------------------------------------------------------------- */
