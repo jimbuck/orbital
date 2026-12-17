@@ -2,6 +2,15 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.61.0](https://github.com/jimbuck/orbital/compare/v1.60.0...v1.61.0) (2026-12-17)
+
+
+### Features
+
+* **chat:** compact idle Claude chats before the 1-hour prompt cache expires ([0a03e53](https://github.com/jimbuck/orbital/commit/0a03e537d4aef21bb3c5eaa80d430dd9a3cd61dd))
+* **chat:** show and stop /loop schedules, mention folders and paths outside the project ([8d5ee83](https://github.com/jimbuck/orbital/commit/8d5ee833666c28a5ec1b09db7a2ecddcf7cc1d73))
+* open files anywhere, wizard tabs, and artifacts in full tabs ([64f84e7](https://github.com/jimbuck/orbital/commit/64f84e74852c0c7e4d231524f41a23535e4d39a0))
+
 # [1.60.0](https://github.com/jimbuck/orbital/compare/v1.59.0...v1.60.0) (2026-12-09)
 
 
