@@ -2,6 +2,19 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.64.0](https://github.com/jimbuck/orbital/compare/v1.63.1...v1.64.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **chat:** let a choose-any question be answered with nothing ticked ([be60682](https://github.com/jimbuck/orbital/commit/be6068287c163dbce3af89d10f42758c24fa8c48))
+* **rail:** delete a worktree in the background instead of holding the menu open ([cf7edc1](https://github.com/jimbuck/orbital/commit/cf7edc1f9eb5ab2f2731fd2fca905605c65b300d))
+
+
+### Features
+
+* **tabs:** name Claude tabs after what they were asked to do ([2251ce4](https://github.com/jimbuck/orbital/commit/2251ce4b102ee4021da75ec0e6740e97d1c9b942))
+
 ## [1.63.1](https://github.com/jimbuck/orbital/compare/v1.63.0...v1.63.1) (2026-12-18)
 
 
