@@ -21,7 +21,7 @@ import {
   streamingEvents
 } from './fixtures'
 import { __resetMarkdownCache } from './markdown'
-import { KEY_GRACE_MS } from './RequestCards'
+import { KEY_GRACE_MS, NONE_CHOSEN } from './RequestCards'
 import { ViewSwitchPrompt, useViewSwitch } from './viewSwitch'
 
 /**
@@ -403,8 +403,10 @@ describe('requests', () => {
     expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
     expect(within(card).queryByRole('radio', { name: /Chat tabs only/ })).toBeNull()
     expect(within(card).getByRole('button', { name: 'Question 1: Scope, answered' })).toBeTruthy()
+    // A choose-any question is answered once it is on screen: nothing ticked is a fine answer.
     const send = within(card).getByRole('button', { name: 'Send answers' }) as HTMLButtonElement
-    expect(send.disabled).toBe(true)
+    expect(send.disabled).toBe(false)
+    expect(within(card).getByRole('button', { name: 'Question 2: Checks, answered' })).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Unit tests' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lint' }))
     fireEvent.change(screen.getByLabelText('Your own answer to: Which checks should run before I finish?'), {
@@ -418,6 +420,23 @@ describe('requests', () => {
       answers: {
         'Which tabs should report status from the driver?': 'Chat tabs only',
         'Which checks should run before I finish?': 'Unit tests, Lint, A build'
+      }
+    })
+  })
+
+  it('sends a choose-any question with nothing ticked, but not before it has been shown', async () => {
+    await mount({ requests: [questionRequest] })
+    const card = screen.getByRole('region', { name: 'The agent has 2 questions' })
+    // Not yet reached, so not yet answered.
+    expect((within(card).getByRole('button', { name: 'Question 2: Checks' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /Chat tabs only/ }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Next' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Send answers' }))
+    expect(chatRespond).toHaveBeenCalledWith(TAB, 'req-q', {
+      kind: 'question',
+      answers: {
+        'Which tabs should report status from the driver?': 'Chat tabs only',
+        'Which checks should run before I finish?': NONE_CHOSEN
       }
     })
   })
@@ -472,8 +491,6 @@ describe('requests', () => {
     await new Promise((r) => setTimeout(r, KEY_GRACE_MS + 60))
     fireEvent.keyDown(card, { key: '2' })
     expect(within(card).getByText('Which checks should run before I finish?')).toBeTruthy()
-    fireEvent.keyDown(card, { key: 'Enter' })
-    expect(chatRespond).not.toHaveBeenCalled()
     fireEvent.keyDown(card, { key: '1' })
     fireEvent.keyDown(card, { key: '3' })
     expect((screen.getByRole('checkbox', { name: 'Unit tests' }) as HTMLInputElement).checked).toBe(true)

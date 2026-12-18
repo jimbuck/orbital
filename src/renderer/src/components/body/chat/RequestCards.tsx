@@ -215,9 +215,19 @@ interface QuestionState {
   otherOn: boolean
 }
 
-function answerFor(q: QuestionRequest['questions'][number], s: QuestionState): string {
+/** What a choose-any question sends when the user picked nothing: an empty pick is an answer, not a missing one. */
+export const NONE_CHOSEN = '(none selected)'
+
+/**
+ * A step's answer, or '' while it still needs one. A choose-any question is
+ * answered as soon as the user has been shown it, with nothing ticked or not.
+ */
+function answerFor(q: QuestionRequest['questions'][number], s: QuestionState, seen: boolean): string {
   const other = s.otherOn ? s.other.trim() : ''
-  if (q.multiSelect) return [...s.chosen, ...(other ? [other] : [])].join(', ')
+  if (q.multiSelect) {
+    const picked = [...s.chosen, ...(other ? [other] : [])].join(', ')
+    return picked || (seen ? NONE_CHOSEN : '')
+  }
   return other || s.chosen[0] || ''
 }
 
@@ -262,9 +272,13 @@ export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<Qu
   const wizard = total > 1
   const [state, setState] = useState<QuestionState[]>(() => req.questions.map(() => ({ chosen: [], other: '', otherOn: false })))
   const [step, setStep] = useState(0)
+  const [seen, setSeen] = useState<ReadonlySet<number>>(() => new Set([0]))
+  useEffect(() => {
+    setSeen((all) => (all.has(step) ? all : new Set(all).add(step)))
+  }, [step])
   const patch = (i: number, next: Partial<QuestionState>): void =>
     setState((all) => all.map((s, k) => (k === i ? { ...s, ...next } : s)))
-  const answers = req.questions.map((q, i) => answerFor(q, state[i]))
+  const answers = req.questions.map((q, i) => answerFor(q, state[i], seen.has(i) || i === step))
   const firstOpen = answers.findIndex((a) => a === '')
   const complete = firstOpen === -1
   const last = step === total - 1
@@ -426,7 +440,7 @@ export function QuestionCard({ req, count, busy, error, onAnswer }: CardProps<Qu
             <span className="mr-2 rounded-chip bg-soft px-1.5 py-[1px] text-[10.5px] font-semibold text-text-3">{q.header}</span>
           )}
           <span className="allow-select">{q.question}</span>
-          {q.multiSelect && <span className="ml-2 text-[11px] text-faint">Choose any</span>}
+          {q.multiSelect && <span className="ml-2 text-[11px] text-faint">Choose any, or none</span>}
         </legend>
         <div className="flex flex-col gap-1">
           {q.options.map((o, k) => {
