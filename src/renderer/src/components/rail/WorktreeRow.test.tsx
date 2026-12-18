@@ -143,3 +143,35 @@ describe('worktree context menu — sync env files', () => {
     expect(bridge.syncWorktreeEnv).not.toHaveBeenCalled()
   })
 })
+
+describe('worktree context menu — delete in the background', () => {
+  const confirmDelete = (): void => {
+    openMenu()
+    fireEvent.click(screen.getByText('Delete worktree'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  }
+
+  it('closes the menu at once and shows the delete on the row, so the app stays usable', () => {
+    bridge.removeWorktree.mockReturnValueOnce(new Promise(() => {}))
+    confirmDelete()
+    expect(bridge.removeWorktree).toHaveBeenCalledWith(worktree.id, { removeWorktree: true, force: false })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByText('Delete worktree')).toBeNull()
+    expect(screen.getByText('deleting…')).toBeTruthy()
+    // No second menu on a worktree that is on its way out.
+    fireEvent.contextMenu(screen.getByRole('button', { name: /feature/ }))
+    expect(screen.queryByText('Rename')).toBeNull()
+  })
+
+  it('brings the menu back with the force step when git refuses', async () => {
+    bridge.removeWorktree.mockRejectedValueOnce(new Error('The worktree has uncommitted changes.'))
+    confirmDelete()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('deleting…')).toBeNull()
+    expect(screen.getByText('The worktree has uncommitted changes.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Force remove' }))
+    expect(bridge.removeWorktree).toHaveBeenLastCalledWith(worktree.id, { removeWorktree: true, force: true })
+  })
+})

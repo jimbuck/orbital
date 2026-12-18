@@ -47,8 +47,8 @@ export default function WorktreeRow({ worktree }: { worktree: Worktree }): JSX.E
   }, [renaming])
 
   const closeMenu = (): void => {
-    // Keep the menu up while a remove runs, so its result (or the force step) lands somewhere.
-    if (removing || sync.kind === 'busy') return
+    // Keep the menu up while a sync runs, so its result lands somewhere.
+    if (sync.kind === 'busy') return
     setMenu(null)
     setDel('none')
     setSync({ kind: 'none' })
@@ -58,6 +58,8 @@ export default function WorktreeRow({ worktree }: { worktree: Worktree }): JSX.E
   const openMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
     e.stopPropagation()
+    // Nothing on the menu applies to a worktree that is on its way out.
+    if (removing) return
     setDel('none')
     setSync({ kind: 'none' })
     setError(null)
@@ -109,20 +111,28 @@ export default function WorktreeRow({ worktree }: { worktree: Worktree }): JSX.E
     closeMenu()
   }
 
+  /**
+   * Runs in the background: the menu closes at once and the row itself shows
+   * "deleting…" / "closing…", so the rest of the app stays usable while git
+   * works. Only a refusal brings the menu back, at the same spot, with the
+   * error and the force step.
+   */
   const remove = async (removeWorktree: boolean, force = false): Promise<void> => {
     if (removing) return
+    const at = menu
     setRemoving(removeWorktree ? 'deleting' : 'closing')
+    setMenu(null)
+    setDel('none')
+    setError(null)
     try {
       await window.orbital.removeWorktree(worktree.id, { removeWorktree, force })
       setRemoving(null)
-      setMenu(null)
-      setDel('none')
-      setError(null)
     } catch (e) {
       // git refuses a dirty worktree without --force; offer a force step.
       setRemoving(null)
       setError(e instanceof Error ? e.message : 'Failed to remove the Worktree.')
-      setDel('force')
+      setDel(removeWorktree ? 'force' : 'none')
+      if (at) setMenu(at)
     }
   }
 
@@ -206,12 +216,9 @@ export default function WorktreeRow({ worktree }: { worktree: Worktree }): JSX.E
 
       {menu && (
         <ContextMenu pos={menu} width={200} onClose={closeMenu}>
-          {/* The Close path runs without a confirm step, so it gets its own busy line. */}
-          {del === 'none' && removing && (
-            <div className="flex items-center gap-2 px-2 py-2 text-[11.5px] font-semibold text-text-3">
-              <Spinner className="text-[10px] text-working" />
-              Closing worktree…
-            </div>
+          {/* A Close that failed: the error above the usual items. */}
+          {del === 'none' && sync.kind === 'none' && error && (
+            <div className="px-2 py-2 text-[11.5px] text-red-2">{error}</div>
           )}
 
           {del === 'none' && !removing && (sync.kind === 'confirm' || sync.kind === 'busy') && (
