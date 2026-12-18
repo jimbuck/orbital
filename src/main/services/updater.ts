@@ -11,8 +11,10 @@ const CHECK_INTERVAL = 4 * 60 * 60 * 1000
 
 /**
  * Auto-update over GitHub releases (electron-updater). Updates download in the
- * background; nothing is installed until the user clicks "Update" (or quits —
- * autoInstallOnAppQuit applies a downloaded update on exit).
+ * background; nothing is installed until the user clicks "Update". Closing a
+ * window never installs: the installer would close every other workspace's
+ * window with it, and the user may be closing them one at a time on purpose.
+ * The download stays cached, so the next launch offers it again at once.
  *
  * Every workspace runs as its own instance, and the installer can't replace
  * files a running instance holds, so "Update" first finds the other open
@@ -37,7 +39,8 @@ class UpdaterService {
     }
 
     autoUpdater.autoDownload = true
-    autoUpdater.autoInstallOnAppQuit = true
+    // Only the Update button installs (see the class comment).
+    autoUpdater.autoInstallOnAppQuit = false
 
     autoUpdater.on('checking-for-update', () => this.setStatus({ phase: 'checking' }))
     autoUpdater.on('update-available', (info) =>
@@ -143,7 +146,6 @@ class UpdaterService {
    * second copy launched from this exit would race it.
    */
   quitForPeerUpdate(): void {
-    if (app.isPackaged) autoUpdater.autoInstallOnAppQuit = false
     // Let the control channel write its reply before the pipe goes down.
     setTimeout(() => app.quit(), 100)
   }
