@@ -122,3 +122,36 @@ export async function rewindChat(tabId: string, itemId: string): Promise<{ text:
   })
   return { text: taken?.text ?? '', ...(taken?.images?.length ? { images: taken.images } : {}) }
 }
+
+/**
+ * A copy of the conversation in `tabId`, as it stands, for a wizard's own
+ * chat: a new session holding everything through its last finished reply (a
+ * reply still streaming is left out), the original left as it was. Resolves
+ * with the new session id, or null when there is nothing to carry over (a tab
+ * that is gone, isn't Claude, or never got a reply).
+ */
+export async function forkConversation(tabId: string): Promise<string | null> {
+  let t: Transcript
+  try {
+    t = await transcriptOf(tabId)
+  } catch {
+    return null
+  }
+  const items = chatSession(tabId).items()
+  let upTo: string | undefined
+  for (let i = items.length - 1; i >= 0 && !upTo; i--) {
+    const item = items[i]
+    if (item.kind === 'assistant' && item.final) upTo = forkPoint(t.lines, item)
+  }
+  // A terminal-view tab has no chat items: its last assistant entry instead.
+  if (!upTo) {
+    for (let i = t.lines.length - 1; i >= 0 && !upTo; i--) {
+      const o = t.lines[i].obj
+      if (o?.type === 'assistant' && typeof o.uuid === 'string') upTo = o.uuid
+    }
+  }
+  if (!upTo) return null
+  const id = await writeFork(t, upTo)
+  logger.info('chat: conversation copied', { from: tabId, session: id })
+  return id
+}

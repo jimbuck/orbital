@@ -1,3 +1,4 @@
+import { paneTabs } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { openFile, openTab } from '@renderer/lib/openTab'
@@ -25,7 +26,7 @@ export interface TabPlace {
 export function locateTab(tabId: string): TabPlace | null {
   for (const worktree of useStore.getState().worktrees) {
     for (const pane of worktree.panes) {
-      if (pane.tabs.some((t) => t.id === tabId)) return { worktreeId: worktree.id, paneId: pane.id, root: worktree.path }
+      if (paneTabs(pane).some((t) => t.id === tabId)) return { worktreeId: worktree.id, paneId: pane.id, root: worktree.path }
     }
   }
   return null

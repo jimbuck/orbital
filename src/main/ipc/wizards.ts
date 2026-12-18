@@ -4,6 +4,7 @@ import { runtime, tables } from '../runtime'
 import { wizards } from '../services/wizards'
 import { chatSession } from '../services/agents/chat/sessions'
 import { showWizardTab } from '../wizard-tabs'
+import { openWizardEmbed, wizardTerminalText } from '../wizard-assist'
 import { handle } from './handle'
 
 /** Wizard tabs (shared/wizard.ts). The renderer names a wizard by id; main owns everything it writes. */
@@ -33,6 +34,23 @@ export function register(): void {
     wizards().complete(String(id), String(stepId), inputs && typeof inputs === 'object' ? inputs : {})
   )
   handle(IPC.wizardSkip, (_e, id, stepId) => wizards().skip(String(id), String(stepId)))
+  handle(IPC.wizardEmbed, (_e, wizardTabId, role) => {
+    if (role !== 'chat' && role !== 'terminal') throw new Error(`Unknown wizard panel: ${String(role)}`)
+    return openWizardEmbed(String(wizardTabId), role)
+  })
+  handle(IPC.wizardRunCommand, async (_e, wizardTabId, command) => {
+    const text = String(command ?? '').replace(/[\r\n]+$/, '')
+    if (!text.trim()) throw new Error('There is no command to run.')
+    const terminalId = await openWizardEmbed(String(wizardTabId), 'terminal')
+    // Each line as typed: PowerShell and bash both take \r as Enter.
+    runtime.terminals.sendInput(terminalId, `${text.replace(/\r?\n/g, '\r')}\r`)
+    return terminalId
+  })
+  handle(IPC.wizardTerminalText, (_e, wizardTabId, lines) => {
+    const host = tables.tabs.get(String(wizardTabId))
+    if (host?.type !== 'wizard' || !host.config.wizardId) return null
+    return wizardTerminalText(host.worktreeId, host.config.wizardId, typeof lines === 'number' ? lines : undefined)
+  })
   handle(IPC.wizardTellAgent, async (_e, id) => {
     const w = wizards().get(String(id))
     if (!w) throw new Error('That wizard no longer exists.')

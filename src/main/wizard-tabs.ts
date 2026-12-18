@@ -1,6 +1,7 @@
 import type { WizardDefinition } from '@shared/wizard'
 import { runtime, tables } from './runtime'
 import { wizards } from './services/wizards'
+import { editWizardStep, wizardTerminalText } from './wizard-assist'
 
 /**
  * Wizard tabs: the agent's `open_wizard` and `wizard_status` tools, bound to
@@ -37,6 +38,10 @@ export interface OpenWizardArgs extends Partial<WizardDefinition> {
 export interface WizardTools {
   open(args: OpenWizardArgs): Promise<string>
   status(args: { id?: string }): string
+  /** A wizard's own chat only: read the wizard's terminal. */
+  terminal?(args: { lines?: number }): string
+  /** A wizard's own chat only: change one of the wizard's steps. */
+  editStep?(args: Record<string, unknown> & { stepId: string }): string
 }
 
 export function wizardToolsFor(chatTabId: string): WizardTools {
@@ -51,7 +56,25 @@ export function wizardToolsFor(chatTabId: string): WizardTools {
     return w
   }
 
+  // A wizard's own chat also reads its terminal and edits its steps.
+  const embed = tables.tabs.get(chatTabId)?.config.embed
+  const own = embed?.role === 'chat' ? embed.wizardId : undefined
+
   return {
+    ...(own
+      ? {
+          terminal({ lines }: { lines?: number }): string {
+            const { worktreeId } = place()
+            const text = wizardTerminalText(worktreeId, own, lines)
+            if (text === null) return "The wizard's terminal isn't open. The user opens it from the wizard tab."
+            return text.trim() ? text : 'The terminal is empty.'
+          },
+          editStep({ stepId, ...patch }: Record<string, unknown> & { stepId: string }): string {
+            const w = editWizardStep(own, String(stepId), patch)
+            return `Updated step ${stepId} of "${w.definition.title}". The user sees the change now.`
+          }
+        }
+      : {}),
     async open(args) {
       const { worktreeId, paneId } = place()
       const { id, ...definition } = args

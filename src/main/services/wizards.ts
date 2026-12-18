@@ -181,6 +181,8 @@ export interface WizardService {
   /** Swap in a revised definition; progress on steps that kept their id is kept. */
   revise(id: string, def: WizardDefinition): Result<Wizard>
   get(id: string): Wizard | null
+  /** Remember (or forget, with undefined) the session of the wizard's own chat. */
+  setAssistSession(id: string, sessionId: string | undefined): void
   /** Every wizard of a Worktree, newest first. */
   list(worktreeId: string): Wizard[]
   view(id: string): Promise<WizardView>
@@ -391,6 +393,12 @@ export function createWizardService(deps: WizardDeps): WizardService {
     },
 
     get: load,
+    setAssistSession(id, sessionId) {
+      const w = load(id)
+      if (!w || w.assistSessionId === sessionId) return
+      const { assistSessionId: _old, ...rest } = w
+      save(sessionId ? { ...rest, assistSessionId: sessionId } : rest)
+    },
 
     // Behind any completion in flight, so a view never shows one half done.
     view: (id) => serial(id, () => viewNow(id)),

@@ -14,6 +14,7 @@ import { completePath } from '../services/path-complete'
 import { saveChatAttachment } from '../services/pasted-images'
 import { tables } from '../runtime'
 import { handle } from './handle'
+import { wizardChatContext } from '../wizard-assist'
 
 /** Matches the composer's `@` menu offers. */
 const MENTION_LIMIT = 12
@@ -25,7 +26,12 @@ const MENTION_LIMIT = 12
  */
 export function register(): void {
   handle(IPC.chatSnapshot, (_e, tabId) => chatSession(tabId).snapshot())
-  handle(IPC.chatSend, (_e, tabId, input) => chatSession(tabId).send(input))
+  handle(IPC.chatSend, (_e, tabId, input) => {
+    // In a wizard's own chat, where the wizard stands goes ahead of what the human typed.
+    const tab = tables.tabs.get(tabId)
+    const context = tab && input && !input.origin ? wizardChatContext(tab) : null
+    return chatSession(tabId).send(context ? { ...input, preamble: [...(input.preamble ?? []), { origin: 'wizard-context', text: context }] } : input)
+  })
   handle(IPC.listResumableSessions, (_e, worktreeId) => listResumableSessions(worktreeId))
   handle(IPC.resumeSession, (_e, worktreeId, key, paneId) => resumeSession(worktreeId, key, paneId ?? null))
   handle(IPC.forgetClosedChat, (_e, worktreeId, key) => forgetClosedChat(worktreeId, key))

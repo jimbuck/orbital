@@ -389,7 +389,11 @@ export interface ChatSnapshot {
  * agent traffic as its own item, and auto-report tell a turn the human typed
  * from one its parent asked for.
  */
-export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update' | 'idle-compact' | 'loop' | 'loop-control'
+/**
+ * Who a user message came from. 'wizard-context' is where a wizard stands,
+ * which Orbital sends ahead of each message typed in the wizard's own chat.
+ */
+export type ChatOrigin = 'human' | 'delegation-brief' | 'steer' | 'agent-update' | 'idle-compact' | 'loop' | 'loop-control' | 'wizard-context'
 
 /**
  * Where a file reference in a reply points: a file in one of Orbital's

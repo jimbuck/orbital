@@ -442,6 +442,16 @@ export const contract = {
   wizardSkip: invoke<(wizardId: string, stepId: string) => Promise<WizardView>>(),
   /** Send the wizard's status (no secret values) to the chat tab whose agent opened it. */
   wizardTellAgent: invoke<(wizardId: string) => Promise<void>>(),
+  /**
+   * The wizard tab's own chat or terminal (TabConfig.embed), made on first use:
+   * resolves with its tab id. A new chat is a copy of the conversation that
+   * opened the wizard.
+   */
+  wizardEmbed: invoke<(wizardTabId: string, role: 'chat' | 'terminal') => Promise<string>>(),
+  /** Run a command in the wizard's terminal (made if need be); resolves with the terminal's tab id. */
+  wizardRunCommand: invoke<(wizardTabId: string, command: string) => Promise<string>>(),
+  /** The wizard terminal's last lines as plain text, or null when it has none. */
+  wizardTerminalText: invoke<(wizardTabId: string, lines?: number) => Promise<string | null>>(),
   /** Run (or return the cached) chat setup check for a profile; `refresh` re-runs it. */
   agentSetupCheck: invoke<(agentId: string, refresh?: boolean) => Promise<AgentSetupStatus>>(),
   agentApiKeyStatus: invoke<(agentId: string) => Promise<ApiKeyStatus>>(),

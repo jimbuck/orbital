@@ -188,6 +188,9 @@ interface TerminalEntry {
  *  - 'restart' -> { tabId: string }: Enter was pressed in an exited terminal
  */
 export class TerminalManager extends EventEmitter {
+  /** Input for a terminal whose PTY hasn't spawned yet. */
+  private readonly earlyInput = new Map<string, string>()
+
   constructor(private readonly processes: ProcessOps = systemProcessOps) {
     super()
   }
@@ -218,7 +221,7 @@ export class TerminalManager extends EventEmitter {
     // report a size again that has not changed.
     const prev = this.terminals.get(tabId)
     const prevSize = prev && !prev.proc && prev.mirror && prev.cols > 0 ? { cols: prev.cols, rows: prev.rows } : undefined
-    if (prev) this.kill(tabId)
+    if (prev) this.replace(tabId)
     const size = this.firstSize.get(tabId) ?? prevSize
     if (size) {
       this.firstSize.delete(tabId)
@@ -257,7 +260,7 @@ export class TerminalManager extends EventEmitter {
     this.firstSize.delete(opts.tabId)
     // A tabId maps to at most one live PTY; replace an existing one.
     if (this.terminals.has(opts.tabId)) {
-      this.kill(opts.tabId)
+      this.replace(opts.tabId)
     }
 
     // An agent tab supplies an explicit command; a plain terminal runs a shell.
@@ -287,6 +290,12 @@ export class TerminalManager extends EventEmitter {
     }
     this.terminals.set(opts.tabId, entry)
     const startedAt = Date.now()
+    // Input sent before the PTY existed (see sendInput) goes in now.
+    const early = this.earlyInput.get(opts.tabId)
+    if (early !== undefined) {
+      this.earlyInput.delete(opts.tabId)
+      proc.write(early)
+    }
 
     proc.onData((data) => {
       // Ignore trailing output from a PTY that has already been replaced.
@@ -398,6 +407,21 @@ export class TerminalManager extends EventEmitter {
    * exited terminal, Enter asks for a new shell ('restart'); anything else
    * has nowhere to go.
    */
+  /**
+   * Type `data` into the terminal: now if its PTY runs, else as soon as it
+   * spawns (a terminal just made waits for its view's size first). A shell
+   * that has exited is started again first.
+   */
+  sendInput(tabId: string, data: string): void {
+    const entry = this.terminals.get(tabId)
+    if (entry?.proc) return entry.proc.write(data)
+    this.earlyInput.set(tabId, (this.earlyInput.get(tabId) ?? '') + data)
+    if (entry?.exited) {
+      entry.exited = false
+      this.emit('restart', { tabId })
+    }
+  }
+
   write(tabId: string, data: string): void {
     const entry = this.terminals.get(tabId)
     if (entry?.proc) entry.proc.write(data)
@@ -474,9 +498,33 @@ export class TerminalManager extends EventEmitter {
     })
   }
 
+  /**
+   * The last `maxLines` lines of the terminal as plain text (scrollback
+   * included, colours dropped, trailing blank lines trimmed); '' for a
+   * terminal with no screen. What its PTY sent last may not be parsed yet.
+   */
+  text(tabId: string, maxLines: number): string {
+    this.flush()
+    const entry = this.terminals.get(tabId)
+    const buf = entry?.mirror?.screen.buffer.active
+    if (!buf) return entry?.notice ?? ''
+    const lines: string[] = []
+    for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? '')
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+    return lines.slice(-Math.max(1, maxLines)).join('\n')
+  }
+
+  /** Kill the terminal for `tabId` to start another under the same id: input waiting for that one is kept. */
+  private replace(tabId: string): void {
+    const early = this.earlyInput.get(tabId)
+    this.kill(tabId)
+    if (early !== undefined) this.earlyInput.set(tabId, early)
+  }
+
   /** Kill and drop the terminal for `tabId`, including any pending deferred spawn. */
   kill(tabId: string): void {
     this.clearDeferred(tabId)
+    this.earlyInput.delete(tabId)
     this.firstSize.delete(tabId)
     // Output still queued for a PTY being replaced under this id would land
     // on its successor with a seq from the wrong lifetime.

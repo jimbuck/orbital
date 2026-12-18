@@ -2,7 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Tab } from '@shared/types'
 import type { WizardDefinition, WizardState, WizardStatePatch, WizardView, WizardWrite } from '@shared/wizard'
+import { useStore } from '@renderer/store'
 import WizardTab from './WizardTab'
+
+// The wizard's chat and terminal are their own components; here they only have to be shown the right tab.
+vi.mock('../chat/ChatView', () => ({
+  default: ({ tab }: { tab: Tab }) => <div data-testid="chat-view" data-tab={tab.id} />
+}))
+vi.mock('../TerminalTab', () => ({
+  default: ({ tab }: { tab: Tab }) => <div data-testid="terminal-view" data-tab={tab.id} />
+}))
+const addToComposer = vi.fn()
+vi.mock('../chat/Composer', () => ({ addToComposer: (...args: unknown[]) => addToComposer(...args) }))
 
 // The markdown renderer is the chat's business; here it only has to be handed the right text.
 vi.mock('../chat/ChatMarkdown', () => ({
@@ -603,5 +614,106 @@ describe('WizardTab', () => {
     fireEvent.click(button('Try again'))
     await settle()
     expect(heading('Set up Stripe')).toBeTruthy()
+  })
+
+  describe('its chat and terminal', () => {
+    const embedded = (id: string, role: 'chat' | 'terminal'): Tab => ({
+      id,
+      worktreeId: 'w1',
+      paneId: 'pane1',
+      type: role === 'chat' ? 'agent' : 'terminal',
+      status: 'idle',
+      position: 1,
+      config: { embed: { wizardId: 'wiz-1', role } }
+    })
+    /** Main made the panel's tab: the next state broadcast lists it under the pane. */
+    const madeTabs = (...tabs: Tab[]): void => {
+      act(() => {
+        useStore.setState({
+          worktrees: [{ id: 'w1', panes: [{ id: 'pane1', worktreeId: 'w1', activeTabId: 'T1', tabs: [wizardTab], embedded: tabs }] }]
+        } as never)
+      })
+    }
+
+    beforeEach(() => {
+      const kept = new Map<string, string>()
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => kept.get(k) ?? null,
+        setItem: (k: string, v: string) => void kept.set(k, String(v)),
+        removeItem: (k: string) => void kept.delete(k),
+        clear: () => kept.clear()
+      })
+      addToComposer.mockClear()
+      useStore.setState({ worktrees: [] } as never)
+    })
+
+    function installPanels(state: Partial<WizardState> = {}): void {
+      install(state)
+      main.bridge.wizardEmbed = vi.fn(async (_tab: string, role: string) => (role === 'chat' ? 'chatT' : 'termT'))
+      main.bridge.wizardRunCommand = vi.fn(async () => 'termT')
+      main.bridge.wizardTerminalText = vi.fn(async () => 'PS> stripe --version\nstripe : The term is not recognized')
+    }
+
+    it('opens the chat beside the steps, and remembers it is open', async () => {
+      installPanels({ current: 0 })
+      await mount()
+      expect(screen.queryByRole('complementary', { name: 'Wizard chat' })).toBeNull()
+      fireEvent.click(button('Chat'))
+      await settle()
+      expect(main.bridge.wizardEmbed).toHaveBeenCalledWith('T1', 'chat')
+      expect(screen.getByRole('complementary', { name: 'Wizard chat' }).textContent).toContain("Starting the wizard's chat")
+      madeTabs(embedded('chatT', 'chat'))
+      expect(screen.getByTestId('chat-view').dataset.tab).toBe('chatT')
+      expect(JSON.parse(localStorage.getItem('orbital.wizardPanels.wiz-1') ?? '{}')).toMatchObject({ chat: true })
+
+      // Hidden again, it stays made: showing it doesn't ask main for another.
+      fireEvent.click(button('Hide the chat'))
+      expect(screen.queryByRole('complementary', { name: 'Wizard chat' })).toBeNull()
+      fireEvent.click(button('Chat'))
+      await settle()
+      expect(main.bridge.wizardEmbed).toHaveBeenCalledTimes(1)
+    })
+
+    it('puts the step in the chat when the human is stuck', async () => {
+      installPanels({ current: 0 })
+      await mount()
+      fireEvent.click(button('Stuck?'))
+      await settle()
+      expect(addToComposer).toHaveBeenCalledWith('chatT', 'I\'m stuck on step 1, "Open the dashboard". ')
+    })
+
+    it("runs a step's command in the terminal, and sends what it printed to the chat", async () => {
+      installPanels({ current: 0 })
+      await mount()
+      fireEvent.click(button('Run in the terminal: Check the CLI'))
+      await settle()
+      expect(main.bridge.wizardRunCommand).toHaveBeenCalledWith('T1', 'stripe --version')
+      expect(screen.getByText('Starting the terminal')).toBeTruthy()
+      madeTabs(embedded('termT', 'terminal'))
+      expect(screen.getByTestId('terminal-view').dataset.tab).toBe('termT')
+
+      fireEvent.click(button('Send output to chat'))
+      await settle()
+      expect(main.bridge.wizardTerminalText).toHaveBeenCalledWith('T1', 60)
+      expect(addToComposer).toHaveBeenCalledWith('chatT', expect.stringContaining('stripe : The term is not recognized'))
+    })
+
+    it('brings back the panels that were open last time', async () => {
+      installPanels({ current: 0 })
+      localStorage.setItem('orbital.wizardPanels.wiz-1', JSON.stringify({ chat: true, terminal: true, height: 300 }))
+      await mount()
+      expect(main.bridge.wizardEmbed).toHaveBeenCalledWith('T1', 'chat')
+      expect(main.bridge.wizardEmbed).toHaveBeenCalledWith('T1', 'terminal')
+    })
+
+    it('remembers how wide the chat was dragged', async () => {
+      installPanels({ current: 0 })
+      localStorage.setItem('orbital.wizardPanels.wiz-1', JSON.stringify({ chat: true, width: 520 }))
+      await mount()
+      madeTabs(embedded('chatT', 'chat'))
+      const aside = screen.getByRole('complementary', { name: 'Wizard chat' })
+      expect(aside.style.getPropertyValue('--chat-w')).toBe('520px')
+      expect(screen.getByRole('separator', { name: 'Resize the chat' })).toBeTruthy()
+    })
   })
 })

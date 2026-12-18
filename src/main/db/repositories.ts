@@ -994,13 +994,16 @@ export const railFolders = {
  * ========================================================================== */
 
 function buildPane(p: any, tabRows: any[]): Pane {
-  const tabs = tabRows.map(mapTab)
-  const activeRow = tabRows.find((t: any) => t.active === 1) as any
+  const all = tabRows.map(mapTab)
+  const tabs = all.filter((t) => !t.config.embed)
+  const embedded = all.filter((t) => t.config.embed)
+  const activeRow = tabRows.find((t: any) => t.active === 1 && tabs.some((tab) => tab.id === t.id)) as any
   return {
     id: p.id,
     worktreeId: p.worktree_id,
     activeTabId: activeRow?.id ?? tabs[0]?.id ?? null,
-    tabs
+    tabs,
+    ...(embedded.length ? { embedded } : {})
   }
 }
 
@@ -1282,7 +1285,8 @@ export const tabs = {
           'INSERT INTO tabs (id, worktree_id, pane_id, type, status, position, active, config) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
         )
         .run(tid, input.worktreeId, input.paneId, input.type, status, pos, JSON.stringify(input.config ?? {}))
-      tabs.setActive(input.paneId, tid)
+      // A tab embedded in another never takes the pane's tab strip.
+      if (!input.config?.embed) tabs.setActive(input.paneId, tid)
       return tabs.get(tid)!
     })
   },
@@ -1311,11 +1315,23 @@ export const tabs = {
   move(tid: string, targetPaneId: string, slot?: number): void {
     writeTx(() => {
       const d = getDb()
-      const ids = (d.prepare('SELECT id FROM tabs WHERE pane_id = ? ORDER BY position, rowid').all(targetPaneId) as any[]).map(
-        (r) => r.id as string
-      )
+      // The tab strip's order: embedded tabs have no slot in it.
+      const ids = (
+        d
+          .prepare("SELECT id FROM tabs WHERE pane_id = ? AND json_extract(config, '$.embed') IS NULL ORDER BY position, rowid")
+          .all(targetPaneId) as any[]
+      ).map((r) => r.id as string)
       const order = placeTab(ids, tid, slot ?? ids.length)
       d.prepare('UPDATE tabs SET pane_id = ? WHERE id = ?').run(targetPaneId, tid)
+      // A wizard tab takes the chat and terminal embedded in it along.
+      const moved = tabs.get(tid)
+      if (moved?.type === 'wizard' && moved.config.wizardId) {
+        d.prepare("UPDATE tabs SET pane_id = ? WHERE worktree_id = ? AND json_extract(config, '$.embed.wizardId') = ?").run(
+          targetPaneId,
+          moved.worktreeId,
+          moved.config.wizardId
+        )
+      }
       const set = d.prepare('UPDATE tabs SET position = ? WHERE id = ?')
       order.forEach((tabId, i) => set.run(i, tabId))
       tabs.setActive(targetPaneId, tid)

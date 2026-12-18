@@ -10,6 +10,7 @@ import { OpeningPage } from './OpeningPage'
 import { StepPage, type Busy } from './StepPage'
 import { SummaryPage } from './SummaryPage'
 import { applyPatch, failedWrites, savedValue, withoutSecrets } from './wizardModel'
+import { TerminalDock, useWizardPanels, WizardFrame } from './WizardPanels'
 
 /** How long after typing stops before a plain field's draft, or a step's notes, are saved. */
 const DRAFT_MS = 500
@@ -35,10 +36,12 @@ export default function WizardTab({ tab, active }: { tab: Tab; active: boolean }
   const wizardId = tab.config.wizardId
   if (!wizardId) return <div className="px-4 py-3 text-[12px] text-dim">This tab has no wizard to show.</div>
   // Keyed by wizard: what was typed for one is never carried over to another.
-  return <Wizard key={wizardId} wizardId={wizardId} tabId={tab.id} active={active} />
+  return <Wizard key={wizardId} wizardId={wizardId} tab={tab} active={active} />
 }
 
-function Wizard({ wizardId, tabId, active }: { wizardId: string; tabId: string; active: boolean }): JSX.Element {
+function Wizard({ wizardId, tab, active }: { wizardId: string; tab: Tab; active: boolean }): JSX.Element {
+  const tabId = tab.id
+  const panels = useWizardPanels(tab, wizardId, active)
   const [view, setView] = useState<WizardView | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   /** What has been typed into each field since it was last saved, by field name. Secrets live only here. */
@@ -276,7 +279,7 @@ function Wizard({ wizardId, tabId, active }: { wizardId: string; tabId: string; 
   }
 
   return (
-    <div className="@container h-full w-full bg-pane">
+    <WizardFrame panels={panels} active={active}>
       <div className="flex h-full min-h-0 flex-col @[760px]:flex-row">
         <Outline view={view} disabled={!!busy} onGo={go} />
         <section ref={pageRef} aria-label={view.definition.title} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
@@ -307,6 +310,8 @@ function Wizard({ wizardId, tabId, active }: { wizardId: string; tabId: string; 
               onGo={go}
               onComplete={complete}
               onSkip={skip}
+              onRunCommand={panels.runCommand}
+              onStuck={() => panels.askChat(`I'm stuck on step ${current + 1}, "${step.title}". `)}
             />
           ) : current === -1 ? (
             <OpeningPage tabId={tabId} view={view} onGo={go} />
@@ -321,8 +326,9 @@ function Wizard({ wizardId, tabId, active }: { wizardId: string; tabId: string; 
               }}
             />
           )}
+          <TerminalDock panels={panels} active={active} />
         </section>
       </div>
-    </div>
+    </WizardFrame>
   )
 }

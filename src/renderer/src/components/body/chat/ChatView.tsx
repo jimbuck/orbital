@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX, type KeyboardEvent 
 import { TriangleAlert } from 'lucide-react'
 import type { AgentSetupStatus } from '@shared/chat'
 import type { Tab } from '@shared/types'
-import { providerLabel, resolveAgentRef } from '@shared/types'
+import { paneTabs, providerLabel, resolveAgentRef } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { chatState, connectChat, reloadChat, useChat } from '@renderer/lib/chatStore'
 import { fireAndForget } from '@renderer/lib/bridge'
@@ -153,8 +153,9 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
  * already open in a tab of this Worktree is brought forward instead.
  */
 async function openArtifactTab(chatTabId: string, item: ItemOf<'artifact'>, file: string): Promise<void> {
-  const worktree = useStore.getState().worktrees.find((w) => w.panes.some((p) => p.tabs.some((t) => t.id === chatTabId)))
-  const pane = worktree?.panes.find((p) => p.tabs.some((t) => t.id === chatTabId))
+  // paneTabs: a wizard's own chat is embedded, not in the tab strip.
+  const worktree = useStore.getState().worktrees.find((w) => w.panes.some((p) => paneTabs(p).some((t) => t.id === chatTabId)))
+  const pane = worktree?.panes.find((p) => paneTabs(p).some((t) => t.id === chatTabId))
   if (!worktree || !pane) return
   for (const p of worktree.panes) {
     const open = p.tabs.find((t) => t.type === 'artifact' && t.config.artifact?.itemId === item.id && t.config.artifact.chatTabId === chatTabId)
@@ -187,7 +188,8 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
   const turnState = useChat(tabId, (s) => s?.turn?.state ?? null)
   const sessionAgentId = useChat(tabId, (s) => s?.session.agentId || undefined)
   const sessionProvider = useChat(tabId, (s) => s?.session.provider || undefined)
-  const canTerminal = useChat(tabId, (s) => s?.session.capabilities.terminalView ?? true)
+  // A wizard's own chat has nowhere to show a terminal view.
+  const canTerminal = useChat(tabId, (s) => s?.session.capabilities.terminalView ?? true) && !tab.config.embed
   const canPublish = useChat(tabId, (s) => s?.session.capabilities.publish ?? false)
 
   // The profile this tab launches, resolved the way the tab strip does it.
@@ -373,7 +375,7 @@ export default function ChatView({ tab, active }: { tab: Tab; active: boolean })
           <RequestDock tabId={tabId} />
         )}
         <Composer tabId={tabId} active={active} blocked={blocked} placeholder={`Message ${agentName}`} />
-        <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} />
+        <ChatHeader tabId={tabId} agentName={agentName} provider={provider} onFind={openFind} canSwitchView={!tab.config.embed} />
       </div>
       {beside && (
         <>

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { ownsPty, type ChildrenOnClose, type CloseTabOptions, type TabType, type TabConfig, type Tab } from '@shared/types'
+import { ownsPty, paneTabs, type ChildrenOnClose, type CloseTabOptions, type TabType, type TabConfig, type Tab } from '@shared/types'
 import { runtime, tables } from './runtime'
 import { safeWrite } from './db/database'
 import { removePane } from './services/layout'
@@ -11,6 +11,7 @@ import { closeChatSession, defaultAgentView, startChatTab, stopChatSession } fro
 import { logger } from './services/logger'
 import { rememberClosedChat } from './services/agents/chat/closed-chats'
 import { delegationTabClosing } from './delegation'
+import { noteWizardChatSession, wizardEmbeds } from './wizard-assist'
 
 /** Tab and pane plumbing shared by the IPC handlers and the CLI control channel. */
 
@@ -59,6 +60,8 @@ const CHAT_STOP_WAIT_MS = 5_000
  */
 export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 'config'>, children?: ChildrenOnClose): void {
   if (ownsPty(tab)) runtime.terminals.kill(tab.id)
+  // A wizard's chat outlives its tab: the wizard keeps the session to pick up again.
+  noteWizardChatSession(tab, tab.config.agentSessionId)
   if (tab.type === 'agent') {
     // First: it reads the chat log the session's end below wipes.
     delegationTabClosing(tab.id, children)
@@ -77,8 +80,13 @@ export function releaseTabRuntime(tab: Pick<Tab, 'id' | 'worktreeId' | 'type' | 
 export function closeTab(tabId: string, opts: CloseTabOptions = {}): void {
   const tab = tables.tabs.get(tabId)
   if (!tab) return
-  // Before the release: it drops the chat log the snapshot keeps.
-  rememberClosedChat(tab)
+  // A wizard's chat and terminal go with it.
+  if (tab.type === 'wizard' && tab.config.wizardId) {
+    for (const embedded of wizardEmbeds(tab.worktreeId, tab.config.wizardId)) closeTab(embedded.id)
+  }
+  // Before the release: it drops the chat log the snapshot keeps. A wizard's
+  // chat isn't offered back as a closed chat: reopening the wizard resumes it.
+  if (!tab.config.embed) rememberClosedChat(tab)
   releaseTabRuntime(tab, opts.children)
   tables.tabs.remove(tabId)
   tabsClosed(tab.worktreeId, [tabId])
@@ -151,7 +159,7 @@ export async function killWorktreeTerminals(worktreeId: string): Promise<void> {
   if (!worktree) return
   const stopping: Promise<void>[] = []
   for (const pane of worktree.panes) {
-    for (const tab of pane.tabs) {
+    for (const tab of paneTabs(pane)) {
       if (ownsPty(tab)) runtime.terminals.kill(tab.id)
       else if (tab.type === 'agent') stopping.push(endChat(tab.id, false))
     }
@@ -194,7 +202,7 @@ export function resumeTerminals(): void {
   for (const worktree of tables.worktrees.list()) {
     // Track every current agent tab so the prune below only drops orphans.
     for (const pane of worktree.panes) {
-      for (const tab of pane.tabs) {
+      for (const tab of paneTabs(pane)) {
         if (tab.type === 'agent') keepBriefings.add(briefingKey(worktree.id, tab.id))
       }
     }
@@ -206,7 +214,7 @@ export function resumeTerminals(): void {
     // error on top. Boot must not die on one worktree's status write (see safeWrite).
     safeWrite('resume reset status', () => resetWorktree(worktree.id))
     for (const pane of worktree.panes) {
-      for (const tab of pane.tabs) {
+      for (const tab of paneTabs(pane)) {
         // A chat-view agent tab has no PTY; its session starts when it is next used.
         if (!ownsPty(tab)) continue
         try {

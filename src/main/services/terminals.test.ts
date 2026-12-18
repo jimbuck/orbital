@@ -308,3 +308,35 @@ describe('TerminalManager after a shell exits', () => {
     expect(processes.killTree).toHaveBeenCalledWith(4242)
   })
 })
+
+describe('TerminalManager input from elsewhere (a wizard step run in its terminal)', () => {
+  it('types into a running PTY at once, and holds input for one not spawned yet until it is', () => {
+    tm.sendInput('t1', 'echo hi\r')
+    expect(lastPty().write).toHaveBeenCalledWith('echo hi\r')
+
+    tm.prepare({ tabId: 'w1', cwd: '.', env: {} })
+    tm.sendInput('w1', 'stripe --version\r')
+    expect(hoisted.ptys).toHaveLength(1)
+    tm.resize('w1', 90, 20)
+    expect(hoisted.ptys).toHaveLength(2)
+    expect(lastPty().write).toHaveBeenCalledWith('stripe --version\r')
+  })
+
+  it('starts an exited shell again for it', () => {
+    const restarts: string[] = []
+    tm.on('restart', (e: { tabId: string }) => restarts.push(e.tabId))
+    lastPty().exit(1)
+    tm.sendInput('t1', 'dir\r')
+    expect(restarts).toEqual(['t1'])
+    tm.spawn({ tabId: 't1', cwd: '.', env: {} })
+    expect(lastPty().write).toHaveBeenCalledWith('dir\r')
+  })
+
+  it('reads the screen and scrollback as plain text', async () => {
+    lastPty().emit('\x1b[31mred\x1b[0m line\r\nsecond line\r\n')
+    await vi.runAllTimersAsync()
+    expect(tm.text('t1', 10)).toBe('red line\nsecond line')
+    expect(tm.text('t1', 1)).toBe('second line')
+    expect(tm.text('nope', 10)).toBe('')
+  })
+})

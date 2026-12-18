@@ -1,5 +1,5 @@
 import { delimiter as PATH_DELIM } from 'node:path'
-import { ENV, SUPPORTED_AGENTS, ownsPty, resolveAgentRef, type AgentConfig, type Repo, type Worktree, type Tab } from '@shared/types'
+import { ENV, SUPPORTED_AGENTS, ownsPty, paneTabs, resolveAgentRef, type AgentConfig, type Repo, type Worktree, type Tab } from '@shared/types'
 import type { AgentView } from '@shared/chat'
 import { runtime, tables } from '../../runtime'
 import { launchFailed } from '../../status'
@@ -72,7 +72,7 @@ function takenSessionIds(): Set<string> {
   const taken = new Set<string>()
   for (const worktree of tables.worktrees.list()) {
     for (const pane of worktree.panes) {
-      for (const tab of pane.tabs) {
+      for (const tab of paneTabs(pane)) {
         if (tab.type === 'agent' && tab.config.agentSessionId) taken.add(tab.config.agentSessionId.toLowerCase())
       }
     }

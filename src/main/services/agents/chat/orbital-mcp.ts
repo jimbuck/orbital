@@ -47,6 +47,10 @@ export interface ArtifactHandlers {
 export interface WizardTools {
   open(args: Record<string, unknown> & { id?: string }): Promise<string>
   status(args: { id?: string }): string | Promise<string>
+  /** Read the wizard's terminal. Only a wizard's own chat has it. */
+  terminal?(args: { lines?: number }): string
+  /** Change one step of the chat's wizard. Only a wizard's own chat has it. */
+  editStep?(args: Record<string, unknown> & { stepId: string }): string
 }
 
 /**
@@ -374,6 +378,36 @@ function registerWizardTools(server: McpServerLike, tabId: string, tools: Wizard
     },
     (args) => call(tabId, 'wizard_status', () => tools.status(args))
   )
+  const { terminal, editStep } = tools
+  if (terminal) {
+    server.registerTool(
+      'wizard_terminal',
+      {
+        title: "Read the wizard's terminal",
+        description:
+          "The last lines of the terminal in this wizard's tab, as plain text: what the user ran there and what it printed. Read it when they say a command failed, before asking them to paste anything. You can't type into it; they run the commands.",
+        inputSchema: { lines: z.number().int().min(1).max(1000).optional().describe('How many lines, from the end. Default 120.') },
+        annotations: { readOnlyHint: true, openWorldHint: false }
+      },
+      (args) => call(tabId, 'wizard_terminal', () => terminal(args))
+    )
+  }
+  if (editStep) {
+    server.registerTool(
+      'edit_wizard_step',
+      {
+        title: 'Edit a wizard step',
+        description:
+          "Fix one step of this chat's wizard: the fields you pass replace the step's own (pass the whole list for commands, links, checklist or fields), the rest stay. The user's progress on the step is kept and they see the change at once. Use it when a command, flag or instruction turns out wrong, so the wizard stays right.",
+        inputSchema: {
+          stepId: z.string().describe('The step to change (its id, from the wizard context or wizard_status).'),
+          ...WIZARD_STEP.omit({ id: true }).partial().shape
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+      },
+      (args) => call(tabId, 'edit_wizard_step', () => editStep(args))
+    )
+  }
 }
 
 const HANDLE = z.string().describe('The agent\'s handle, e.g. "@3" (from delegate or list_agents).')

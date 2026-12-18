@@ -1,11 +1,11 @@
 import { useId, useState, type JSX, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, NotebookPen, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, LifeBuoy, NotebookPen, Play, TriangleAlert } from 'lucide-react'
 import type { WizardField, WizardStatePatch, WizardStep, WizardView } from '@shared/wizard'
 import { fireAndForget } from '@renderer/lib/bridge'
 import { primaryMod, shortcutLabel } from '@renderer/lib/platform'
 import { Spinner } from '@renderer/lib/status'
 import { ChatMarkdown } from '../chat/ChatMarkdown'
-import { BTN_PRIMARY, BTN_QUIET, FOCUS } from '../chat/ui'
+import { BTN_PRIMARY, BTN_QUIET, FOCUS, ICON_BTN } from '../chat/ui'
 import { CopyButton, DestinationChip, EnvWarning, PAGE_X } from './parts'
 import {
   failedWrites,
@@ -213,7 +213,9 @@ export function StepPage({
   onPatchStep,
   onGo,
   onComplete,
-  onSkip
+  onSkip,
+  onRunCommand,
+  onStuck
 }: {
   tabId: string
   view: WizardView
@@ -232,6 +234,10 @@ export function StepPage({
   onGo(index: number): void
   onComplete(): void
   onSkip(): void
+  /** Run a command in the wizard's terminal. Unset: commands can only be copied. */
+  onRunCommand?(command: string): void
+  /** Ask the wizard's chat about this step. */
+  onStuck?(): void
 }): JSX.Element {
   const step: WizardStep = view.definition.steps[index]
   const total = view.definition.steps.length
@@ -303,6 +309,17 @@ export function StepPage({
               </span>
             )}
             {status === 'skipped' && <span className="font-medium text-dim">Skipped</span>}
+            {onStuck && (
+              <button
+                type="button"
+                onClick={onStuck}
+                title="Ask the wizard's chat about this step"
+                className={`ml-auto inline-flex h-6 items-center gap-1.5 rounded-[6px] px-1.5 text-[11.5px] font-medium text-muted hover:bg-hover hover:text-text ${FOCUS}`}
+              >
+                <LifeBuoy size={12} strokeWidth={1.75} aria-hidden />
+                Stuck?
+              </button>
+            )}
           </p>
           <h1 tabIndex={-1} className="allow-select m-0 mt-1 text-balance text-[19px] font-semibold leading-[1.25] tracking-[-0.01em] text-text outline-none">
             {step.title}
@@ -380,6 +397,17 @@ export function StepPage({
                       <pre className="allow-select m-0 min-w-0 flex-1 whitespace-pre-wrap break-words py-[2px] font-mono text-[12px] leading-[1.6] text-text-2">
                         {c.command}
                       </pre>
+                      {onRunCommand && (
+                        <button
+                          type="button"
+                          aria-label={c.label ? `Run in the terminal: ${c.label}` : 'Run in the terminal'}
+                          title="Run in the wizard's terminal"
+                          onClick={() => onRunCommand(c.command)}
+                          className={ICON_BTN}
+                        >
+                          <Play size={12} strokeWidth={1.75} />
+                        </button>
+                      )}
                       <CopyButton text={c.command} label={c.label ? `Copy the command: ${c.label}` : 'Copy the command'} />
                     </div>
                   </li>

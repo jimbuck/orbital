@@ -237,12 +237,15 @@ export function ChatHeader({
   tabId,
   agentName,
   provider,
-  onFind
+  onFind,
+  canSwitchView = true
 }: {
   tabId: string
   agentName: string
   provider: string | undefined
   onFind: () => void
+  /** Offer the switch to the terminal view (not for a chat embedded in another tab). */
+  canSwitchView?: boolean
 }): JSX.Element {
   const session = useChat(tabId, (s) => s?.session)
   const running = useChat(tabId, (s) => s?.turn?.state === 'running')
@@ -352,7 +355,7 @@ export function ChatHeader({
         <Search size={13} strokeWidth={1.5} />
       </button>
 
-      {caps?.terminalView !== false && (
+      {canSwitchView && caps?.terminalView !== false && (
         <div role="group" aria-label="View" className="ml-0.5 flex flex-none items-center rounded-[7px] border border-line-2 p-[1px]">
           <span
             aria-current="true"

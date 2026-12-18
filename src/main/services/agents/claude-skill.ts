@@ -294,7 +294,10 @@ terminal: use the CLI above, and skip this section.
   their progress across restarts, and writes what they enter to the env file
   and GitHub secrets or variables. Secret values never come back to you, only
   whether they were set. Check \`wizard_status\` before asking about a step
-  again; pass a wizard's id to \`open_wizard\` to reopen or revise it.
+  again; pass a wizard's id to \`open_wizard\` to reopen or revise it. The
+  wizard tab has its own chat (a copy of the conversation that opened it) and
+  its own terminal, with a Run button on each command, so write commands the
+  human can run as they stand.
 - **Loops are visible.** The chat shows every \`/loop\` and scheduled job
   (\`CronCreate\`, \`ScheduleWakeup\`) with its schedule, a countdown to its next
   run, its recent runs, and a Stop button. Don't restate the schedule at length:

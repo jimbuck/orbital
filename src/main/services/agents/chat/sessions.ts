@@ -12,6 +12,7 @@ import { app, shell } from 'electron'
 import { IPC } from '@shared/contract'
 import type { AgentView, ArtifactSource, ChatPathTarget, ChatViewSwitch, TurnItem } from '@shared/chat'
 import { wizardToolsFor } from '../../../wizard-tabs'
+import { noteWizardChatSession, wizardChatGuidance } from '../../../wizard-assist'
 import { readArtifactFile } from './artifacts'
 import type { TabConfig, Tab, Worktree } from '@shared/types'
 import { runtime, tables } from '../../../runtime'
@@ -69,7 +70,9 @@ const deps: ChatServiceDeps = {
   canRun: (tabId) => tables.tabs.get(tabId)?.config.view === 'chat',
   recordSession: (tabId, sessionId) => {
     const tab = tables.tabs.get(tabId)
-    if (tab) recordAgentSession(tab, sessionId)
+    if (!tab) return
+    recordAgentSession(tab, sessionId)
+    if (typeof sessionId === 'string') noteWizardChatSession(tab, sessionId)
   },
   sdkVersion: claudeSdkVersion,
   // Delegation hangs off turns: auto-report when a child's turn ends, and
@@ -193,7 +196,9 @@ async function prepareStart(tabId: string): Promise<PreparedStart> {
   // A delegated child starts in its mapped mode, set explicitly here so it is
   // never inherited from the parent or carried over from an earlier session.
   const delegated = delegationStart(tab, spec.provider.id, !!mcpServer)
-  const prompt = [spec.briefing?.text, mcpServer ? ARTIFACT_GUIDANCE : '', delegated.briefing].filter(Boolean).join('\n\n')
+  const prompt = [spec.briefing?.text, mcpServer ? ARTIFACT_GUIDANCE : '', delegated.briefing, wizardChatGuidance(tab)]
+    .filter(Boolean)
+    .join('\n\n')
   const opts: ChatStartOptions = {
     tabId,
     agentId,

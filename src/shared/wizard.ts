@@ -109,6 +109,11 @@ export interface Wizard {
   worktreeId: string
   /** The chat tab whose agent opened it, if any. */
   chatTabId?: string
+  /**
+   * The wizard's own chat's session (a copy of the opening conversation), kept
+   * while its tab is closed so reopening the wizard picks the chat back up.
+   */
+  assistSessionId?: string
   createdAt: number
   definition: WizardDefinition
   state: WizardState

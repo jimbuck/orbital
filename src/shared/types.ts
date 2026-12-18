@@ -539,6 +539,13 @@ export interface TabConfig {
   /** wizard: the wizard this tab shows (main/services/wizards; state lives there, not here). */
   wizardId?: string
   /**
+   * A tab that lives inside a wizard tab rather than in a tab strip: the
+   * wizard's own chat (an agent tab) or its terminal. Kept in the wizard tab's
+   * pane, listed under {@link Pane.embedded}, never in {@link Pane.tabs}, and
+   * closed with the wizard tab.
+   */
+  embed?: TabEmbed
+  /**
    * agent: this tab is a child started by another agent's `delegate` tool.
    * Written with the tab, before its session first starts, so the child's
    * briefing and permission mode can never race the record.
@@ -736,11 +743,24 @@ export interface Tab {
   config: TabConfig
 }
 
+export interface TabEmbed {
+  wizardId: string
+  role: 'chat' | 'terminal'
+}
+
 export interface Pane {
   id: string
   worktreeId: string
   activeTabId: string | null
+  /** The tabs in the pane's tab strip. */
   tabs: Tab[]
+  /** Tabs shown inside another tab of this pane (see TabConfig.embed). Unset when there are none. */
+  embedded?: Tab[]
+}
+
+/** Every tab a pane holds: its tab strip's, then those embedded in them. */
+export function paneTabs(pane: Pick<Pane, 'tabs' | 'embedded'>): Tab[] {
+  return pane.embedded?.length ? [...pane.tabs, ...pane.embedded] : pane.tabs
 }
 
 export interface Worktree {

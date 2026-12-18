@@ -227,7 +227,9 @@ export function renderBlock(block: Block, ctx: BlockContext, settled: boolean): 
   switch (block.type) {
     case 'user':
       // Orbital's own `/compact`, and its asking the agent to stop a loop: the notices around them say what happened.
-      if (block.item.origin === 'idle-compact' || block.item.origin === 'loop-control') return <Fragment key={block.key} />
+      if (block.item.origin === 'idle-compact' || block.item.origin === 'loop-control' || block.item.origin === 'wizard-context') {
+        return <Fragment key={block.key} />
+      }
       // `origin` unset is the human, as is every item from before it existed.
       return block.item.origin && block.item.origin !== 'human' ? (
         <AgentTraffic key={block.key} item={block.item} tabId={ctx.tabId} />
