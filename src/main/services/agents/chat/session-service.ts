@@ -41,6 +41,7 @@ import { isSafeCliValue } from './claude-sdk'
 import type { AgentDriver, ChatStartOptions } from './driver'
 import type { ChatEventStore, StoredChatEvent } from './event-log'
 import { LOOP_STOP_PREFIX, LoopTracker, type LoopSignal } from './loops'
+import { typedMessages } from './session-titles'
 
 type ArtifactItem = Extract<TurnItem, { kind: 'artifact' }>
 
@@ -233,6 +234,8 @@ export interface ChatServiceDeps {
    * ends and again when the timer fires. Unset: never compact while idle.
    */
   idleCompact?(): IdleCompactSettings
+  /** A message the human typed joined the conversation; `typed` is every one so far, in order. Names the tab. */
+  humanPrompted?(tabId: string, typed: string[]): void
 }
 
 export interface ChatTabInfo {
@@ -961,6 +964,9 @@ export class ChatSessionService {
     }
     this.deps.broadcast({ tabId: this.tabId, seq, event })
     this.updateStatus(event)
+    if (event.t === 'item' && event.item.kind === 'user' && (!event.item.origin || event.item.origin === 'human')) {
+      this.deps.humanPrompted?.(this.tabId, typedMessages(this.state.items))
+    }
   }
 
   /** Collapse the stored log into the state it folds to, at the current seq. */

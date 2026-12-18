@@ -531,6 +531,12 @@ export interface TabConfig {
   /** display title override. */
   title?: string
   /**
+   * agent: the name Orbital gave the tab from what it was asked (see
+   * main/services/agents/chat/tab-names). Shown when there is no `title`, so a
+   * name the human gives with Rename always wins.
+   */
+  autoTitle?: string
+  /**
    * artifact: a chat artifact opened in a tab of its own ("Open in tab"). The
    * content is read from `file` (the artifact's file, or the copy Orbital saved
    * of an inline one), so the tab outlives the conversation that made it.

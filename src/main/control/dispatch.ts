@@ -28,6 +28,7 @@ import { parseHandle, summarize } from '../delegation/service'
 import { tabFacts } from '../delegation/facts'
 import { isOpen } from '../delegation/store'
 import { DEFAULT_WAIT_MS, MAX_WAIT_MS, waitForAgents } from '../delegation/wait'
+import { noteTabPrompt } from '../services/agents/chat/tab-names'
 import {
   noRepoError,
   normalizeServerUrl,
@@ -389,6 +390,8 @@ const handlers: Record<ControlCommand, Handler> = {
     // — after a `/clear` mid-session that is a different id from the one
     // Orbital launched with.
     recordAgentSession(tab, payload.session_id)
+    // A terminal-view tab is named from its prompts as a chat-view one is (a chat's come from its session).
+    if (event === 'UserPromptSubmit' && tab.config.view !== 'chat') noteTabPrompt(tab.id, payload.prompt)
     const status = hookFired(req.terminalId, event, payload, req.args.firedAt)
     return status ? { ok: true, data: { status } } : { ok: true }
   },

@@ -37,7 +37,8 @@ import {
 } from './session-service'
 import type { ChatMcpServer, ChatStartOptions } from './driver'
 import { getApiKey } from './api-keys'
-import { cachedAgentSetup, checkAgentSetup } from './setup'
+import { cachedAgentSetup, checkAgentSetup, isolatedClaudeCall } from './setup'
+import { forgetTabNaming, noteTabPrompts, setTabNamerDeps, TAB_NAMING_MODEL } from './tab-names'
 import { ARTIFACT_GUIDANCE, getOrbitalMcp, publishInstruction } from './orbital-mcp'
 import { transcriptToItems } from './transcript-history'
 import { opensSafely, resolveChatPath, samePathKey } from './file-refs'
@@ -84,8 +85,27 @@ const deps: ChatServiceDeps = {
   requestOpened: (tabId, req) => delegation().requestOpened(tabId, req),
   // Updates held back behind the human's queued messages go once those are gone.
   queueCleared: (tabId) => void delegation().deliver(tabId),
-  idleCompact: () => getSettings().idleCompact
+  idleCompact: () => getSettings().idleCompact,
+  humanPrompted: (tabId, typed) => noteTabPrompts(tabId, typed)
 }
+
+setTabNamerDeps({
+  tab: (tabId) => {
+    const tab = tables.tabs.get(tabId)
+    if (!tab || tab.type !== 'agent' || tab.config.embed) return null
+    const worktree = tables.worktrees.get(tab.worktreeId)
+    const profile = worktree ? agentProfileFor(worktree, tab) : null
+    if (profile?.provider.id !== 'claude' || !profile.agentConfig) return null
+    return { agentId: profile.agentConfig.id, title: tab.config.title, autoTitle: tab.config.autoTitle }
+  },
+  call: (agentId, system, prompt) => isolatedClaudeCall(agentId, { model: TAB_NAMING_MODEL, system, prompt, timeoutMs: 30_000 }),
+  setAutoTitle: (tabId, autoTitle) => {
+    const tab = tables.tabs.get(tabId)
+    if (!tab) return
+    tables.tabs.updateConfig(tabId, { ...tab.config, autoTitle })
+    runtime.broadcastState()
+  }
+})
 
 /** The tab's chat session, made on first use. Throws for a tab that isn't an agent tab. */
 export function chatSession(tabId: string): ChatSessionService {
@@ -344,6 +364,7 @@ export function restoreChatEvents(tabId: string, rows: StoredChatEvent[]): void 
 export async function closeChatSession(tabId: string): Promise<void> {
   const service = sessions.get(tabId)
   sessions.delete(tabId)
+  forgetTabNaming(tabId)
   if (service) await service.dispose()
   else eventStore().clear(tabId)
 }

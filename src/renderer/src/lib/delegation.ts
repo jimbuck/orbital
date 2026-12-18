@@ -124,7 +124,7 @@ export function agentRefOf(s: Pick<Store, 'worktrees' | 'repos' | 'delegations' 
   const { tab, worktree } = place
   const defaultAgentId = s.repos.find((r) => r.id === worktree.repoId)?.defaultAgentId
   const agent = resolveAgentRef(settingOf(s.settings, 'agents'), tab.config.agentId, tab.config.agentProvider, defaultAgentId)
-  const name = tab.config.title || agent?.name || providerLabel(tab.config.agentId || tab.config.agentProvider || 'claude')
+  const name = tab.config.title || tab.config.autoTitle || agent?.name || providerLabel(tab.config.agentId || tab.config.agentProvider || 'claude')
   return { label: `${name} in ${worktree.name}`, tabId }
 }
 

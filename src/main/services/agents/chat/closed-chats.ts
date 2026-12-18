@@ -65,7 +65,7 @@ export function rememberClosedChat(tab: Tab): void {
       sessionId,
       // '' when the chat log has nothing typed (a tab used in the terminal):
       // the listing reads a title from the transcript instead.
-      title: tab.config.title?.trim() || (typed.length ? titleFromTyped(typed) : ''),
+      title: tab.config.title?.trim() || tab.config.autoTitle || (typed.length ? titleFromTyped(typed) : ''),
       messages: typed.length,
       config: keptConfig(tab.config),
       events: JSON.stringify(rows),

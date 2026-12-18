@@ -34,6 +34,11 @@ describe('tabTitle', () => {
   it('lets an explicit title win', () => {
     expect(tabTitle(tab('file', { filePath: 'src/map.ts', title: 'notes' }))).toBe('notes')
   })
+
+  it('names an agent tab from what it was asked, until it is renamed', () => {
+    expect(tabTitle(tab('agent', { autoTitle: 'Dark theme tokens' }))).toBe('Dark theme tokens')
+    expect(tabTitle(tab('agent', { autoTitle: 'Dark theme tokens', title: 'Mine' }))).toBe('Mine')
+  })
 })
 
 /** File tabs on the strip: title, preview, unsaved edits, and closing one that has them. */

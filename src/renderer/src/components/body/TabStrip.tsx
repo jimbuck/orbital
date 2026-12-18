@@ -123,6 +123,8 @@ export function tabTitle(tab: Tab, agent?: AgentConfig): string {
     }
   }
   if (tab.type === 'agent') {
+    // Named from what it was asked, until the human names it.
+    if (tab.config.autoTitle) return tab.config.autoTitle
     // A profile that has since been removed leaves only its reference to show.
     return agent?.name ?? providerLabel(tab.config.agentId || tab.config.agentProvider || 'claude')
   }
