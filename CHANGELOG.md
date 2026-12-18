@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+# [1.63.0](https://github.com/jimbuck/orbital/compare/v1.62.0...v1.63.0) (2026-12-18)
+
+
+### Features
+
+* **wizard:** a chat and a terminal inside each wizard ([e86f616](https://github.com/jimbuck/orbital/commit/e86f616ffc948b546ca7ac4dcb7c24934fa7e929))
+
 # [1.62.0](https://github.com/jimbuck/orbital/compare/v1.61.0...v1.62.0) (2026-12-17)
 
 
