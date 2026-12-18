@@ -2,6 +2,13 @@
 
 All notable changes to Orbital. Generated automatically from Conventional Commits — do not edit by hand.
 
+## [1.63.1](https://github.com/jimbuck/orbital/compare/v1.63.0...v1.63.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **updater:** install only from the Update button, never on quit ([ad8d08a](https://github.com/jimbuck/orbital/commit/ad8d08ac0eb63aff6ad86d330b61716fe94a588b))
+
 # [1.63.0](https://github.com/jimbuck/orbital/compare/v1.62.0...v1.63.0) (2026-12-18)
 
 
